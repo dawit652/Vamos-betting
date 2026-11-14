@@ -103,6 +103,9 @@ export {
 export {
   BOARD_FEED_PROVIDER,
   boardEventsSummary,
+  boardEventsWithoutResult,
+  markBoardResultApplied,
+  recordBoardResultSighting,
   boardSlug,
   ensureBoardCompetition,
   ensureBoardTeam,
@@ -111,6 +114,8 @@ export {
   type BoardCatalog,
   type BoardEventRow,
   type BoardEventsSummary,
+  type BoardEventPendingResult,
+  type BoardResultSighting,
 } from './board-events';
 export {
   addCompetitionAlias,

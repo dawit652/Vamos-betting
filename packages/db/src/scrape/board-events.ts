@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { categories, competitions, events, teams } from '../schema/catalog';
-import { scrapeBoardCompetitions, scrapeBoardTeams } from '../schema/scrape';
+import { scrapeBoardCompetitions, scrapeBoardResults, scrapeBoardTeams } from '../schema/scrape';
 import { clampLimit } from './common';
 
 /**
@@ -268,4 +268,105 @@ export async function boardEventsSummary(
     awaitingResult,
     awaitingResultTotal: total?.n ?? 0,
   };
+}
+
+export interface BoardEventPendingResult {
+  eventId: string;
+  home: string;
+  away: string;
+  kickoff: Date;
+}
+
+/**
+ * Board events that should have a result by now: kickoff between `now - maxAgeMs` and
+ * `now - lagMs`, not resulted, soonest first.
+ */
+export async function boardEventsWithoutResult(
+  exec: DbExecutor,
+  options: { now: Date; lagMs: number; maxAgeMs: number; limit: number },
+): Promise<BoardEventPendingResult[]> {
+  const home = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.homeTeamId})`;
+  const away = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.awayTeamId})`;
+  return exec
+    .select({ eventId: events.id, home, away, kickoff: events.startTime })
+    .from(events)
+    .where(
+      and(
+        eq(events.feedProvider, BOARD_FEED_PROVIDER),
+        inArray(events.status, ['scheduled', 'live']),
+        isNull(events.resultedAt),
+        lt(events.startTime, new Date(options.now.getTime() - options.lagMs)),
+        gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
+      ),
+    )
+    .orderBy(asc(events.startTime))
+    .limit(clampLimit(options.limit, 200, 1000));
+}
+
+export interface BoardResultSighting {
+  eventId: string;
+  fixtureId: number;
+  status: string;
+  home: number;
+  away: number;
+  htHome: number | null;
+  htAway: number | null;
+  seenAt: Date;
+}
+
+/**
+ * Records a reported final score; returns since when it has stood unchanged (the same fixture,
+ * score and half-time score; a change restarts the clock).
+ */
+export async function recordBoardResultSighting(
+  tx: DbTransaction,
+  s: BoardResultSighting,
+): Promise<{ firstSeenAt: Date; appliedAt: Date | null }> {
+  const [row] = await tx
+    .insert(scrapeBoardResults)
+    .values({
+      eventId: s.eventId,
+      fixtureId: s.fixtureId,
+      status: s.status,
+      home: s.home,
+      away: s.away,
+      htHome: s.htHome,
+      htAway: s.htAway,
+      firstSeenAt: s.seenAt,
+      lastSeenAt: s.seenAt,
+    })
+    .onConflictDoUpdate({
+      target: scrapeBoardResults.eventId,
+      set: {
+        firstSeenAt: sql`CASE WHEN ${scrapeBoardResults.fixtureId} = excluded.fixture_id
+            AND ${scrapeBoardResults.home} = excluded.home AND ${scrapeBoardResults.away} = excluded.away
+            AND ${scrapeBoardResults.htHome} IS NOT DISTINCT FROM excluded.ht_home
+            AND ${scrapeBoardResults.htAway} IS NOT DISTINCT FROM excluded.ht_away
+          THEN ${scrapeBoardResults.firstSeenAt} ELSE excluded.first_seen_at END`,
+        fixtureId: sql`excluded.fixture_id`,
+        status: sql`excluded.status`,
+        home: sql`excluded.home`,
+        away: sql`excluded.away`,
+        htHome: sql`excluded.ht_home`,
+        htAway: sql`excluded.ht_away`,
+        lastSeenAt: sql`excluded.last_seen_at`,
+      },
+    })
+    .returning({
+      firstSeenAt: scrapeBoardResults.firstSeenAt,
+      appliedAt: scrapeBoardResults.appliedAt,
+    });
+  return row!;
+}
+
+/** Marks the reported score of an event as applied. */
+export async function markBoardResultApplied(
+  tx: DbTransaction,
+  eventId: string,
+  at: Date,
+): Promise<void> {
+  await tx
+    .update(scrapeBoardResults)
+    .set({ appliedAt: at })
+    .where(eq(scrapeBoardResults.eventId, eventId));
 }

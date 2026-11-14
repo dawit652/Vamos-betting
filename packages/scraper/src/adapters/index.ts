@@ -54,6 +54,18 @@ export type {
   HulusportListedMatch,
   HulusportMatch,
 } from './hulusport';
+export {
+  API_FOOTBALL_FINISHED,
+  API_FOOTBALL_HOST,
+  API_FOOTBALL_KEY_HEADER,
+  API_FOOTBALL_SECRET,
+  apiFootballFixturesUrl,
+  matchApiFootballFixture,
+  parseApiFootballFixtures,
+  RESULT_MATCH_KICKOFF_MS,
+  sameTeamName,
+} from './apifootball-results';
+export type { ApiFootballFixture } from './apifootball-results';
 export { americanToMilli, decimalToMilli, exactDecimal, priceToMilli } from './odds-price';
 export type { PriceFormat, PriceProblem, PriceResult } from './odds-price';
 export * from './capabilities';

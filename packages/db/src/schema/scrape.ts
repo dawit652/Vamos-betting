@@ -732,3 +732,34 @@ export const scrapeBoardTeams = pgTable(
     check('scrape_board_teams_board', sql`${t.board} IN ('hulusport')`),
   ],
 );
+
+/**
+ * The final score API-Football reports for a board event (Hulusport-only match, docs/plans/
+ * hulusport-feed.md), kept until it is applied: the score must stand unchanged for a while before it
+ * settles (`first_seen_at` restarts when anything changes). `applied_at` is set when it was applied.
+ */
+export const scrapeBoardResults = pgTable(
+  'scrape_board_results',
+  {
+    eventId: uuid('event_id')
+      .primaryKey()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    /** API-Football's fixture id. */
+    fixtureId: integer('fixture_id').notNull(),
+    /** API-Football's status (FT, AET, PEN). */
+    status: text('status').notNull(),
+    home: integer('home').notNull(),
+    away: integer('away').notNull(),
+    htHome: integer('ht_home'),
+    htAway: integer('ht_away'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+    appliedAt: timestamp('applied_at', { withTimezone: true }),
+  },
+  (t) => [
+    check(
+      'scrape_board_results_scores',
+      sql`${t.home} BETWEEN 0 AND 99 AND ${t.away} BETWEEN 0 AND 99 AND (${t.htHome} IS NULL OR ${t.htHome} BETWEEN 0 AND ${t.home}) AND (${t.htAway} IS NULL OR ${t.htAway} BETWEEN 0 AND ${t.away})`,
+    ),
+  ],
+);

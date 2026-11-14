@@ -1,11 +1,13 @@
 import { BOARD_KEY_MARKER, hasBoardPrices } from '@vamos/core';
 import { getHulusportPricing, latestBoardOdds, setHulusportPricing } from '@vamos/db';
 import { priceBoardMarket } from '@vamos/feed';
+import { apiFootballFixturesUrl } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
 import { priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { repriceScheduledEvents } from '../src/pipeline/reprice';
 import { sweepBoardEvents } from '../src/pipeline/board-events';
+import { runBoardResults } from '../src/tasks/board-results';
 import { HULUSPORT_BOARD_PATH, readHulusportBoard } from '../src/tasks/hulusport';
 import {
   ARSENAL_CHELSEA_JSON,
@@ -439,6 +441,118 @@ describe('Hulusport matches Nahubet does not list', () => {
       const summary = await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl);
       expect(summary.boardEvents).toEqual({ created: 0, updated: 0, skipped: 4 });
       expect(await boardEvents()).toHaveLength(0);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe('API-Football results for Hulusport-only matches', () => {
+  const KEY = 'test-api-football-key';
+  const boardMatch = (id: number, home: string, away: string, pricesAt: Date) => ({
+    id,
+    hom: home,
+    awy: away,
+    schedule: KICKOFF.toISOString(),
+    odds_checked_at: pricesAt.toISOString(),
+    expired: false,
+    league: { id: 99, name: 'Somewhere League', sport_type: 79, group: 'Somewhereland' },
+    items: [
+      item('3 Way', {}, [
+        ['{$competitor1}', 2.1],
+        ['draw', 3.3],
+        ['{$competitor2}', 3.4],
+      ]),
+      item('1st Half - 3 Way', {}, [
+        ['{$competitor1}', 2.8],
+        ['draw', 2.1],
+        ['{$competitor2}', 4.2],
+      ]),
+    ],
+  });
+  const fixture = (id: number, home: string, away: string, status: string) => ({
+    fixture: { id, date: KICKOFF.toISOString(), status: { short: status } },
+    league: { name: 'Somewhere League', country: 'Somewhereland' },
+    teams: { home: { name: home }, away: { name: away } },
+    goals: { home: 2, away: 1 },
+    score: {
+      halftime: { home: 1, away: 0 },
+      fulltime: status === 'PST' ? { home: null, away: null } : { home: 2, away: 1 },
+    },
+  });
+
+  it(
+    'settles a finished match once its score has stood for 15 minutes, and leaves a postponed one',
+    async () => {
+      h = await createHarness({ hulusportUrl: MRX, secrets: { SCRAPER_SECRET_API_FOOTBALL: KEY } });
+      await switchTo(true);
+      const board = {
+        generated_at: h.now().toISOString(),
+        worker: { last_success_at: h.now().toISOString() },
+        matches: [
+          boardMatch(501, 'Nobody United', 'Nowhere Town', h.now()),
+          boardMatch(502, 'Elsewhere Rovers', 'Late Athletic', h.now()),
+        ],
+      };
+      expect(
+        (await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl)).boardEvents.created,
+      ).toBe(2);
+
+      // API-Football spells the clubs its own way; the second match was postponed.
+      h.serve(
+        apiFootballFixturesUrl(KICKOFF.toISOString().slice(0, 10)),
+        JSON.stringify({
+          errors: [],
+          response: [
+            fixture(9001, 'Nobody Utd', 'Nowhere Town FC', 'FT'),
+            fixture(9002, 'Elsewhere Rovers', 'Late Athletic', 'PST'),
+          ],
+        }),
+      );
+      h.at(new Date(KICKOFF.getTime() + 2 * 3_600_000 + MINUTE));
+      const first = await runBoardResults(h.ctx);
+      expect(first).toMatchObject({
+        pending: 2,
+        matched: 2,
+        confirming: 1,
+        applied: 0,
+        failedRequests: 0,
+      });
+      expect(h.requests.at(-1)?.headers['x-apisports-key']).toBe(KEY);
+
+      h.advance(16 * MINUTE);
+      const second = await runBoardResults(h.ctx);
+      expect(second).toMatchObject({ pending: 2, matched: 2, applied: 1 });
+      const events = await rows<{
+        feed_ref: string;
+        status: string;
+        score_home: number | null;
+        score_away: number | null;
+        ht_score_home: number | null;
+      }>(
+        `SELECT feed_ref, status, score_home, score_away, ht_score_home FROM events
+          WHERE feed_provider = 'hulusport' ORDER BY feed_ref`,
+      );
+      expect(events).toEqual([
+        { feed_ref: '501', status: 'finished', score_home: 2, score_away: 1, ht_score_home: 1 },
+        {
+          feed_ref: '502',
+          status: 'scheduled',
+          score_home: null,
+          score_away: null,
+          ht_score_home: null,
+        },
+      ]);
+      const audit = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.result_applied'`,
+      );
+      expect(audit[0]?.metadata).toMatchObject({
+        source: 'api-football',
+        fixtureId: 9001,
+        status: 'FT',
+      });
+
+      // Nothing more to do for the settled one; the postponed one waits for a person.
+      expect(await runBoardResults(h.ctx)).toMatchObject({ pending: 1, applied: 0 });
     },
     TEST_TIMEOUT,
   );
