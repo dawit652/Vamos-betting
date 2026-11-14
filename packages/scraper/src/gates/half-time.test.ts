@@ -23,9 +23,14 @@ const source = (
 });
 
 describe('isHalfTimeMarket', () => {
-  it('is true for ht_1x2 only, and false for unknown or inherited names', () => {
-    expect(ALL_TYPES.filter(isHalfTimeMarket)).toEqual(['ht_1x2']);
-    for (const name of ['', 'htft', 'toString', '__proto__', 'constructor', 'HT_1X2']) {
+  it('is true for every market that needs the half-time score, and false for unknown or inherited names', () => {
+    expect(ALL_TYPES.filter(isHalfTimeMarket)).toEqual(
+      ALL_TYPES.filter((t) => MARKET_TYPES[t].needsHalfTime),
+    );
+    expect(isHalfTimeMarket('ht_1x2')).toBe(true);
+    expect(isHalfTimeMarket('2h_ou')).toBe(true);
+    expect(isHalfTimeMarket('1x2')).toBe(false);
+    for (const name of ['', 'ht_nothing', 'toString', '__proto__', 'constructor', 'HT_1X2']) {
       expect(isHalfTimeMarket(name), name).toBe(false);
     }
   });
@@ -52,7 +57,15 @@ describe('withoutHalfTimeMarkets', () => {
       fc.property(fc.array(market, { maxLength: 30 }), (book) => {
         const kept = withoutHalfTimeMarkets(book);
         // Exactly the non-half-time markets, same objects, same order.
-        expect(kept).toEqual(book.filter((m) => m.type !== 'ht_1x2'));
+        expect(kept).toEqual(
+          book.filter(
+            (m) =>
+              !(
+                Object.hasOwn(MARKET_TYPES, m.type) &&
+                MARKET_TYPES[m.type as MarketTypeCode].needsHalfTime
+              ),
+          ),
+        );
         expect(kept.every((m) => !isHalfTimeMarket(m.type))).toBe(true);
         for (const m of book) if (!isHalfTimeMarket(m.type)) expect(kept).toContain(m);
         // Idempotent.

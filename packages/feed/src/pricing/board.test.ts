@@ -1,4 +1,4 @@
-import { selectionsFor, type MarketTypeCode } from '@vamos/core';
+import { RULE_MARKET_CODES, RULE_MARKETS, selectionsFor, type MarketTypeCode } from '@vamos/core';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { bookOverround, DEFAULT_MARGIN_BPS } from './book';
@@ -174,6 +174,87 @@ describe('priceBoardMarket', () => {
         },
       ),
       { numRuns: 500 },
+    );
+  });
+});
+
+describe('priceBoardMarket on score-rule markets (never more generous than the board)', () => {
+  const book = (type: MarketTypeCode, line: string | null, odds: number[]): BoardMarketInput => ({
+    type,
+    line,
+    prices: selectionsFor(type).map((code, i) => ({
+      code,
+      priceMilli: Math.round(odds[i]! * 1000),
+    })),
+  });
+
+  it("keeps the board's higher margin, and no selection above the board's price", () => {
+    // Half-time/full-time at the board's own 30% margin.
+    const board = book('htft', null, [2.5, 15, 40, 4.5, 5, 9, 30, 16, 9.5]);
+    const ours = priceBoardMarket(board)!;
+    expect(ours.selections.map((s) => s.code)).toEqual(selectionsFor('htft'));
+    ours.selections.forEach((s, i) =>
+      expect(s.oddsMilli).toBeLessThanOrEqual(board.prices[i]!.priceMilli),
+    );
+    const boardOverround = board.prices.reduce((sum, p) => sum + 1000 / p.priceMilli, 0);
+    expect(bookOverround(ours)).toBeGreaterThanOrEqual(boardOverround - 1e-9);
+  });
+
+  it('applies our margin where the board takes less', () => {
+    const board = book('oe', null, [1.95, 1.95]); // a 2.6% board margin
+    const ours = priceBoardMarket(board)!;
+    expect(bookOverround(ours)).toBeGreaterThan(1 + DEFAULT_MARGIN_BPS / 10_000 - 0.01);
+    ours.selections.forEach((s) => expect(s.oddsMilli).toBeLessThanOrEqual(1950));
+  });
+
+  it("keeps the board's prices on a correct score list that does not cover every score", () => {
+    const board = book('ht_cs', null, [3.2, 6, 21, 5, 7, 23, 13, 17, 41]);
+    const ours = priceBoardMarket(board)!;
+    expect(ours.selections.map((s) => s.oddsMilli)).toEqual(board.prices.map((p) => p.priceMilli));
+    // Far above any real margin: a mapping error, not a price.
+    expect(priceBoardMarket(book('ht_cs', null, [1.5, 2, 3, 2, 2.5, 4, 3, 3.5, 6]))).toBeNull();
+  });
+
+  it('prices a double chance combination against a fair total of 2', () => {
+    const ours = priceBoardMarket(book('dc_btts', null, [3.1, 1.9, 2.4, 1.8, 3.6, 3.9]))!;
+    expect(bookOverround(ours)).toBeGreaterThan(2);
+    expect(bookOverround(ours)).toBeLessThan(2 * 1.35);
+  });
+
+  it('property: every selection at or below the board price, over random complete books', () => {
+    const types = RULE_MARKET_CODES.filter(
+      (t) => RULE_MARKETS[t].cover !== null && RULE_MARKETS[t].line === 'none',
+    );
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...types),
+        fc.double({ min: 0, max: 0.25, noNaN: true }),
+        fc.integer({ min: 1, max: 1_000_000 }),
+        (type, boardMargin, seed) => {
+          const codes = selectionsFor(type);
+          const cover = RULE_MARKETS[type].cover!;
+          // Random positive weights scaled to the cover: a fair book, then the board's margin.
+          let x = seed;
+          const weights = codes.map(() => ((x = (x * 48271) % 2147483647) % 1000) + 1);
+          const sum = weights.reduce((a, b) => a + b, 0);
+          const prices = codes.map((code, i) => ({
+            code,
+            priceMilli: Math.max(
+              1010,
+              Math.min(
+                1_000_000,
+                Math.floor(1000 / ((weights[i]! / sum) * cover * (1 + boardMargin))),
+              ),
+            ),
+          }));
+          const ours = priceBoardMarket({ type, line: null, prices });
+          if (ours === null) return;
+          ours.selections.forEach((s, i) =>
+            expect(s.oddsMilli).toBeLessThanOrEqual(prices[i]!.priceMilli),
+          );
+        },
+      ),
+      { numRuns: 300 },
     );
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  isRuleMarketType,
   MARKET_TYPES,
   resolveSelection,
   selectionsFor,
@@ -112,27 +113,29 @@ function fixture(sport: SportCode = 'football', overrides: Partial<UpsertFixture
   } satisfies UpsertFixtureInput;
 }
 
-/** Every market of the sport with distinct, valid prices. */
+/** Every original market of the sport (not the score-rule ones) with distinct, valid prices. */
 function marketsFor(sport: SportCode, lines: readonly string[] = FOOTBALL_LINES) {
-  return SPORT_MARKETS[sport].flatMap((type): FixtureMarketInput[] => {
-    const typeLines: Array<string | null> = !MARKET_TYPES[type].hasLine
-      ? [null]
-      : type === 'total'
-        ? ['215.5']
-        : type === 'ah'
-          ? [...AH_LINES]
-          : type === 'eh'
-            ? [...EH_LINES]
-            : [...lines];
-    return typeLines.map((line) => ({
-      type,
-      line,
-      selections: selectionsFor(type).map((code, index) => ({
-        code,
-        oddsMilli: 1500 + 100 * index,
-      })),
-    }));
-  });
+  return SPORT_MARKETS[sport]
+    .filter((type) => !isRuleMarketType(type))
+    .flatMap((type): FixtureMarketInput[] => {
+      const typeLines: Array<string | null> = !MARKET_TYPES[type].hasLine
+        ? [null]
+        : type === 'total'
+          ? ['215.5']
+          : type === 'ah'
+            ? [...AH_LINES]
+            : type === 'eh'
+              ? [...EH_LINES]
+              : [...lines];
+      return typeLines.map((line) => ({
+        type,
+        line,
+        selections: selectionsFor(type).map((code, index) => ({
+          code,
+          oddsMilli: 1500 + 100 * index,
+        })),
+      }));
+    });
 }
 
 function withOdds(

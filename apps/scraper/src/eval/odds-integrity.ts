@@ -165,6 +165,8 @@ function checkBook(
   for (const [key, m] of byKey) {
     const margin = declared(m.type);
     const cover = MARKET_OUTCOME_COVER[m.type];
+    // A market that does not list every outcome (a board's correct-score list) has no book to check.
+    if (cover === null) continue;
     const sel = selectionMap(m);
     // selection set and price bounds
     const expected = selectionsFor(m.type);

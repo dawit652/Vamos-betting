@@ -63,7 +63,7 @@ export async function readHulusportBoard(
     unresolved: 0,
     skipped: 0,
     rejected: 0,
-    boardEvents: { created: 0, updated: 0, skipped: 0 },
+    boardEvents: { created: 0, updated: 0, skipped: 0, suspended: 0 },
   };
   if (base === null) return summary;
   const response = await fetchImpl(`${base}${HULUSPORT_BOARD_PATH}?hours=${BOARD_HOURS}`, {

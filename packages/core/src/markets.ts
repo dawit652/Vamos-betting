@@ -14,10 +14,25 @@
  * ("-1", "2"), settled 1/X/2 on the adjusted score.
  */
 
+import {
+  isRuleMarketType,
+  RULE_MARKET_CODES,
+  RULE_MARKETS,
+  ruleSelectionLabel,
+  type MarketGroup,
+  type RuleMarketTypeCode,
+} from './markets-rules';
+
 export type SportCode = 'football' | 'basketball' | 'tennis' | 'volleyball';
 
-export type MarketTypeCode =
+/** The original market types, priced by our own models and settled by resolveSelection's switch. */
+export type BaseMarketTypeCode =
   '1x2' | 'dc' | 'ou' | 'ah' | 'eh' | 'btts' | 'dnb' | 'ht_1x2' | 'cs' | 'ml' | 'total' | 'winner';
+
+/** Every market type: the original ones and the score-rule football markets (markets-rules.ts). */
+export type MarketTypeCode = BaseMarketTypeCode | RuleMarketTypeCode;
+
+export type { MarketGroup, RuleMarketTypeCode };
 
 export interface MarketTypeDefinition {
   code: MarketTypeCode;
@@ -26,8 +41,12 @@ export interface MarketTypeDefinition {
   name: { en: string; am: string };
   /** True when the market needs a line: a half-point total ("2.5") or a handicap ("-1.5"). */
   hasLine: boolean;
-  /** The part of the match the market is settled on. */
+  /** The part of the match the market is about ('half_time': the first half). */
   period: 'full_time' | 'half_time';
+  /** Settling needs the half-time score (first-half, second-half and half-time/full-time markets). */
+  needsHalfTime: boolean;
+  /** The section of the match page the market is shown in. */
+  group: MarketGroup;
   /** Display order within the sport, ascending. */
   sortOrder: number;
 }
@@ -48,112 +67,158 @@ export type SelectionResult = 'won' | 'lost' | 'void';
 type Outcome = '1' | 'X' | '2';
 type Label = { en: string; am: string };
 
-function defineMarket(definition: MarketTypeDefinition): MarketTypeDefinition {
-  return Object.freeze({ ...definition, name: Object.freeze({ ...definition.name }) });
+/** The page section of each original market type. */
+const BASE_GROUP: Readonly<Record<BaseMarketTypeCode, MarketGroup>> = {
+  '1x2': 'main',
+  dc: 'main',
+  ou: 'goals',
+  ah: 'main',
+  eh: 'main',
+  btts: 'goals',
+  dnb: 'main',
+  ht_1x2: 'halves',
+  cs: 'scores',
+  ml: 'main',
+  total: 'main',
+  winner: 'main',
+};
+
+function defineMarket(
+  definition: Omit<MarketTypeDefinition, 'needsHalfTime' | 'group'> & { code: BaseMarketTypeCode },
+): MarketTypeDefinition {
+  return Object.freeze({
+    ...definition,
+    needsHalfTime: definition.period === 'half_time',
+    group: BASE_GROUP[definition.code],
+    name: Object.freeze({ ...definition.name }),
+  });
 }
 
 function frozenList<T>(...items: T[]): readonly T[] {
   return Object.freeze(items);
 }
 
+const BASE_MARKET_TYPES: Readonly<Record<BaseMarketTypeCode, MarketTypeDefinition>> = Object.freeze(
+  {
+    '1x2': defineMarket({
+      code: '1x2',
+      sport: 'football',
+      name: { en: 'Match Result', am: 'የጨዋታ ውጤት' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 10,
+    }),
+    dc: defineMarket({
+      code: 'dc',
+      sport: 'football',
+      name: { en: 'Double Chance', am: 'ድርብ ዕድል' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 20,
+    }),
+    ou: defineMarket({
+      code: 'ou',
+      sport: 'football',
+      name: { en: 'Total Goals Over/Under', am: 'ጠቅላላ ጎል ከ በላይ/በታች' },
+      hasLine: true,
+      period: 'full_time',
+      sortOrder: 30,
+    }),
+    ah: defineMarket({
+      code: 'ah',
+      sport: 'football',
+      name: { en: 'Asian Handicap', am: 'የእስያ ሃንዲካፕ' },
+      hasLine: true,
+      period: 'full_time',
+      sortOrder: 32,
+    }),
+    eh: defineMarket({
+      code: 'eh',
+      sport: 'football',
+      name: { en: '3-Way Handicap', am: 'ባለሦስት ውጤት ሃንዲካፕ' },
+      hasLine: true,
+      period: 'full_time',
+      sortOrder: 34,
+    }),
+    btts: defineMarket({
+      code: 'btts',
+      sport: 'football',
+      name: { en: 'Both Teams To Score', am: 'ሁለቱም ቡድኖች ያገባሉ' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 40,
+    }),
+    dnb: defineMarket({
+      code: 'dnb',
+      sport: 'football',
+      name: { en: 'Draw No Bet', am: 'አቻ ከሆነ ገንዘብ ይመለሳል' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 50,
+    }),
+    ht_1x2: defineMarket({
+      code: 'ht_1x2',
+      sport: 'football',
+      name: { en: 'Half-time Result', am: 'የመጀመሪያ አጋማሽ ውጤት' },
+      hasLine: false,
+      period: 'half_time',
+      sortOrder: 60,
+    }),
+    cs: defineMarket({
+      code: 'cs',
+      sport: 'football',
+      name: { en: 'Correct Score', am: 'ትክክለኛ ውጤት' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 70,
+    }),
+    ml: defineMarket({
+      code: 'ml',
+      sport: 'basketball',
+      name: { en: 'Winner (incl. overtime)', am: 'አሸናፊ (ተጨማሪ ሰዓትን ጨምሮ)' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 10,
+    }),
+    total: defineMarket({
+      code: 'total',
+      sport: 'basketball',
+      name: { en: 'Total Points Over/Under', am: 'ጠቅላላ ነጥብ ከ በላይ/በታች' },
+      hasLine: true,
+      period: 'full_time',
+      sortOrder: 20,
+    }),
+    winner: defineMarket({
+      code: 'winner',
+      sport: 'tennis',
+      name: { en: 'Match Winner', am: 'የጨዋታ አሸናፊ' },
+      hasLine: false,
+      period: 'full_time',
+      sortOrder: 10,
+    }),
+  },
+);
+
+/** Every market type: the original ones and the score-rule football markets. */
 export const MARKET_TYPES: Readonly<Record<MarketTypeCode, MarketTypeDefinition>> = Object.freeze({
-  '1x2': defineMarket({
-    code: '1x2',
-    sport: 'football',
-    name: { en: 'Match Result', am: 'የጨዋታ ውጤት' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 10,
-  }),
-  dc: defineMarket({
-    code: 'dc',
-    sport: 'football',
-    name: { en: 'Double Chance', am: 'ድርብ ዕድል' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 20,
-  }),
-  ou: defineMarket({
-    code: 'ou',
-    sport: 'football',
-    name: { en: 'Total Goals Over/Under', am: 'ጠቅላላ ጎል ከ በላይ/በታች' },
-    hasLine: true,
-    period: 'full_time',
-    sortOrder: 30,
-  }),
-  ah: defineMarket({
-    code: 'ah',
-    sport: 'football',
-    name: { en: 'Asian Handicap', am: 'የእስያ ሃንዲካፕ' },
-    hasLine: true,
-    period: 'full_time',
-    sortOrder: 32,
-  }),
-  eh: defineMarket({
-    code: 'eh',
-    sport: 'football',
-    name: { en: '3-Way Handicap', am: 'ባለሦስት ውጤት ሃንዲካፕ' },
-    hasLine: true,
-    period: 'full_time',
-    sortOrder: 34,
-  }),
-  btts: defineMarket({
-    code: 'btts',
-    sport: 'football',
-    name: { en: 'Both Teams To Score', am: 'ሁለቱም ቡድኖች ያገባሉ' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 40,
-  }),
-  dnb: defineMarket({
-    code: 'dnb',
-    sport: 'football',
-    name: { en: 'Draw No Bet', am: 'አቻ ከሆነ ገንዘብ ይመለሳል' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 50,
-  }),
-  ht_1x2: defineMarket({
-    code: 'ht_1x2',
-    sport: 'football',
-    name: { en: 'Half-time Result', am: 'የመጀመሪያ አጋማሽ ውጤት' },
-    hasLine: false,
-    period: 'half_time',
-    sortOrder: 60,
-  }),
-  cs: defineMarket({
-    code: 'cs',
-    sport: 'football',
-    name: { en: 'Correct Score', am: 'ትክክለኛ ውጤት' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 70,
-  }),
-  ml: defineMarket({
-    code: 'ml',
-    sport: 'basketball',
-    name: { en: 'Winner (incl. overtime)', am: 'አሸናፊ (ተጨማሪ ሰዓትን ጨምሮ)' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 10,
-  }),
-  total: defineMarket({
-    code: 'total',
-    sport: 'basketball',
-    name: { en: 'Total Points Over/Under', am: 'ጠቅላላ ነጥብ ከ በላይ/በታች' },
-    hasLine: true,
-    period: 'full_time',
-    sortOrder: 20,
-  }),
-  winner: defineMarket({
-    code: 'winner',
-    sport: 'tennis',
-    name: { en: 'Match Winner', am: 'የጨዋታ አሸናፊ' },
-    hasLine: false,
-    period: 'full_time',
-    sortOrder: 10,
-  }),
-});
+  ...BASE_MARKET_TYPES,
+  ...Object.fromEntries(
+    RULE_MARKET_CODES.map((code) => {
+      const spec = RULE_MARKETS[code];
+      const definition: MarketTypeDefinition = Object.freeze({
+        code,
+        sport: 'football',
+        name: Object.freeze({ ...spec.name }),
+        hasLine: spec.line !== 'none',
+        period: spec.period,
+        needsHalfTime: spec.needsHalfTime,
+        group: spec.group,
+        sortOrder: spec.sortOrder,
+      });
+      return [code, definition];
+    }),
+  ),
+} as Record<MarketTypeCode, MarketTypeDefinition>);
 
 /** Markets offered per sport, in display order. */
 export const SPORT_MARKETS: Readonly<Record<SportCode, readonly MarketTypeCode[]>> = Object.freeze({
@@ -167,6 +232,7 @@ export const SPORT_MARKETS: Readonly<Record<SportCode, readonly MarketTypeCode[]
     'dnb',
     'ht_1x2',
     'cs',
+    ...[...RULE_MARKET_CODES].sort((a, b) => RULE_MARKETS[a].sortOrder - RULE_MARKETS[b].sortOrder),
   ),
   basketball: frozenList<MarketTypeCode>('ml', 'total'),
   tennis: frozenList<MarketTypeCode>('winner'),
@@ -209,7 +275,13 @@ const SELECTIONS: Readonly<Record<MarketTypeCode, readonly string[]>> = Object.f
   ml: SELECTIONS_TWO_WAY,
   total: SELECTIONS_OVER_UNDER,
   winner: SELECTIONS_TWO_WAY,
-});
+  ...Object.fromEntries(RULE_MARKET_CODES.map((code) => [code, RULE_MARKETS[code].selections])),
+} as Record<MarketTypeCode, readonly string[]>);
+
+/** Settling a market of this type needs the half-time score. */
+export function needsHalfTimeScore(type: MarketTypeCode): boolean {
+  return definitionOf(type).needsHalfTime;
+}
 
 /** The 1X2 outcomes each double-chance selection covers. */
 const DOUBLE_CHANCE_COVERS: Readonly<Record<string, readonly Outcome[]>> = Object.freeze({
@@ -313,6 +385,7 @@ export function selectionLabel(
 ): { en: string; am: string } {
   const canonical = checkedLine(type, line);
   assertSelection(type, selection);
+  if (isRuleMarketType(type)) return ruleSelectionLabel(type, selection, teams, canonical);
   const { home, away } = teams;
   if (type === 'ah' || type === 'eh') {
     const handicap = Number(canonical);
@@ -382,6 +455,15 @@ export function resolveSelection(
 
   const score = checkedScore(input.score);
   const { home, away } = score;
+  if (isRuleMarketType(type)) {
+    const spec = RULE_MARKETS[type];
+    const { htHome, htAway } = score;
+    const ht = isAbsent(htHome) || isAbsent(htAway) ? null : { home: htHome, away: htAway };
+    if (spec.needsHalfTime && ht === null) {
+      throw new RangeError(`the half-time score is required to settle ${type}`);
+    }
+    return spec.resolve(selection, line === null ? null : Number(line), { ft: { home, away }, ht });
+  }
   switch (type) {
     case '1x2':
       return wonIf(selection === outcomeOf(home, away));
@@ -481,6 +563,8 @@ export function certainMarketResult(
   const line = checkedLine(type, market.line);
   const current = checkedInPlayScore(score);
   const { home, away } = current;
+  // Score-rule markets are only ever settled at full time.
+  if (isRuleMarketType(type)) return null;
   let decided: boolean;
   switch (type) {
     case 'ou':
@@ -551,7 +635,9 @@ function checkedLine(type: MarketTypeCode, line: string | null | undefined): str
   if (definition.hasLine) {
     if (isAbsent(line)) throw new RangeError(`market "${type}" requires a line`);
     if (type === 'ah') return String(parseHandicap(line));
-    if (type === 'eh') return String(parseHandicap(line, { wholeOnly: true }));
+    if (type === 'eh' || (isRuleMarketType(type) && RULE_MARKETS[type].line === 'handicap3')) {
+      return String(parseHandicap(line, { wholeOnly: true }));
+    }
     return String(parseLine(line));
   }
   if (!isAbsent(line)) {

@@ -1,4 +1,4 @@
-import { SPORT_MARKETS, isValidOddsMilli } from '@vamos/core';
+import { isRuleMarketType, SPORT_MARKETS, isValidOddsMilli } from '@vamos/core';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_HORIZON_HOURS,
@@ -398,7 +398,10 @@ describe('MockFeedProvider.price', () => {
   it('prices every generated fixture with valid odds for its sport', () => {
     for (const f of provider.fixtures(SATURDAY, 48)) {
       const markets = provider.price(f);
-      expect([...new Set(markets.map((m) => m.type))]).toEqual([...SPORT_MARKETS[f.sport]]);
+      // Our own model prices the original markets; the score-rule ones come from a board.
+      expect([...new Set(markets.map((m) => m.type))]).toEqual(
+        SPORT_MARKETS[f.sport].filter((t) => !isRuleMarketType(t)),
+      );
       for (const m of markets)
         for (const s of m.selections) expect(isValidOddsMilli(s.oddsMilli)).toBe(true);
     }

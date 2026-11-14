@@ -59,6 +59,8 @@ export interface BoardEventsSummary {
   updated: number;
   /** Matches not listed: our league or team, stale or unpriceable, too close to kickoff. */
   skipped: number;
+  /** Listed matches this read could not price, suspended. */
+  suspended: number;
 }
 
 const leagueKeyOf = (m: BoardMatch): string | null =>
@@ -79,9 +81,10 @@ export async function syncBoardEvents(
   entries: readonly BoardEntry[],
   now: Date,
 ): Promise<BoardEventsSummary> {
-  const summary: BoardEventsSummary = { created: 0, updated: 0, skipped: 0 };
+  const summary: BoardEventsSummary = { created: 0, updated: 0, skipped: 0, suspended: 0 };
   if (!(await getHulusportPricing(ctx.db)).enabled) return summary;
   const catalog = await loadBoardCatalog(ctx.db, 'hulusport');
+  const priced = new Set<string>();
 
   // Leagues Nahubet lists itself: never add board events there.
   const ours = new Set<string>();
@@ -114,8 +117,13 @@ export async function syncBoardEvents(
       summary.skipped += 1;
       continue;
     }
-    const markets = priceBoardMarkets(m.markets);
-    if (!markets.some((x) => x.type === '1x2') || !checkMarkets(markets).ok) {
+    // A market that fails the sanity rules (O2, with each score-rule market's own overround bound)
+    // is left out on its own; without a sane 1X2 the match is not priced at all.
+    const offered = priceBoardMarkets(m.markets);
+    const check = checkMarkets(offered);
+    const failing = new Set(check.ok ? [] : check.issues.map((issue) => issue.market));
+    const markets = offered.filter((x) => !failing.has(marketKey(x.type, x.line)));
+    if (failing.has(null) || !markets.some((x) => x.type === '1x2')) {
       summary.skipped += 1;
       continue;
     }
@@ -173,9 +181,23 @@ export async function syncBoardEvents(
       summary.skipped += 1;
       continue;
     }
+    priced.add(String(m.id));
     if (outcome.created) summary.created += 1;
     else summary.updated += 1;
     await publishAfterCommit(ctx.redis, messages, ctx.channel, ctx.logger);
+  }
+
+  // A listed board event whose match this read could not price (no 1X2 on offer, a book that fails
+  // O2, a league or team that turned out to be ours, too close to kickoff, ...) must not keep its
+  // last prices open: its board row is fresh, so the stale sweep would not catch it. The next read
+  // that prices it re-opens what the board quotes.
+  const seen = new Set(entries.map((e) => String(e.match.id)));
+  for (const event of await listBoardEvents(ctx.db, now)) {
+    if (!seen.has(event.feedRef) || priced.has(event.feedRef)) continue;
+    const change = await ctx.db.transaction((tx) => suspendEvent(tx, event.eventId));
+    if (!change.changed) continue;
+    summary.suspended += 1;
+    await publishAfterCommit(ctx.redis, change.messages, ctx.channel, ctx.logger);
   }
   return summary;
 }

@@ -9,7 +9,7 @@ import { events } from '../schema/catalog';
 export const DEFAULT_LISTED_WINDOW_MS = 36 * 3_600_000;
 
 const HALF_TIME_MARKET_TYPES: readonly string[] = (Object.keys(MARKET_TYPES) as MarketTypeCode[])
-  .filter((code) => MARKET_TYPES[code].period === 'half_time')
+  .filter((code) => MARKET_TYPES[code].needsHalfTime)
   .sort();
 
 export type ScrapedEventStatus =

@@ -340,7 +340,7 @@ describe('Hulusport matches Nahubet does not list', () => {
       await switchTo(true);
       const first = serveBoard(boardOf(h.now(), [ownMatch(h.now())]));
       const summary = await readHulusportBoard(h.ctx, first.fetchImpl);
-      expect(summary.boardEvents).toEqual({ created: 1, updated: 0, skipped: 0 });
+      expect(summary.boardEvents).toEqual({ created: 1, updated: 0, skipped: 0, suspended: 0 });
       const [event] = await boardEvents();
       expect(event).toMatchObject({
         feed_ref: '2281710',
@@ -439,8 +439,38 @@ describe('Hulusport matches Nahubet does not list', () => {
         }),
       ]);
       const summary = await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl);
-      expect(summary.boardEvents).toEqual({ created: 0, updated: 0, skipped: 4 });
+      expect(summary.boardEvents).toEqual({ created: 0, updated: 0, skipped: 4, suspended: 0 });
       expect(await boardEvents()).toHaveLength(0);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'suspends a listed match the board can no longer price, and re-opens it when it can',
+    async () => {
+      await createdEvent();
+      await switchTo(true);
+      await readHulusportBoard(h.ctx, serveBoard(boardOf(h.now(), [ownMatch(h.now())])).fetchImpl);
+      const [event] = await boardEvents();
+      const statuses = async () => [...(await marketStatus(event!.id)).values()];
+      expect(await statuses()).toEqual(['open', 'open', 'open']);
+
+      // Hulusport takes its 1X2 off while still listing the match: the row stays fresh, so only
+      // this rule stops the last prices from staying open.
+      h.advance(2 * MINUTE);
+      const no1x2 = ownMatch(h.now());
+      no1x2.items[0]!.odds[0]!.is_available = false;
+      const off = await readHulusportBoard(h.ctx, serveBoard(boardOf(h.now(), [no1x2])).fetchImpl);
+      expect(off.boardEvents).toMatchObject({ updated: 0, skipped: 1, suspended: 1 });
+      expect(await statuses()).toEqual(['suspended', 'suspended', 'suspended']);
+
+      h.advance(2 * MINUTE);
+      const back = await readHulusportBoard(
+        h.ctx,
+        serveBoard(boardOf(h.now(), [ownMatch(h.now())])).fetchImpl,
+      );
+      expect(back.boardEvents).toMatchObject({ updated: 1, suspended: 0 });
+      expect(await statuses()).toEqual(['open', 'open', 'open']);
     },
     TEST_TIMEOUT,
   );

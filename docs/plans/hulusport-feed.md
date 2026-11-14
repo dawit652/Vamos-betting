@@ -98,6 +98,8 @@ In `/opt/nahubet-new/infra/.env.prod`, set `SCRAPER_HULUSPORT_URL=http://mrx:310
 ## Open points
 
 - **Hulusport may refuse the server's address.** The server is in Germany, and an old test script used an Ethiopian proxy. If the poller logs HTTP 403 or keeps backing off, the board stays empty and Nahubet keeps its own prices.
-- **Hulusport's TLS certificate expired on 14 October 2026.** mr-x connects with certificate checks off (`rejectUnauthorized: false`). Anyone between mr-x and Hulusport could feed it false odds, and those would become our prices. The safe fix is to accept only Hulusport's known public key (pinning) while its certificate stays expired, and normal checks once it is renewed.
+- **Hulusport's TLS certificate expired on 14 October 2026; mr-x pins its key** (since 14 November, `tls-pin.js`).
+  - mr-x trusts an answer only from a valid certificate, or from the expired one carrying the pinned public key (`HULUSPORT_PIN` in `/opt/mr-x/.env`, base64 SHA-256 of the key: `Uyyzf+6LhNwjDRPld70Rwq3eiidVe08Uwq2iQNj5veM=`, read from Ethiopia and from the server). Anything else is refused.
+  - If Hulusport renews its certificate, normal checks apply and the pin no longer matters. If it changes key while still expired, every request is refused: the poller logs the new key, Hulusport prices go stale, and Nahubet suspends those matches by itself. Check the new key before setting it.
 - **Mixed books.** When Hulusport lacks a market that we price, that market keeps our price next to Hulusport-based ones. Accumulators cannot combine markets of one match (`duplicate_event`), but two singles on related markets could find an edge if the two prices disagree by more than the margin. Watch the out-of-line alarms after switching on.
 - **Close-price measurement** (`scrape_close_prices`) still labels such events `market` or `model` by their base key.

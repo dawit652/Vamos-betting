@@ -16,6 +16,12 @@ export * from './settlement';
 export * from './cashout';
 export * from './jackpot';
 export * from './markets';
+export {
+  isRuleMarketType,
+  RULE_MARKET_CODES,
+  RULE_MARKETS,
+  type RuleMarketSpec,
+} from './markets-rules';
 export * from './market-consensus';
 export * from './consensus-tolerance';
 export * from './best-price';

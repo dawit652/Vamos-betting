@@ -21,8 +21,12 @@ import {
   selectionLabel,
   selectionsFor,
 } from './markets';
+import { isRuleMarketType } from './markets-rules';
 
-const ALL_TYPES = Object.keys(MARKET_TYPES) as MarketTypeCode[];
+/** The original market types (the score-rule ones are tested in markets-rules.test.ts). */
+const ALL_TYPES = (Object.keys(MARKET_TYPES) as MarketTypeCode[]).filter(
+  (t) => !isRuleMarketType(t),
+);
 const LINE_TYPES = ALL_TYPES.filter((type) => MARKET_TYPES[type].hasLine);
 const NON_LINE_TYPES = ALL_TYPES.filter((type) => !MARKET_TYPES[type].hasLine);
 /** Markets with a half-point total line (the handicaps take other lines). */
@@ -123,6 +127,8 @@ describe('MARKET_TYPES', () => {
       name: { en: 'Match Result', am: 'የጨዋታ ውጤት' },
       hasLine: false,
       period: 'full_time',
+      needsHalfTime: false,
+      group: 'main',
       sortOrder: expect.any(Number),
     });
     expect(MARKET_TYPES.dc.name).toEqual({ en: 'Double Chance', am: 'ድርብ ዕድል' });
@@ -167,7 +173,8 @@ describe('MARKET_TYPES', () => {
 
 describe('SPORT_MARKETS', () => {
   it('lists the markets of each sport', () => {
-    expect(SPORT_MARKETS).toEqual({
+    // Football lists the original nine first, then the score-rule markets (markets-rules.test.ts).
+    expect({ ...SPORT_MARKETS, football: SPORT_MARKETS.football.slice(0, 9) }).toEqual({
       football: ['1x2', 'dc', 'ou', 'ah', 'eh', 'btts', 'dnb', 'ht_1x2', 'cs'],
       basketball: ['ml', 'total'],
       tennis: ['winner'],
@@ -185,7 +192,7 @@ describe('SPORT_MARKETS', () => {
 
   it('lists every market type, each under its own sport (winner is shared)', () => {
     const listed = new Set(Object.values(SPORT_MARKETS).flat());
-    expect([...listed].sort()).toEqual([...ALL_TYPES].sort());
+    expect([...listed].sort()).toEqual(Object.keys(MARKET_TYPES).sort());
     for (const [sport, codes] of Object.entries(SPORT_MARKETS) as [
       SportCode,
       readonly MarketTypeCode[],

@@ -17,11 +17,13 @@ import type { SourceCapabilities } from '../adapters/capabilities';
 /** SCRAPER_HALF_TIME_MARKETS: `all` (every event, the default) or `covered`. */
 export type HalfTimeMarketsSetting = 'all' | 'covered';
 
-/** True for a market type settled on the half-time score; an unknown type is not one. */
+/**
+ * True for a market type whose settlement needs the half-time score (the first half, the second
+ * half, half-time/full-time and the other half markets: `needsHalfTime` in MARKET_TYPES); an unknown
+ * type is not one.
+ */
 export function isHalfTimeMarket(type: string): boolean {
-  return (
-    Object.hasOwn(MARKET_TYPES, type) && MARKET_TYPES[type as MarketTypeCode].period === 'half_time'
-  );
+  return Object.hasOwn(MARKET_TYPES, type) && MARKET_TYPES[type as MarketTypeCode].needsHalfTime;
 }
 
 /** The markets without the half-time ones, in their order; every other market is kept as it is. */

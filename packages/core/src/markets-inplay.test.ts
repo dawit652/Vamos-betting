@@ -11,8 +11,12 @@ import {
   resolveSelection,
   selectionsFor,
 } from './markets';
+import { isRuleMarketType } from './markets-rules';
 
-const ALL_TYPES = Object.keys(MARKET_TYPES) as MarketTypeCode[];
+/** The original market types (score-rule markets are never decided in play). */
+const ALL_TYPES = (Object.keys(MARKET_TYPES) as MarketTypeCode[]).filter(
+  (t) => !isRuleMarketType(t),
+);
 /** Markets that are only ever decided at full time. */
 const FULL_TIME_ONLY: readonly MarketTypeCode[] = ['1x2', 'dc', 'dnb', 'ah', 'eh', 'ml', 'winner'];
 

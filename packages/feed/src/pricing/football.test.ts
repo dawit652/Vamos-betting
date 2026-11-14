@@ -1,4 +1,5 @@
 import {
+  isRuleMarketType,
   MAX_ODDS_MILLI,
   SPORT_MARKETS,
   isValidOddsMilli,
@@ -203,10 +204,13 @@ describe('priceFootball prematch', () => {
       ah: DEFAULT_ASIAN_HANDICAP_LINES,
       eh: DEFAULT_THREE_WAY_HANDICAP_LINES,
     };
-    const expected = SPORT_MARKETS.football.flatMap((type) => {
-      const lines = linesOf[type];
-      return lines === undefined ? [type] : lines.map((line) => `${type}:${line}`);
-    });
+    // The original markets only: the score-rule markets are priced from a board, not the model.
+    const expected = SPORT_MARKETS.football
+      .filter((type) => !isRuleMarketType(type))
+      .flatMap((type) => {
+        const lines = linesOf[type];
+        return lines === undefined ? [type] : lines.map((line) => `${type}:${line}`);
+      });
     expect(markets.map((m) => (m.line === null ? m.type : `${m.type}:${m.line}`))).toEqual(
       expected,
     );

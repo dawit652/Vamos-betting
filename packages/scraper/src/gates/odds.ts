@@ -1,8 +1,11 @@
 import {
+  isRuleMarketType,
   isValidOddsMilli,
   MARKET_TYPES,
   type MarketTypeCode,
   marketKey,
+  RULE_MARKET_CODES,
+  RULE_MARKETS,
   selectionsFor,
 } from '@vamos/core';
 import {
@@ -46,7 +49,7 @@ export interface GateMarket {
  * outcome exactly twice. A book under the bound is a guaranteed win for a
  * bettor backing every selection, so every market is checked.
  */
-export const MARKET_OUTCOME_COVER: Readonly<Record<MarketTypeCode, number>> = Object.freeze({
+export const MARKET_OUTCOME_COVER: Readonly<Record<MarketTypeCode, number | null>> = Object.freeze({
   '1x2': 1,
   dc: 2,
   ou: 1,
@@ -59,7 +62,19 @@ export const MARKET_OUTCOME_COVER: Readonly<Record<MarketTypeCode, number>> = Ob
   ml: 1,
   total: 1,
   winner: 1,
-});
+  // Score-rule markets (markets-rules.ts): 1, 2 for double chance combinations, null for a correct
+  // score that does not list every score (no lower bound: backing every listed score can lose).
+  ...Object.fromEntries(RULE_MARKET_CODES.map((code) => [code, RULE_MARKETS[code].cover])),
+} as Record<MarketTypeCode, number | null>);
+
+/**
+ * The highest overround a book of this type may have: OVERROUND_MAX, or the type's own bound for a
+ * score-rule market, which the board's own margins on many-way markets (half-time/full-time
+ * combinations, correct scores) set (docs/plans/hulusport-feed.md).
+ */
+export function maxOverroundOf(type: MarketTypeCode): number {
+  return isRuleMarketType(type) ? RULE_MARKETS[type].maxOverround : OVERROUND_MAX;
+}
 
 /**
  * O1: a team's ratings may price real bets. True when `manual` is exactly 1 (a
@@ -233,14 +248,17 @@ export function checkMarkets(markets: readonly GateMarket[]): OddsCheck {
     const odds = market.selections.map((s) => BigInt(s.oddsMilli));
     const product = odds.reduce((p, o) => p * o, 1n);
     const sum = odds.reduce((s, o) => s + (1000n * product) / o, 0n);
-    const cover = BigInt(MARKET_OUTCOME_COVER[market.type]);
+    const listedCover = MARKET_OUTCOME_COVER[market.type];
+    const cover = BigInt(listedCover ?? 1);
+    const max = maxOverroundOf(market.type);
+    const high = max === OVERROUND_MAX ? OVERROUND_HIGH : decimalRatio(max);
     const shown = (
       market.selections.reduce((s, x) => s + 1000 / x.oddsMilli, 0) / Number(cover)
     ).toFixed(4);
-    if (sum * OVERROUND_LOW.den < OVERROUND_LOW.num * cover * product) {
+    if (listedCover !== null && sum * OVERROUND_LOW.den < OVERROUND_LOW.num * cover * product) {
       issues.push(issue('overround_low', key, null, `overround ${shown} < ${OVERROUND_MIN}`));
-    } else if (sum * OVERROUND_HIGH.den > OVERROUND_HIGH.num * cover * product) {
-      issues.push(issue('overround_high', key, null, `overround ${shown} > ${OVERROUND_MAX}`));
+    } else if (sum * high.den > high.num * cover * product) {
+      issues.push(issue('overround_high', key, null, `overround ${shown} > ${max}`));
     }
   }
   return result(issues);

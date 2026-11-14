@@ -1,4 +1,11 @@
-import { canonicalLine, type MarketTypeCode, MARKET_TYPES, selectionsFor } from '@vamos/core';
+import {
+  canonicalLine,
+  isRuleMarketType,
+  type MarketTypeCode,
+  MARKET_TYPES,
+  RULE_MARKETS,
+  selectionsFor,
+} from '@vamos/core';
 import type { FeedMarket } from '../types';
 import { buildMarket, defaultMarginBps } from './book';
 
@@ -56,12 +63,57 @@ export function priceBoardMarket(
     }
     implied.set(code, 1000 / priceMilli);
   }
-  const total = fairTotal(market.type);
   const overround = [...implied.values()].reduce((sum, p) => sum + p, 0);
+  if (isRuleMarketType(market.type))
+    return priceRuleMarket(market, line, implied, overround, marginBps);
+  const total = fairTotal(market.type);
   if (!(overround >= total && overround <= total * MAX_BOARD_OVERROUND)) return null;
   const probabilities: Record<string, number> = {};
   for (const [code, p] of implied) probabilities[code] = (p * total) / overround;
   return buildMarket(market.type, line, probabilities, marginBps);
+}
+
+/**
+ * A score-rule market of the board (combinations, halves, exact goals, correct scores: owner's
+ * decision of 14 Nov 2026), never more generous than the board itself:
+ * - a market that lists every outcome is priced again with our margin or the board's, whichever is
+ *   higher, and each price is then capped at the board's own price for that selection;
+ * - a market that does not list every outcome (a correct score without "any other score") cannot be
+ *   re-margined: it keeps the board's prices.
+ * The board's overround must lie between the market's cover and its maxOverround (RULE_MARKETS).
+ */
+function priceRuleMarket(
+  market: BoardMarketInput,
+  line: string | null,
+  implied: ReadonlyMap<string, number>,
+  overround: number,
+  marginBps: number,
+): FeedMarket | null {
+  const spec = RULE_MARKETS[market.type as keyof typeof RULE_MARKETS];
+  const boardPrice = new Map(market.prices.map((p) => [p.code, p.priceMilli]));
+  const codes = selectionsFor(market.type);
+  if (spec.cover === null) {
+    if (!(overround <= spec.maxOverround)) return null;
+    return {
+      type: market.type,
+      line,
+      selections: codes.map((code) => ({ code, oddsMilli: boardPrice.get(code)! })),
+    };
+  }
+  const total = spec.cover;
+  if (!(overround >= total && overround <= total * spec.maxOverround)) return null;
+  const probabilities: Record<string, number> = {};
+  for (const [code, p] of implied) probabilities[code] = (p * total) / overround;
+  const boardMarginBps = Math.ceil((overround / total - 1) * 10_000);
+  const built = buildMarket(market.type, line, probabilities, Math.max(marginBps, boardMarginBps));
+  if (built === null) return null;
+  return {
+    ...built,
+    selections: built.selections.map((s) => ({
+      code: s.code,
+      oddsMilli: Math.min(s.oddsMilli, boardPrice.get(s.code)!),
+    })),
+  };
 }
 
 /** Every usable board market with our margin, in the order given. */

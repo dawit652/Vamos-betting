@@ -56,10 +56,72 @@ describe('parseHulusportMatch', () => {
         'ou:3.5',
         'ou:4.5',
         'ou:5.5',
+        // Score-rule markets: the board's correct score list (up to 6 goals) and odd/even.
+        'cs_max6:',
+        'oe:',
       ].sort(),
     );
-    // Correct score and odd/even are not offered from this source.
+    // Our own correct score market (with "any other score") is never taken from the board.
     expect(match.markets.some((m) => m.type === 'cs')).toBe(false);
+    const cs = match.markets.find((m) => m.type === 'cs_max6')!;
+    expect(cs.prices).toHaveLength(28);
+    expect(cs.prices.map((p) => p.code)).toContain('6-0');
+  });
+
+  it('reads combinations by their kind: "home/draw" is double chance in one, half-time/full-time in another', () => {
+    const items = [
+      {
+        bet_group: { name: 'Double chance & both teams to score' },
+        specifier: {},
+        odds: [
+          ['{$competitor1}/draw & yes', 3.1],
+          ['{$competitor1}/draw & no', 1.9],
+          ['{$competitor1}/{$competitor2} & yes', 2.4],
+          ['{$competitor1}/{$competitor2} & no', 1.8],
+          ['draw/{$competitor2} & yes', 3.6],
+          ['draw/{$competitor2} & no', 3.9],
+        ],
+      },
+      {
+        bet_group: { name: 'Halftime/fulltime' },
+        specifier: {},
+        odds: [
+          ['{$competitor1}/{$competitor1}', 2.5],
+          ['{$competitor1}/draw', 15],
+          ['{$competitor1}/{$competitor2}', 40],
+          ['draw/{$competitor1}', 4.5],
+          ['draw/draw', 5],
+          ['draw/{$competitor2}', 9],
+          ['{$competitor2}/{$competitor1}', 30],
+          ['{$competitor2}/draw', 16],
+          ['{$competitor2}/{$competitor2}', 9.5],
+        ],
+      },
+      {
+        bet_group: { name: '1st half - exact goals' },
+        specifier: { variant: 'sr:exact_goals:2+' },
+        odds: [
+          ['0', 2.8],
+          ['1', 2.4],
+          ['2+', 3.1],
+        ],
+      },
+    ].map((i) => ({
+      ...i,
+      odds: i.odds.map(([name, odd]) => ({ bet_type: { name }, odd, is_available: true })),
+    }));
+    const match = parse({ ...fixture(), items })!;
+    expect(match.dropped).toBe(0);
+    expect(match.markets.map((m) => m.type)).toEqual(['dc_btts', 'htft', 'ht_goals_exact2']);
+    expect(match.markets[0]!.prices.map((p) => p.code)).toEqual([
+      '1X&yes',
+      '1X&no',
+      '12&yes',
+      '12&no',
+      'X2&yes',
+      'X2&no',
+    ]);
+    expect(match.markets[1]!.prices[0]).toEqual({ code: '1/1', priceMilli: 2500 });
   });
 
   it('keeps every selection in Vamos display order with Hulusport prices in milli', () => {

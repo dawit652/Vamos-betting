@@ -1,4 +1,4 @@
-import { SPORT_MARKETS, type SportCode } from '@vamos/core';
+import { isRuleMarketType, SPORT_MARKETS, type SportCode } from '@vamos/core';
 import { describe, expect, it } from 'vitest';
 import { expectedPoints } from './basketball';
 import { expectedGoals } from './football';
@@ -53,7 +53,7 @@ describe('priceMatch', () => {
   ])('prices the %s markets', (sport, strengths) => {
     const markets = priceMatch(sport, strengths);
     const types = new Set(markets.map((m) => m.type));
-    expect([...types]).toEqual([...SPORT_MARKETS[sport]]);
+    expect([...types]).toEqual(SPORT_MARKETS[sport].filter((t) => !isRuleMarketType(t)));
   });
 
   it('passes the live state and margin through', () => {
