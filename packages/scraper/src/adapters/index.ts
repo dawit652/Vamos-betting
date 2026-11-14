@@ -34,6 +34,26 @@ export {
   readTheOddsApiUsage,
 } from './theoddsapi';
 export type { TheOddsApiConfig } from './theoddsapi';
+export {
+  HULUSPORT_COREDATA_PATH,
+  HULUSPORT_HOST,
+  HULUSPORT_MATCHES_PATH,
+  HULUSPORT_SOURCE_ID,
+  hulusportMatchPath,
+  parseHulusportCoredata,
+  parseHulusportMatch,
+  parseHulusportMatchList,
+  parseMrxBoard,
+} from './hulusport';
+export type {
+  BoardMarket,
+  BoardMatch,
+  MrxBoard,
+  HulusportCoredata,
+  HulusportLeague,
+  HulusportListedMatch,
+  HulusportMatch,
+} from './hulusport';
 export { americanToMilli, decimalToMilli, exactDecimal, priceToMilli } from './odds-price';
 export type { PriceFormat, PriceProblem, PriceResult } from './odds-price';
 export * from './capabilities';
