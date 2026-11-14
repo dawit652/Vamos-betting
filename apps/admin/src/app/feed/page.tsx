@@ -250,18 +250,18 @@ function HulusportPanel() {
   const allowed = data !== null && (data.enabled ? can('trading.status') : can('settings.edit'));
   return (
     <>
-      <h2>Hulusport prices</h2>
+      <h2>mr-x prices</h2>
       <Loading loading={view.loading && data === null} error={view.error} />
       {data !== null && (
-        <section className="panel" aria-label="Hulusport prices" style={{ marginBottom: 12 }}>
+        <section className="panel" aria-label="mr-x prices" style={{ marginBottom: 12 }}>
           <p>
             <Badge
-              value={data.enabled ? 'On: Hulusport prices' : 'Off: our own prices'}
+              value={data.enabled ? 'On: mr-x prices' : 'Off: our own prices'}
               tone={data.enabled ? 'warn' : 'good'}
             />{' '}
             {allowed ? (
               <ActionButton
-                label={data.enabled ? 'Switch to our prices' : 'Use Hulusport prices'}
+                label={data.enabled ? 'Switch to our prices' : 'Use mr-x prices'}
                 onAction={toggle}
               />
             ) : (
@@ -272,15 +272,15 @@ function HulusportPanel() {
             {data.updatedAt === null
               ? 'Never switched.'
               : `Last switched ${formatDateTime(data.updatedAt)} by ${data.updatedBy ?? ''}.`}{' '}
-            Hulusport prices older than {data.maxAgeMinutes} minutes are not used.
+            mr-x prices older than {data.maxAgeMinutes} minutes are not used.
           </p>
           <p>
-            Board last read: {ageText(data.board.lastReadAt)}. Newest Hulusport price:{' '}
+            Board last read: {ageText(data.board.lastReadAt)}. Newest mr-x price:{' '}
             {ageText(data.board.newestPricesAt)}. Upcoming matches: {data.board.upcoming}, linked to
             our matches: {data.board.linked}, with fresh prices: {data.board.fresh}.
           </p>
           <p>
-            Hulusport-only matches on the site: {data.events.upcoming} upcoming,{' '}
+            mr-x-only matches on the site: {data.events.upcoming} upcoming,{' '}
             {data.events.bettingOpen} open for betting. Their results are entered by hand.
           </p>
           {data.events.awaitingResultTotal > 0 && (
@@ -327,14 +327,14 @@ function HulusportPanel() {
               <summary>Not linked ({data.board.unlinked.length} shown)</summary>
               <p className="muted small">
                 Add an alias under Aliases for a team name we do not know; a match whose names are
-                known but that we do not list is simply not priced from Hulusport.
+                known but that we do not list is simply not priced from mr-x.
               </p>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Kickoff</th>
-                      <th>Hulusport league</th>
+                      <th>mr-x league</th>
                       <th>Match</th>
                       <th>Names known</th>
                     </tr>
