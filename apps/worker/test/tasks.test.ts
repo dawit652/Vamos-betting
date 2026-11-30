@@ -175,6 +175,7 @@ describe('createTasks', () => {
     'agent-statements',
     'retail-alerts',
     'service-health',
+    'disk-space',
     'retention-prune',
     'outbox-dispatch',
   ];
