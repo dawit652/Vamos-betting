@@ -38,7 +38,8 @@ export function MarketSections({
   const searchId = useId();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SectionFilter>('all');
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  // Owner, 30 Nov 2026: Main opens with the page; the other groups (full time, halves…) stay closed.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([MAIN_SECTION]));
 
   const all = useMemo(
     () => buildSections(markets, (m) => localName(m.name, locale)),

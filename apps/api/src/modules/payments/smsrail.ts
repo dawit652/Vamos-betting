@@ -318,15 +318,16 @@ function payoutAccountView(account: PayoutAccount): PayoutAccountView {
 
 /**
  * GET /payments/payout-accounts. The player's own wallet (their registered
- * phone) is saved for them once they are KYC-verified, so the common case
- * needs no setup.
+ * phone) is saved for them, with no identity verification (owner, 30 Nov
+ * 2026), so the common case needs no setup. `canAdd` (a bank account) needs
+ * a verified identity: a bank account is paid in the verified name only.
  */
 export async function listPlayerPayoutAccounts(
   deps: Pick<AppDeps, 'db' | 'clock'>,
   userId: string,
 ): Promise<PayoutAccountsResponse> {
   const { items, canAdd } = await withTxRetry(deps.db, async (tx) => {
-    const own = await ensureOwnWalletPayoutAccount(tx, { userId, now: deps.clock() });
+    await ensureOwnWalletPayoutAccount(tx, { userId, now: deps.clock() });
     const [kyc] = await tx
       .select({ status: kycProfiles.status })
       .from(kycProfiles)
@@ -334,7 +335,7 @@ export async function listPlayerPayoutAccounts(
       .limit(1);
     return {
       items: await listPayoutAccounts(tx, userId),
-      canAdd: own !== null || kyc?.status === 'verified',
+      canAdd: kyc?.status === 'verified',
     };
   });
   return {

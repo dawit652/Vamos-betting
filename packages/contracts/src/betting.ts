@@ -154,6 +154,8 @@ export const BetLegView = z.object({
   homeTeam: LocalizedNameSchema,
   awayTeam: LocalizedNameSchema,
   startTime: z.string(),
+  /** The match's competition (country and league), for the bet's details; always sent by the API. */
+  competitionName: LocalizedNameSchema.optional(),
   marketName: LocalizedNameSchema,
   selectionName: LocalizedNameSchema,
   oddsMilli: z.number().int(),

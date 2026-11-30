@@ -193,6 +193,7 @@ export function betLegView(leg: UserBetLeg): BetLegView {
     homeTeam: teamName(selection.homeTeam),
     awayTeam: teamName(selection.awayTeam),
     startTime: selection.startTime.toISOString(),
+    competitionName: localized(selection.competitionName),
     marketName: marketName(selection),
     selectionName: selectionName(selection),
     oddsMilli: leg.oddsMilli,

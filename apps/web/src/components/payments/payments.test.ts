@@ -191,15 +191,11 @@ describe('withdrawals', () => {
   it('marks the rules met or not yet met', () => {
     const state = (input: Parameters<typeof withdrawRules>[0]) =>
       Object.fromEntries(withdrawRules(input).map((r) => [r.id, r.state]));
-    expect(state({ kycStatus: 'verified', wageringRemaining: '0' })).toMatchObject({
-      kyc: 'ok',
-      wagering: 'ok',
-    });
-    expect(state({ kycStatus: 'pending', wageringRemaining: '500' })).toMatchObject({
-      kyc: 'todo',
-      wagering: 'todo',
-    });
-    expect(state({ kycStatus: null, wageringRemaining: null }).wagering).toBe('info');
+    expect(state({ wageringRemaining: '0' })).toMatchObject({ wagering: 'ok' });
+    expect(state({ wageringRemaining: '500' })).toMatchObject({ wagering: 'todo' });
+    expect(state({ wageringRemaining: null }).wagering).toBe('info');
+    // No "verify your identity first": a payout to the own phone needs none (owner, 30 Nov 2026).
+    expect(withdrawRules({ wageringRemaining: null }).map((r) => r.id)).not.toContain('kyc');
   });
 });
 

@@ -262,10 +262,6 @@ export const TEXT = {
   ticketPossibleWin: 'Possible win',
   ticketTax: 'Tax',
   ticketNetPay: 'Net pay',
-  ticketFooter:
-    'Ticket pays whoever holds it. Prematch only. Paid at the shop that sold it. Unpaid winning tickets expire.',
-  // Amharic: a native speaker still has to review this wording.
-  ticketFooterAm: 'ትኬቱ ለያዘው ሰው ይከፈላል። ከጨዋታ በፊት ብቻ። በሸጠው ሱቅ ይከፈላል። ያልተከፈሉ አሸናፊ ትኬቶች ጊዜያቸው ያልፋል።',
   ticketErrors: {
     ticket_cancelled: 'This ticket is cancelled.',
     cancel_window_passed:
@@ -317,9 +313,6 @@ export const TEXT = {
       : 'Wrong payout code. The ticket is now locked: HQ unlocks it.',
   payCodeLocked: 'Locked after wrong payout codes: HQ unlocks it.',
   ticketPayoutCode: 'Payout code · የክፍያ ኮድ',
-  // Amharic: a native speaker still has to review this wording.
-  ticketPayoutCodeNote:
-    'Keep it secret: you need it to collect a win. · ለማሸነፍያ ክፍያ ያስፈልጋል፤ ለማንም አይስጡ።',
   payoutSlipTitle: 'PAYOUT',
   payoutSlipPaid: 'Paid',
   payoutSlipAmount: 'Amount paid',
@@ -333,7 +326,7 @@ export const TEXT = {
   printerGuide: [
     "Install the thermal printer's Windows driver and make it the default printer.",
     'In the print dialog choose margins None and scale 100%.',
-    'Set the paper to the shop width shown below (58 or 80 mm roll).',
+    'Set the paper to the shop width shown below (58 or 80 mm roll), with the longest length the driver offers (for example 80 x 3276 mm): the printer then cuts once, right after the ticket, never in the middle.',
     'To print without the dialog, start Chrome or Edge with --kiosk-printing.',
   ],
   printerWidth: 'Paper width of this shop',

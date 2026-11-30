@@ -309,20 +309,24 @@ describe('requestWithdrawal', () => {
     });
   });
 
-  it('requires verified KYC with a name, the registered phone and an active account', async () => {
-    for (const [kyc, name] of [
-      ['none', 'x'],
-      ['pending', 'Abebe Kebede'],
-      ['verified', null],
-      ['verified', '   '],
+  it('pays the registered phone without verified KYC (owner, 30 Nov 2026), in the best name known', async () => {
+    for (const [kyc, name, fullName] of [
+      ['none', 'x', null],
+      ['pending', 'Abebe Kebede', 'Almaz Tesfaye'],
+      ['verified', null, null],
+      ['verified', '   ', 'Almaz Tesfaye'],
+      ['verified', 'Abebe Kebede', 'Someone Else'],
     ] as const) {
       const player = await createPlayer(handle.db, { kyc, name });
+      if (fullName !== null) {
+        await handle.db.update(users).set({ fullName }).where(eq(users.id, player.userId));
+      }
       await fund(handle.db, player.userId, birr(500));
-      expect(await domainError(withdraw(handle.db, player, birr(100)))).toMatchObject({
-        status: 403,
-        code: 'kyc_required',
-        details: { kycStatus: kyc === 'none' ? 'unverified' : kyc },
-      });
+      const { payout } = await withdraw(handle.db, player, birr(100));
+      expect(payout.phone).toBe(player.phone);
+      // The verified name when there is one, else the registered name, else the phone.
+      const verified = kyc === 'verified' && name !== null && name.trim() !== '' ? name : null;
+      expect(payout.recipientName).toBe(verified ?? fullName ?? player.phone);
     }
 
     const player = await fundedPlayer(birr(500));

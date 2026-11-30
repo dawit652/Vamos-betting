@@ -672,6 +672,48 @@ for Hulusport-only and Narobet-only matches") and what to do with results waitin
   - `SCRAPER_CAP_AT_BEST_PRICE=on`: never above the best bookmaker price.
 - Findings and the rest of the plan: [docs/plans/feed-gaps-2026-11-23.md](plans/feed-gaps-2026-11-23.md).
 
+## Disk space (owner, 30 Nov 2026)
+
+On 28 Nov the server's 96 GB disk filled up: 36 GB of Docker build leftovers from three weeks of
+deploys. The database could no longer write, the worker stopped and the site showed "Something went
+wrong". Freeing the build cache brought it back. Three things now keep it from happening again:
+
+- **A daily cleanup** at 03:37 (`infra/scripts/disk-cleanup.sh`, scheduled by every deploy in
+  `/etc/cron.d/vamos-disk-cleanup`, also run once after each deploy; its log is
+  `/var/log/vamos-disk-cleanup.log`). It deletes:
+  - Docker's build cache not used for a day, and images nothing uses;
+  - rollback images (`vamos-*:before-<time>`) of all but the last two deploys;
+  - system logs above 200 MB and the apt package cache;
+  - database dumps and base backups older than 14 days, always keeping the newest dump;
+  - WAL archive segments older than 14 days (never one a kept base backup needs).
+
+  It never touches the database or its volumes, the scraper archive (the evidence behind settled
+  bets), the images of running containers, or any container. Run it by hand at any time:
+
+  ```bash
+  cd /opt/nahubet && bash infra/scripts/disk-cleanup.sh
+  ```
+
+- **A Telegram alarm** from 85% full (`disk_space_low`, every 6 hours while it lasts), from the worker.
+- **Never** run `docker system prune --volumes` or `docker volume prune`: they delete the database.
+
+If the disk fills anyway: run the cleanup above, check `df -h /`, then start a stopped worker with
+`docker compose up -d --no-build worker` (with the deploy's COMPOSE_* variables). A restart before
+there is free space can harm the database.
+
+## League prices after The Odds API (owner, 30 Nov 2026)
+
+The Odds API's bought credits ended about 27 Nov. Our leagues (Champions, Europa and Conference
+Leagues, Belgium, Switzerland, Süper Lig and the rest) then had no fresh prices, so they left the
+Today and Upcoming lists. API-Football replaces it (docs/plans/feed-gaps-2026-11-23.md, E1 and E2):
+
+1. After the deploy, on the server: `cd /opt/nahubet && bash infra/scripts/feed-apifootball-setup.sh`
+   (adds the fixtures and results source and the 24 league odds sources, switched off).
+2. Back office → Feed: press **Enable** on each API-Football source, then **Use API-Football prices**.
+   Switch The Odds API sources off (they raise no alert once off).
+3. Back office → Feed → Review → unknown names: map any league name it asks about once.
+4. With `narobet_pricing` on, matches Narobet also lists get its fresher price near kickoff.
+
 ## Competition logos and Top leagues (owner's choice, 16 Nov 2026)
 
 - **Top leagues: a fixed list.** The desktop left column and the phone "Top leagues" panel (the

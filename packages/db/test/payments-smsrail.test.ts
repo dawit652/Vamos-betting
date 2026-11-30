@@ -758,16 +758,28 @@ describe('payout accounts', () => {
     expect(verified.verifiedAt).not.toBeNull();
   });
 
-  it('refuses players without KYC and caps the number of accounts', async () => {
+  it('saves the own phone wallet without KYC, refuses a bank account without it, caps the number', async () => {
     const unverified = await createPlayer(db, { kyc: 'none' });
+    // Owner, 30 Nov 2026: a wallet on the registered phone needs no identity verification.
+    const wallet = await db.transaction((tx) =>
+      addPayoutAccount(tx, {
+        userId: unverified.userId,
+        institution: 'telebirr',
+        account: unverified.phone,
+        now: NOW,
+      }),
+    );
+    expect(wallet).toMatchObject({ created: true, needsOtp: false });
+    expect(wallet.account.accountName).toBe(unverified.phone);
     expect(
       (
         await domainError(
           db.transaction((tx) =>
             addPayoutAccount(tx, {
               userId: unverified.userId,
-              institution: 'telebirr',
-              account: unverified.phone,
+              institution: 'cbe',
+              account: '1000123456789',
+              accountName: 'Abebe Kebede',
               now: NOW,
             }),
           ),

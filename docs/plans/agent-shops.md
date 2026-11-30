@@ -647,6 +647,12 @@ refill before it runs out, and when it is empty the shop cannot sell."
   this printer), side margin (0 to 6 mm) and barcode size. They are kept in the browser
   (`nahubet:print-settings`) and applied as CSS variables to every ticket, receipt, payout slip and
   shift report; the preview and the test print show them before saving.
+- **Payout code in the header and under the barcode** (owner, 30 Nov 2026). The printed ticket ends
+  with the barcode and the payout code: the "Keep it secret" box, the booking code line (now on the
+  screen only) and the footer text are gone, and each match shows its league. The code prints on the
+  original only, never on a copy or a screen. So the printer cuts once, after the ticket, the driver's
+  paper length must be longer than the ticket (the longest it offers, for example 80 x 3276 mm): the
+  Printer page's guide says so.
 - **No empty second sheet.** Only the receipt was on its named page (`receipt80`/`receipt58`, 2 mm
   margins), so Chrome started a default page after it: a blank sheet with the date and title line.
   On paper the body now takes the receipt's page name (`body:has(.receipt-80)`), so nothing follows.

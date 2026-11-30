@@ -243,21 +243,20 @@ export const WITHDRAWAL_POLL_MS = 8000;
 export type RuleState = 'ok' | 'todo' | 'info';
 
 export interface WithdrawRule {
-  id: 'kyc' | 'wagering' | 'ownPhone' | 'dailyCap' | 'limits' | 'review';
+  id: 'wagering' | 'ownPhone' | 'dailyCap' | 'limits' | 'review';
   state: RuleState;
 }
 
 /**
  * The rules shown above the withdraw form, each marked met (`ok`), not yet met
- * (`todo`) or informational. The API still enforces every one of them.
+ * (`todo`) or informational. The API still enforces every one of them. A
+ * withdrawal to the player's own phone needs no identity verification (owner,
+ * 30 Nov 2026), so there is no "verify first" rule; adding a bank account still
+ * needs it, and that form says so.
  */
-export function withdrawRules(input: {
-  kycStatus: string | null;
-  wageringRemaining: string | null;
-}): WithdrawRule[] {
+export function withdrawRules(input: { wageringRemaining: string | null }): WithdrawRule[] {
   const wagering = input.wageringRemaining;
   return [
-    { id: 'kyc', state: input.kycStatus === 'verified' ? 'ok' : 'todo' },
     {
       id: 'wagering',
       state: wagering === null ? 'info' : BigInt(wagering) === 0n ? 'ok' : 'todo',

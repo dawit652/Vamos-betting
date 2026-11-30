@@ -135,9 +135,11 @@ test('KYC, deposit, wager, withdraw, approve and see it paid', async ({
     lap('register', t0);
   });
 
-  await test.step('withdrawing is blocked before KYC (the rules say so)', async () => {
+  await test.step('the withdraw screen asks for no identity check (owner, 30 Nov 2026)', async () => {
     await page.goto('/wallet/withdraw');
-    await expect(page.getByText('Verify your identity first.')).toBeVisible();
+    await expect(page.getByText('Before you withdraw')).toBeVisible();
+    await expect(page.getByText('Verify your identity first.')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Verify now' })).toHaveCount(0);
   });
 
   await test.step('submit KYC (mock Fayda registry) and get verified', async () => {

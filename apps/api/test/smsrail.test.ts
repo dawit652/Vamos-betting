@@ -426,13 +426,27 @@ describe('payout accounts and manual withdrawals', () => {
     admin = await staffLogin(ctx, 'admin');
   });
 
-  it('needs KYC, then saves the player’s own wallet by itself', async () => {
-    const before = await ctx.app.inject({
-      method: 'GET',
-      url: '/payments/payout-accounts',
-      headers: bearer(player),
+  it('saves the player’s own wallet by itself, without KYC; a bank account needs KYC', async () => {
+    // Owner, 30 Nov 2026: the own phone wallet needs no identity verification.
+    const before = PayoutAccountsResponse.parse(
+      (
+        await ctx.app.inject({
+          method: 'GET',
+          url: '/payments/payout-accounts',
+          headers: bearer(player),
+        })
+      ).json(),
+    );
+    expect(before.canAdd).toBe(false);
+    expect(before.items).toEqual([
+      expect.objectContaining({ institution: 'telebirr', account: player.phone, verified: true }),
+    ]);
+    const bankFirst = await postAs(player, '/payments/payout-accounts', {
+      institution: 'cbe',
+      account: '1000123456789',
+      accountName: 'TEST PLAYER',
     });
-    expect(PayoutAccountsResponse.parse(before.json())).toMatchObject({ items: [], canAdd: false });
+    expect(apiError(bankFirst).code).toBe('kyc_required');
     await verifyKyc(player);
     const after = PayoutAccountsResponse.parse(
       (
@@ -444,8 +458,15 @@ describe('payout accounts and manual withdrawals', () => {
       ).json(),
     );
     expect(after.canAdd).toBe(true);
+    // The same wallet, now in the verified name.
     expect(after.items).toEqual([
-      expect.objectContaining({ institution: 'telebirr', account: player.phone, verified: true }),
+      expect.objectContaining({
+        id: before.items[0]?.id,
+        institution: 'telebirr',
+        account: player.phone,
+        accountName: 'Test Player',
+        verified: true,
+      }),
     ]);
     expect(after.destinations[0]?.id).toBe('telebirr');
   });

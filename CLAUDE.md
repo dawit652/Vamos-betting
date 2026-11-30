@@ -41,7 +41,15 @@ possible:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").
-   **Newest, 24 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):** the
+   **Newest, 30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server
+   runs `44b3ceb9`):** the disk filled on 28 Nov (36 GB build cache), now a daily cleanup the deploy
+   schedules (`infra/scripts/disk-cleanup.sh`, 14 days of backups) and a Telegram alarm at 85%; owner
+   decisions: withdrawals to the own phone wallet need no KYC (bank and counter cash still do), the
+   printed ticket shows the payout code in the header and under the barcode and ends there; "+" opens
+   the wallet, Main markets open, bet legs show league and kick-off; leagues come back with
+   `infra/scripts/feed-apifootball-setup.sh` (docs/deployment.md, "League prices after The Odds API").
+   No migration (next free 0088). **Next:** the owner deploys and runs the setup; then GS5-GS7.
+   **Earlier, 24 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, deployed 24 Nov):** the
    first account's `78d3526` plus the owner's shop report: "Sell and print" in one press (it waited
    for a separate Check, and disabled buttons showed the busy cursor), the ticket under the code box
    (league, kick-off, market, pick, odds), the agent's top-up balance on the desk and Sell page (low:
@@ -174,7 +182,7 @@ Node 22 and pnpm 10. Run these from the repository root.
 - **Providers:** `chapa`, `telebirr`, and `sms`, the SMS deposit rail ported from Melabingo (`docs/plans/melabingo-payments-port.md`, operations in `docs/runbooks/sms-rail.md`).
 - **SMS rail deposits.** The exact amount (requested + 1–99 santim, never a whole birr, unique among open deposits) is the reference. Only an SMS the gateway forwarded (or the dev simulator) or a receipt the institution served can credit; what a player pastes is only a lookup key. A credit only pays a deposit created before the money moved (core `smsPaidBy`). Another payer's phone or another amount is flagged for staff, never credited. A debit SMS never credits; it only proposes a manual payout.
 - **Manual payouts (four eyes):** the approver never claims or settles; only the operator who claimed a payout settles, releases or fails it. The worker never touches manual payouts.
-- **Payout destinations:** the player's currently registered phone wallet, or a bank account in their KYC name confirmed with an SMS code. Nothing else.
+- **Payout destinations:** the player's currently registered phone wallet, or a bank account in their KYC name confirmed with an SMS code. Nothing else. Owner, 30 Nov 2026: a payout to the own phone wallet needs no identity verification (it goes out in the verified name, else the registered name, else the phone number); a bank account and cash at a shop counter still need a verified identity.
 - **Winnings only** (owner, 21 Nov 2026): a player may withdraw the cash balance less the deposits not yet played through (core `withdrawableAmount` over `remainingWagering`); deposited money is for betting. The server runs in licensed mode, where every real deposit (Chapa, telebirr, the SMS rail, a counter deposit) posts the ledger type `deposit`; a new way of crediting a deposit must post `deposit` too, or it would count as winnings.
 - **Owner reports** (owner, 22 Nov 2026: "never make a mistake"; `docs/plans/owner-reports.md`): every figure comes from the ledger (core `summarizeReport`), periods in Ethiopian time are exact sums of their days, closed days are frozen in `report_days` (insert and read only), and every report runs five checks; a failed check alarms the owner. Never compute a report figure from anything but the ledger.
 - **Manual deposits** (owner, 21 Nov 2026, O5): one admin (`deposits.credit`) credits a deposit that reached us but was not credited, with no second approval: once per provider transaction id, the player's own deposit as itself, ledger type `deposit`, audited, the owner alerted above ETB 5,000 (`packages/db/src/payments/manual-deposits.ts`).

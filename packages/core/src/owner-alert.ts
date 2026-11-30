@@ -90,6 +90,11 @@ export type OwnerAlertInput =
   /** It works again: once per incident (the key carries when it went down). */
   | { alarm: 'service_recovered'; service: string; minutesDown: number; downSinceMs: number }
   /**
+   * The server's disk is nearly full (owner, 30 Nov 2026: a full disk stopped the database on 28
+   * Nov). Telegram every 6 hours while it lasts (diskUsage, DISK_ALERT_PERCENT).
+   */
+  | { alarm: 'disk_space_low'; usedPercent: number; freeGb: number }
+  /**
    * An admin credited a deposit by hand above MANUAL_DEPOSIT_ALERT_ABOVE (owner, 21 Nov 2026,
    * decision O5: one admin, no second approval; the owner is told of the big ones).
    */
@@ -320,6 +325,11 @@ function build(input: OwnerAlertInput): OwnerAlert {
           input.detail === null ? '' : `: ${input.detail}`
         }. Repeated every 15 min until it works again.`,
       };
+    case 'disk_space_low':
+      return {
+        key: 'disk_space_low',
+        message: `The server disk is ${input.usedPercent}% full (${input.freeGb} GB free). At 100% the site stops: free space now (docs/deployment.md, "Disk space").`,
+      };
     case 'report_check_failed':
       return {
         key: `report_check_failed|${input.date}`,
@@ -405,6 +415,7 @@ export const OWNER_ALERT_POLICY: Readonly<Record<OwnerAlertInput['alarm'], Owner
   // then once "works again".
   service_down: { send: true, repeatMs: 15 * 60_000, exact: true, telegramOnly: true },
   service_recovered: { send: true, repeatMs: 0, telegramOnly: true },
+  disk_space_low: { send: true, repeatMs: 6 * HOUR_MS, telegramOnly: true },
   // Money: each big manual credit, once (its key carries the deposit).
   manual_deposit_credited: { send: true, repeatMs: 0 },
   // Reports that do not check out (owner, 22 Nov 2026: reports never make a mistake): money.

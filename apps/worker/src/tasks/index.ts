@@ -50,6 +50,7 @@ import { ussdPruneTask, type UssdPruneOptions } from './ussd-prune';
 import { agentStatementsTask } from './agent-statements';
 import { retailAlertsTask } from './retail-alerts';
 import { serviceHealthTask } from './service-health';
+import { diskSpaceTask } from './disk-space';
 import { retailExpiryTask } from './retail-expiry';
 import {
   settlementSweepTask,
@@ -149,6 +150,8 @@ export function createTasks(
     retailAlertsTask(ctx),
     // A service down (payments, feeds, mr-x, mr-z): Telegram every 15 minutes, then "works again".
     serviceHealthTask(ctx),
+    // The server's disk: Telegram from 85% full, every 6 hours while it lasts (owner, 30 Nov 2026).
+    diskSpaceTask(ctx),
     retentionPruneTask(ctx, options.retentionPrune),
     // The SMS rail's receipt audit, balance reconciliation and watch (only with `sms`).
     ...smsRailTasks(ctx, options.smsRail),

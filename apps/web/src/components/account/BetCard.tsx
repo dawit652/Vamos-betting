@@ -11,12 +11,21 @@ import { CashOutButton } from './CashOut';
 import { accountPaths } from './paths';
 import { Chip } from './ui';
 
+/**
+ * One match of a placed bet (owner, 30 Nov 2026): its league, the match, the market and pick (for
+ * example "Double chance: AC Milan or draw"), the odds, and the match day and time.
+ */
 export function BetLegLine({ leg, detailed = false }: { leg: BetLegView; detailed?: boolean }) {
   const t = useT();
   const locale = useLocale();
+  const league = leg.competitionName === undefined ? null : localName(leg.competitionName, locale);
   return (
     <li className="flex items-start justify-between gap-2 py-1.5">
       <div className="min-w-0">
+        <p className="truncate text-xxs text-muted" data-testid="bet-leg-about">
+          {league === null ? null : <span className="font-semibold">{league} · </span>}
+          {leg.live ? t('account.myBets.live') : formatDateTime(leg.startTime, locale)}
+        </p>
         <p className="truncate font-semibold">
           {t('sportsbook.match.versus', {
             home: localName(leg.homeTeam, locale),
@@ -28,10 +37,7 @@ export function BetLegLine({ leg, detailed = false }: { leg: BetLegView; detaile
           <span className="font-semibold text-ink">{localName(leg.selectionName, locale)}</span>
         </p>
         {detailed ? (
-          <p className="text-xxs text-muted">
-            {t('account.myBets.gameId', { id: leg.gameId })} ·{' '}
-            {leg.live ? t('account.myBets.live') : formatDateTime(leg.startTime, locale)}
-          </p>
+          <p className="text-xxs text-muted">{t('account.myBets.gameId', { id: leg.gameId })}</p>
         ) : null}
       </div>
       <div className="flex flex-none flex-col items-end gap-0.5">

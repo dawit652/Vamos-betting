@@ -1,4 +1,23 @@
-# Remaining tasks (read this first; updated 24 Nov 2026)
+# Remaining tasks (read this first; updated 30 Nov 2026)
+
+**Newest, 30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
+`44b3ceb9` since 24 Nov):**
+
+- 28 Nov the server disk filled (36 GB Docker build cache); freed by hand. Now: a daily cleanup
+  (`infra/scripts/disk-cleanup.sh`, scheduled by every deploy in `/etc/cron.d`, backups kept 14 days,
+  the newest dump always) and a `disk_space_low` Telegram alarm from 85% (docs/deployment.md, "Disk
+  space").
+- Owner's decisions of 30 Nov: a withdrawal to the own phone wallet needs no identity verification
+  (bank account and counter cash still do; the "Verify now" line is gone); the shop ticket shows the
+  payout code in the header and under the barcode and ends there (no box, booking line or footer on
+  paper); disk backups kept 14 days.
+- Also: "+" opens the wallet, Main markets open on a match page, bet legs show league, market, pick,
+  odds, day and time (`BetLegView.competitionName`), the printer guide asks for the longest paper
+  length so the printer cuts once after the ticket.
+- Leagues (Champions, Europa, Conference, Belgium, Switzerland, Süper Lig…) left the lists because The
+  Odds API's credits ended; the owner runs `infra/scripts/feed-apifootball-setup.sh` after the deploy
+  and enables the sources (docs/deployment.md, "League prices after The Odds API").
+- No migration (next free 0088). Deploy with the line under "Deploy".
 
 **Newest, 24 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):** on top of
 the first account's `78d3526` (both branches were equal), the owner's shop report

@@ -178,6 +178,20 @@ export interface PayoutChange {
 }
 
 const wire = (amount: bigint): string => toWire(amount);
+
+/**
+ * The name a payout goes out in: the verified (KYC) name, else the name given at registration,
+ * else the phone number (a payout to the player's own phone needs no verification).
+ */
+export function recipientNameOf(
+  verifiedName: string,
+  fullName: string | null,
+  phone: string,
+): string {
+  if (verifiedName.trim() !== '') return verifiedName.trim();
+  const registered = fullName?.trim() ?? '';
+  return registered !== '' ? registered.slice(0, 120) : phone;
+}
 const isOpen = (payout: Payout) => payout.status === 'approved' || payout.status === 'processing';
 
 /**
@@ -383,7 +397,12 @@ async function flagPayout(
  *    `idempotency_key_reused` when amount, phone or provider differ);
  * 3. 403 `account_disabled` unless the account is active;
  * 4. 403 `kyc_required` unless kyc_profiles.status is `verified` (with a
- *    verified name: the payout goes out in the player's own name);
+ *    verified name), for a payout to a bank account or in cash at a shop's
+ *    counter only (the payout goes out in the verified name; the cashier
+ *    checks the ID against it). A payout to the player's own registered
+ *    phone needs no verification (owner, 30 Nov 2026); it goes out in the
+ *    verified name when there is one, else the registered name, else the
+ *    phone number;
  * 5. 422 `payout_phone_mismatch` unless `phone` is the registered phone;
  * 5a. 409 `deposit_under_review` (details `{ depositId }`) while a credited
  *    deposit of the player is flagged `failure_after_success` (the provider
@@ -458,6 +477,7 @@ export async function requestWithdrawal(
   const [user] = await tx
     .select({
       phone: users.phone,
+      fullName: users.fullName,
       status: users.status,
       kycStatus: kycProfiles.status,
       verifiedName: kycProfiles.verifiedName,
@@ -472,12 +492,16 @@ export async function requestWithdrawal(
       status: user.status,
     });
   }
-  const verifiedName = user.verifiedName?.trim() ?? '';
-  if (user.kycStatus !== 'verified' || verifiedName.length === 0) {
-    throw domainForbidden('kyc_required', 'Verify your identity before withdrawing.', {
-      kycStatus: user.kycStatus ?? 'unverified',
-    });
-  }
+  const verifiedName = user.kycStatus === 'verified' ? (user.verifiedName?.trim() ?? '') : '';
+  const requireKyc = () => {
+    if (verifiedName.length === 0) {
+      throw domainForbidden('kyc_required', 'Verify your identity before withdrawing.', {
+        kycStatus: user.kycStatus ?? 'unverified',
+      });
+    }
+  };
+  // Cash at a shop's counter: the cashier checks the player's ID against the verified name.
+  if (input.counter === true) requireKyc();
   if (phone !== user.phone) {
     throw domainUnprocessable(
       'payout_phone_mismatch',
@@ -529,16 +553,16 @@ export async function requestWithdrawal(
         'Confirm this payout account with the code we sent before withdrawing to it.',
       );
     }
+    const bank = payoutDestination(account.institution)?.accountKind === 'account';
     // Wallet payouts go only to the phone registered now (a saved number may no longer be theirs).
-    if (
-      payoutDestination(account.institution)?.accountKind !== 'account' &&
-      account.account !== user.phone
-    ) {
+    if (!bank && account.account !== user.phone) {
       throw domainUnprocessable(
         'payout_account_not_own',
         'Wallet withdrawals are only paid to your registered phone number.',
       );
     }
+    // A bank account is paid in the verified name only.
+    if (bank) requireKyc();
     destination = {
       payoutAccountId: account.id,
       destinationInstitution: account.institution,
@@ -636,7 +660,7 @@ export async function requestWithdrawal(
       provider: input.provider,
       amount,
       phone: user.phone,
-      recipientName: verifiedName,
+      recipientName: recipientNameOf(verifiedName, user.fullName, user.phone),
       manual,
       ...(destination ?? {}),
       status: autoApproved ? 'approved' : 'requested',

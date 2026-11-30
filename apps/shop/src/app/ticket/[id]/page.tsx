@@ -212,11 +212,19 @@ function Ticket() {
         <div>
           {TEXT.ticketNumber}: <strong data-testid="ticket-number">{ticket.number}</strong>
         </div>
+        {payoutCode !== null && !cancelled && (
+          // On paper only, the original only: the screen never shows it (owner, 30 Nov 2026: in
+          // the header and under the barcode).
+          <div className="print-only" data-testid="ticket-payout-code-head">
+            {TEXT.ticketPayoutCode}: <strong>{formatPayoutCode(payoutCode)}</strong>
+          </div>
+        )}
         <hr />
         {bet.legs.map((leg) => (
           <div key={leg.selectionId} className="ticket-leg">
             <div>
               {TEXT.ticketGame} {leg.gameId}
+              {leg.competitionName === undefined ? null : ` · ${leg.competitionName.en}`}
             </div>
             <div>
               <strong>
@@ -255,25 +263,19 @@ function Ticket() {
         </div>
         <hr />
         <Barcode text={ticket.number} />
-        {payoutCode !== null && ticket.status !== 'cancelled' && (
-          // On paper only: the screen never shows it (print-only).
+        {payoutCode !== null && !cancelled && (
+          // On paper only: the screen never shows it. The ticket ends here (owner, 30 Nov 2026).
           <div className="print-only ticket-payout-code" data-testid="ticket-payout-code">
-            <div>
-              {TEXT.ticketPayoutCode} <strong>{formatPayoutCode(payoutCode)}</strong>
-            </div>
-            <div className="small">{TEXT.ticketPayoutCodeNote}</div>
+            {TEXT.ticketPayoutCode}
+            <div className="ticket-payout-digits">{formatPayoutCode(payoutCode)}</div>
           </div>
         )}
         {ticket.bookingCode !== null && (
-          <div className="small" data-testid="ticket-booking-code">
+          // On the screen only: the printed ticket ends with the barcode and the payout code.
+          <div className="small no-print" data-testid="ticket-booking-code">
             {TEXT.ticketBookingCode} {formatBookingCode(ticket.bookingCode)}
           </div>
         )}
-        <hr />
-        <div className="small">{TEXT.ticketFooter}</div>
-        <div className="small" lang="am">
-          {TEXT.ticketFooterAm}
-        </div>
       </div>
     </div>
   );

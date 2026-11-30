@@ -51,6 +51,7 @@ export * from './payoutproof';
 export * from './payoutmenu';
 export * from './payoutmenulearn';
 export * from './owner-alert';
+export * from './disk-space';
 export * from './countrycodes';
 export * from './amharic-names';
 export * from './smsheartbeat';
