@@ -161,3 +161,50 @@ export type ShopOwnerCreateCashierRequest = z.infer<typeof ShopOwnerCreateCashie
 /** The created, blocked or unblocked cashier (POST /shop/owner/cashiers/:id/block | unblock). */
 export const ShopOwnerCashierResponse = z.object({ cashier: AgentCashierView });
 export type ShopOwnerCashierResponse = z.infer<typeof ShopOwnerCashierResponse>;
+
+/**
+ * GET /shop/desk/dashboard (a cashier: their shop) and GET /shop/owner/dashboard (an agent owner:
+ * every shop, or `shopId`): the sales dashboard of a period of Ethiopian days, `from` to `to`
+ * inclusive, at most 366 days (owner, 30 Nov 2026). 422 `invalid_period`.
+ */
+export const ShopDashboardQuery = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  shopId: z.uuid().optional(),
+});
+export type ShopDashboardQuery = z.infer<typeof ShopDashboardQuery>;
+
+const DashboardCount = z.object({ count: z.number().int(), amount: Santim });
+
+export const ShopDashboardResponse = z.object({
+  from: z.string(),
+  to: z.string(),
+  /** The agent's balance now, the top-up from HQ (null at Nahubet HQ's own shops). */
+  agentBalance: Santim.nullable(),
+  /** Tickets sold in the period and not cancelled, and the most they can pay. */
+  confirmed: z.object({ count: z.number().int(), stake: Santim, potentialWin: Santim }),
+  /** Those tickets by their bet's state now. */
+  results: z.object({
+    won: z.number().int(),
+    wonAmount: Santim,
+    lost: z.number().int(),
+    pending: z.number().int(),
+    voided: z.number().int(),
+  }),
+  /** Winning tickets paid in the period. */
+  payouts: DashboardCount,
+  /** Winning tickets not paid yet (whenever sold). */
+  payable: DashboardCount,
+  /** Tickets cancelled in the period (the stake went back). */
+  cancellations: DashboardCount,
+  /** Players' cash at the desk in the period. */
+  cash: z.object({
+    deposits: z.number().int(),
+    depositAmount: Santim,
+    withdrawals: z.number().int(),
+    withdrawalAmount: Santim,
+  }),
+  /** In: stakes, cancelled stakes and deposits; out: payouts, refunds and withdrawals. */
+  totals: z.object({ in: Santim, out: Santim, net: Santim }),
+});
+export type ShopDashboardResponse = z.infer<typeof ShopDashboardResponse>;

@@ -286,6 +286,13 @@ describe('my bets', () => {
     expect(
       (await listUserBets(handle.db, { userId, status: 'open', limit: 10 })).items,
     ).toHaveLength(3);
+    // The bet history's filters (owner, 30 Nov 2026): All, Pending, Won, Lost, Refund.
+    const filtered = async (status: 'all' | 'won' | 'lost' | 'refund') =>
+      (await listUserBets(handle.db, { userId, status, limit: 10 })).items.map((bet) => bet.id);
+    expect(await filtered('lost')).toEqual([lost.bet.id]);
+    expect(await filtered('won')).toEqual([]);
+    expect(await filtered('refund')).toEqual([]);
+    expect(await filtered('all')).toEqual([lost.bet.id, placed[2], placed[1], placed[0]]);
   });
 
   it('getUserBet returns only the player’s own bet', async () => {

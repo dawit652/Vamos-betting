@@ -125,7 +125,7 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
   await test.step('see the bet under My Bets (open)', async () => {
     await page.getByRole('dialog').getByRole('link', { name: 'My Bets' }).click();
     await page.waitForURL('**/my-bets');
-    const card = page.locator('article').filter({ hasText: `Bet ${shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${shortId}` });
     await expect(card).toBeVisible();
     await expect(card).toContainText('Multi (3)');
     await expect(card).toContainText('Open');
@@ -154,7 +154,7 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
     expect((await getWallet(page.request)).cash).toBe(expected.toString());
 
     await page.goto('/my-bets?tab=settled');
-    const card = page.locator('article').filter({ hasText: `Bet ${shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${shortId}` });
     await expect(card).toBeVisible();
     const label = { won: 'Won', lost: 'Lost', void: 'Void' }[
       settledBet.status as 'won' | 'lost' | 'void'
@@ -165,7 +165,7 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
       `Balance: ETB ${birr(expected.toString())}`,
     );
 
-    await page.goto('/my-bets');
+    await page.goto('/my-bets?tab=open');
     await expect(page.getByText('You have no open bets.')).toBeVisible();
   });
 });

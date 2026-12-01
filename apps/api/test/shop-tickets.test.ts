@@ -10,6 +10,7 @@ import {
   EventListResponse,
   SHOP_CSRF_HEADER,
   ShopBookingResponse,
+  ShopDashboardResponse,
   ShopDeskResponse,
   ShopDeviceAskResponse,
   ShopPicksResponse,
@@ -24,6 +25,7 @@ import {
   ShopPayTicketResponse,
   TicketLimitsResponse,
 } from '@vamos/contracts';
+import { businessDateOf } from '@vamos/core';
 import { resultEvent, settleEventBets, type Database } from '@vamos/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -373,6 +375,20 @@ describe('shop tickets through the shop app', () => {
     expect(again).toMatchObject({ replayed: true, ticket: { id: ticket.id } });
     const deskView = ShopDeskResponse.parse((await asDesk(desk, 'GET', '/shop/desk')).json());
     expect(deskView.agentBalance).toBe('490000');
+    // The sales dashboard (owner, 30 Nov 2026): today holds the ticket just sold.
+    const today = businessDateOf(NOW);
+    const board = ShopDashboardResponse.parse(
+      (await asDesk(desk, 'GET', `/shop/desk/dashboard?from=${today}&to=${today}`)).json(),
+    );
+    expect(board).toMatchObject({
+      agentBalance: '490000',
+      confirmed: { count: 1, stake: '10000' },
+      results: { pending: 1, won: 0, lost: 0 },
+      totals: { in: '10000', out: '0', net: '10000' },
+    });
+    const backwards = await asDesk(desk, 'GET', `/shop/desk/dashboard?from=${today}&to=2020-01-01`);
+    expect(backwards.statusCode).toBe(422);
+    expect(code(backwards.body)).toBe('invalid_period');
 
     const listed = ShopTicketListResponse.parse(
       (await asDesk(desk, 'GET', '/shop/desk/tickets')).json(),

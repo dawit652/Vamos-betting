@@ -142,14 +142,20 @@ describe('service health', () => {
       const t0 = new Date('2026-11-23T10:00:00Z');
       t.clock.set(t0);
       await hulusport(true);
-      await recordServiceFailure(t.db.db, 'mrx', t0, 'mr-x has not read Hulusport lately');
+      await recordServiceFailure(t.db.db, 'mrx', t0, 'mr-x has not read its board lately');
       // A payment provider this deployment does not use (PAYMENT_PROVIDERS) is never watched.
       await recordServiceFailure(t.db.db, 'payments:chapa', t0, 'HTTP 503');
       t.clock.advance(4 * MINUTE);
       const first = await runServiceHealth(ctx);
       expect(first.down).toContain('mrx');
       expect(first.off).toContain('payments:chapa');
-      expect(await alertRows('service_down|mr-x')).toHaveLength(1);
+      const down = await alertRows('service_down|mr-x');
+      expect(down).toHaveLength(1);
+      // Named only mr-x, never after the board it reads (owner, 30 Nov 2026).
+      expect((down[0]?.payload as { message: string }).message).toMatch(
+        /^mr-x is down for \d+ min: mr-x has not read its board lately\./,
+      );
+      expect(JSON.stringify(down)).not.toMatch(/hulusport/i);
       expect(await alertRows('service_down|Chapa')).toHaveLength(0);
 
       // The owner switches Hulusport off: no "down" and no "works again", and its health is forgotten.

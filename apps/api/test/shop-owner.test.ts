@@ -7,6 +7,7 @@ import {
   ShopOwnerCashierResponse,
   CreateAgentOwnerResponse,
   SHOP_CSRF_HEADER,
+  ShopDashboardResponse,
   ShopOwnerResponse,
   ShopSessionResponse,
 } from '@vamos/contracts';
@@ -188,6 +189,24 @@ describe('agent owner accounts', () => {
       cashiers: [],
       devices: [],
     });
+    // The sales dashboard of every shop (owner, 30 Nov 2026); another agent's shop is not theirs.
+    const dashboard = await ctx.app.inject({
+      method: 'GET',
+      url: '/shop/owner/dashboard?from=2026-11-01&to=2026-11-30',
+      headers: { cookie: freshCookie },
+    });
+    expect(dashboard.statusCode, dashboard.body).toBe(200);
+    expect(ShopDashboardResponse.parse(dashboard.json())).toMatchObject({
+      agentBalance: '0',
+      confirmed: { count: 0, stake: '0' },
+      totals: { net: '0' },
+    });
+    const notTheirs = await ctx.app.inject({
+      method: 'GET',
+      url: `/shop/owner/dashboard?from=2026-11-01&to=2026-11-30&shopId=${randomUUID()}`,
+      headers: { cookie: freshCookie },
+    });
+    expect(notTheirs.statusCode).toBe(404);
     const desk = await ctx.app.inject({
       method: 'GET',
       url: '/shop/desk',

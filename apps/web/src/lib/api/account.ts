@@ -95,7 +95,8 @@ export const walletApi = {
     api.post<WalletResponse>('/wallet/demo-topup', { amount }, { idempotencyKey }),
 };
 
-export type BetListStatus = 'open' | 'settled';
+/** The bet history's filters (core BET_LIST_FILTERS): All, Pending, Won, Lost, Refund, Settled. */
+export type BetListStatus = 'all' | 'open' | 'won' | 'lost' | 'refund' | 'settled';
 
 export const betsApi = {
   list: (status: BetListStatus, cursor: string | null, signal?: AbortSignal) =>

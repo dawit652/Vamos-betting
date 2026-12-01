@@ -46,12 +46,16 @@ export function minutesSince(since: Date, now: Date): number {
   return Math.max(1, Math.floor((now.getTime() - since.getTime()) / 60_000));
 }
 
-/** How each service is named in the owner's alerts (a feed source is named after the source). */
+/**
+ * How each service is named in the owner's alerts (a feed source is named after the source). The
+ * owner's services are named only mr-x and mr-z, never after the board they read (owner, 30 Nov
+ * 2026).
+ */
 export const SERVICE_NAMES: Readonly<Record<string, string>> = {
   'payments:chapa': 'Chapa payments',
   'payments:telebirr': 'telebirr payments',
-  mrx: 'mr-x (Hulusport board)',
-  mrz: 'mr-z (Narobet board)',
+  mrx: 'mr-x',
+  mrz: 'mr-z',
   'api-football': 'API-Football results',
 };
 

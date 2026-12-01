@@ -314,8 +314,12 @@ describe('bets', () => {
     expect(betStatusTone('won')).toBe('positive');
     expect(betStatusTone('lost')).toBe('negative');
     expect(betTab('settled')).toBe('settled');
-    expect(betTab('anything')).toBe('open');
-    expect(betTab(undefined)).toBe('open');
+    // All first (owner, 30 Nov 2026), then Pending, Won, Lost, Refund, Jackpot.
+    expect(betTab('anything')).toBe('all');
+    expect(betTab(undefined)).toBe('all');
+    for (const tab of ['open', 'won', 'lost', 'refund', 'jackpot'] as const) {
+      expect(betTab(tab)).toBe(tab);
+    }
   });
 
   it('reconciles a re-fetched bet into the loaded list of a tab', () => {
@@ -324,6 +328,13 @@ describe('bets', () => {
     expect(belongsToTab(bet({ status: 'pending_acceptance' }), 'open')).toBe(true);
     expect(belongsToTab(bet({ status: 'cashed_out' }), 'open')).toBe(false);
     expect(belongsToTab(bet({ status: 'rejected' }), 'settled')).toBe(true);
+    expect(belongsToTab(bet({ status: 'cashed_out' }), 'won')).toBe(true);
+    expect(belongsToTab(bet({ status: 'rejected' }), 'refund')).toBe(true);
+    expect(belongsToTab(bet({ status: 'lost' }), 'won')).toBe(false);
+    expect(belongsToTab(bet({ status: 'open' }), 'all')).toBe(true);
+    // A bet settled while All is shown stays there, with its new state.
+    const lost = bet({ id: 'a', status: 'lost' });
+    expect(reconcileBet([bet({ id: 'a' })], lost, 'all')).toEqual([lost]);
     // accepted in place
     const accepted = bet({ id: 'a', status: 'open', stake: '2000' });
     expect(reconcileBet([a, b], accepted, 'open')).toEqual([accepted, b]);

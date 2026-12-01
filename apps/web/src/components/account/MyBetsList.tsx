@@ -1,6 +1,7 @@
 'use client';
 
 import type { CashOutResponse } from '@vamos/contracts';
+import type { MessageKey } from '@vamos/i18n/translate';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useT } from '@/i18n/client';
@@ -16,6 +17,15 @@ import { reconcileBet } from './bets';
 import { BetCard } from './BetCard';
 import { Alert, Skeleton } from './ui';
 import { usePagedList } from './usePagedList';
+
+const EMPTY_TEXT: Readonly<Record<BetListStatus, MessageKey>> = {
+  all: 'account.myBets.emptyAll',
+  open: 'account.myBets.emptyOpen',
+  won: 'account.myBets.emptyWon',
+  lost: 'account.myBets.emptyLost',
+  refund: 'account.myBets.emptyRefund',
+  settled: 'account.myBets.emptySettled',
+};
 
 export function MyBetsList({ tab }: { tab: BetListStatus }) {
   const t = useT();
@@ -43,10 +53,8 @@ export function MyBetsList({ tab }: { tab: BetListStatus }) {
   useEffect(() => {
     itemsRef.current = list.items;
   }, [list.items]);
-  const liveEvents = useMemo(
-    () => (tab === 'open' ? openBetEventIds(list.items) : []),
-    [tab, list.items],
-  );
+  // Every tab may hold running bets (All, Pending, a cash-out under Won): their offers follow.
+  const liveEvents = useMemo(() => openBetEventIds(list.items), [list.items]);
   useLiveTick(liveEvents, async () => {
     const ids = openBetIds(itemsRef.current);
     if (ids.length === 0) return;
@@ -76,9 +84,7 @@ export function MyBetsList({ tab }: { tab: BetListStatus }) {
       ) : null}
       {!list.error && list.items.length === 0 ? (
         <div className="card space-y-3 text-center">
-          <p className="text-muted">
-            {t(tab === 'open' ? 'account.myBets.emptyOpen' : 'account.myBets.emptySettled')}
-          </p>
+          <p className="text-muted">{t(EMPTY_TEXT[tab])}</p>
           <Link href={routes.home} className="btn btn-accent">
             {t('account.myBets.browse')}
           </Link>

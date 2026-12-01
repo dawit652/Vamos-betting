@@ -1,5 +1,7 @@
 import type { BetStatus, BetView, LegState } from '@vamos/contracts';
+import { betInFilter } from '@vamos/core';
 import type { MessageKey } from '@vamos/i18n/translate';
+import type { BetListStatus } from '@/lib/api/account';
 
 /** Display rules for My Bets (pure). */
 
@@ -104,13 +106,19 @@ export function isPositiveAmount(wire: string | null | undefined): boolean {
 }
 
 /** `?tab=` of My Bets: "settled", "jackpot" or the default "open". */
-export function betTab(raw: string | undefined): 'open' | 'settled' | 'jackpot' {
-  return raw === 'settled' || raw === 'jackpot' ? raw : 'open';
+/** The tabs of My Bets (owner, 30 Nov 2026): All first, then Pending, Won, Lost, Refund, Jackpot. */
+export type BetTab = BetListStatus | 'jackpot';
+
+const BET_TABS: readonly BetTab[] = ['all', 'open', 'won', 'lost', 'refund', 'settled', 'jackpot'];
+
+/** The tab of `?tab=`: All when missing or unknown (`settled` stays for older links). */
+export function betTab(raw: string | undefined): BetTab {
+  return BET_TABS.find((tab) => tab === raw) ?? 'all';
 }
 
-/** Whether a bet belongs on the Open tab (running or waiting for live acceptance) or the Settled tab. */
-export function belongsToTab(bet: Pick<BetView, 'status'>, tab: 'open' | 'settled'): boolean {
-  return (bet.status === 'open' || bet.status === 'pending_acceptance') === (tab === 'open');
+/** Whether a bet belongs on a tab (core betInFilter): a live update moves it in or out. */
+export function belongsToTab(bet: Pick<BetView, 'status'>, tab: BetListStatus): boolean {
+  return betInFilter(bet.status, tab);
 }
 
 /**
@@ -122,7 +130,7 @@ export function belongsToTab(bet: Pick<BetView, 'status'>, tab: 'open' | 'settle
 export function reconcileBet<T extends Pick<BetView, 'id' | 'status'>>(
   items: readonly T[],
   bet: T,
-  tab: 'open' | 'settled',
+  tab: BetListStatus,
 ): T[] {
   const index = items.findIndex((item) => item.id === bet.id);
   const belongs = belongsToTab(bet, tab);

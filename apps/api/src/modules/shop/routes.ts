@@ -24,6 +24,8 @@ import {
   ShopDeviceAskRequest,
   ShopDeviceAskResponse,
   CloseShiftRequest,
+  ShopDashboardQuery,
+  ShopDashboardResponse,
   ShopDeskResponse,
   ShopLoginRequest,
   ShopOpenShiftRequest,
@@ -35,7 +37,13 @@ import {
   EventListQuery,
   type EventListResponse,
 } from '@vamos/contracts';
-import { parsePick, retailBetRules } from '@vamos/core';
+import {
+  businessDaysBetween,
+  businessDayWindow,
+  isBusinessDate,
+  parsePick,
+  retailBetRules,
+} from '@vamos/core';
 import {
   assignStaffShop,
   createStaffUser,
@@ -58,6 +66,7 @@ import {
   getAgent,
   getAgentBalance,
   loadRetailAlertRules,
+  retailDashboard,
   getOpenShift,
   getOwnerAgent,
   getShop,
@@ -82,7 +91,14 @@ import {
 } from '@vamos/db';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { clientAddressKey } from '../../lib/client-address';
-import { conflict, forbidden, notFound, parseInput, unauthorized } from '../../lib/errors';
+import {
+  conflict,
+  forbidden,
+  notFound,
+  parseInput,
+  unauthorized,
+  unprocessable,
+} from '../../lib/errors';
 import { cachedGameSettings } from '../betting/service';
 import { listEvents } from '../catalog/queries';
 import { quoteView } from '../betting/views';
@@ -311,6 +327,76 @@ export default async function shopRoutes(app: FastifyInstance): Promise<void> {
     if (shop === null) throw unauthorized('Sign in to the shop app on a registered device.');
     return shop;
   };
+
+  /**
+   * The sales dashboard (owner, 30 Nov 2026): a period of Ethiopian days, `from` to `to`
+   * inclusive, at most 366 days.
+   */
+  const dashboardWindow = (query: ShopDashboardQuery) => {
+    if (
+      !isBusinessDate(query.from) ||
+      !isBusinessDate(query.to) ||
+      query.from > query.to ||
+      businessDaysBetween(query.from, query.to) > 365
+    ) {
+      throw unprocessable(
+        'invalid_period',
+        'Choose a period of at most 366 days, its first day before its last.',
+      );
+    }
+    return { start: businessDayWindow(query.from).start, end: businessDayWindow(query.to).end };
+  };
+
+  // A cashier: their shop.
+  app.get('/shop/desk/dashboard', async (request) => {
+    const staff = requireDeskStaff(request);
+    const query = parseInput(ShopDashboardQuery, request.query);
+    const window = dashboardWindow(query);
+    const shop = await deskShop(deps.db, staff);
+    const board = await retailDashboard(deps.db, {
+      agentId: shop.agentId,
+      shopId: shop.id,
+      ...window,
+    });
+    return wire(ShopDashboardResponse, {
+      from: query.from,
+      to: query.to,
+      agentBalance: shop.agentIsHouse ? null : await getAgentBalance(deps.db, shop.agentId),
+      ...board,
+    });
+  });
+
+  // An agent owner: every shop of the agent, or one (`shopId`).
+  app.get('/shop/owner/dashboard', async (request) => {
+    const staff = requireShopStaff(request);
+    if (staff.role !== 'agent_owner')
+      throw forbidden('owner_only', 'This page is for agent owners.');
+    if (staff.passwordChangeRequired) {
+      throw forbidden(
+        'password_change_required',
+        'Change the password you were given before using the shop app.',
+      );
+    }
+    const query = parseInput(ShopDashboardQuery, request.query);
+    const window = dashboardWindow(query);
+    const agent = await getOwnerAgent(deps.db, staff.id);
+    if (agent === null) throw unauthorized('Sign in to the shop app.');
+    if (query.shopId !== undefined) {
+      const shop = await getShop(deps.db, query.shopId);
+      if (shop === null || shop.agentId !== agent.id) throw notFound('Shop');
+    }
+    const board = await retailDashboard(deps.db, {
+      agentId: agent.id,
+      shopId: query.shopId ?? null,
+      ...window,
+    });
+    return wire(ShopDashboardResponse, {
+      from: query.from,
+      to: query.to,
+      agentBalance: await getAgentBalance(deps.db, agent.id),
+      ...board,
+    });
+  });
 
   // The agent owner's overview (phase 1b step 1): their agent, its shops, cashiers and devices.
   app.get('/shop/owner', async (request) => {

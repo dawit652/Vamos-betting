@@ -8,3 +8,4 @@ export * from './payout-code';
 export * from './statements';
 export * from './monitor';
 export * from './alerts';
+export { retailDashboard, type RetailDashboard, type RetailDashboardInput } from './dashboard';

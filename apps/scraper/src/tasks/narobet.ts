@@ -190,7 +190,7 @@ export async function mrzPollerProblem(
       redirect: 'error',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (response.status === 503) return 'mr-z has not read Narobet lately';
+    if (response.status === 503) return 'mr-z has not read its board lately';
     if (!response.ok) return `mr-z health: HTTP ${response.status}`;
     return null;
   } catch (error) {

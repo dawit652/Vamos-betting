@@ -1,5 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { birr, businessDateOf, serializeRetailTicketLimits } from '@vamos/core';
+import {
+  addBusinessDays,
+  birr,
+  businessDateOf,
+  businessDayWindow,
+  serializeRetailTicketLimits,
+} from '@vamos/core';
 import fc from 'fast-check';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -18,6 +24,7 @@ import {
   getAgentBalance,
   recordAgentTopup,
   resolvePayoutCode,
+  retailDashboard,
   sellRetailTicket,
 } from '../src/retail/index';
 import { adminUsers, agents, cashierShifts, retailTickets, users } from '../src/schema/index';
@@ -584,6 +591,88 @@ describe('paying shop tickets (phase 4)', () => {
       status: 409,
       code: 'ticket_not_payable',
     });
+  });
+});
+
+describe('the sales dashboard (owner, 30 Nov 2026)', () => {
+  it('counts what a shop sold, paid, cancelled and still owes in a period', async () => {
+    const desk = await counter({ balance: birr(1_000) });
+    const event = await createEvent(handle.db, ids);
+    const later = await createEvent(handle.db, ids);
+    const winner = await sell(desk, birr(100), [{ selectionId: event.home, oddsMilli: 2000 }]);
+    const loser = await sell(desk, birr(50), [{ selectionId: event.away, oddsMilli: 3500 }]);
+    const owed = await sell(desk, birr(20), [{ selectionId: event.home, oddsMilli: 2000 }]);
+    const pending = await sell(desk, birr(30), [{ selectionId: later.home, oddsMilli: 2000 }]);
+    const cancelled = await sell(desk, birr(40), [{ selectionId: later.away, oddsMilli: 3500 }]);
+    await cancel(cancelled.ticket.id, { staffId: desk.cashier, role: 'cashier' });
+    await finish(handle.db, event.eventId, 2, 1);
+    await settle(event.eventId);
+    const paid = await handle.db.transaction((tx) =>
+      payRetailTicket(tx, {
+        number: winner.bet.shortId,
+        staffId: desk.cashier,
+        shiftId: desk.shift.id,
+        idempotencyKey: `payout-${randomUUID()}`,
+        payoutCode: printedCodes.get(winner.bet.shortId) ?? null,
+        now: new Date(),
+      }),
+    );
+    expect(paid.outcome).toBe('paid');
+    const owedAmount = (await findTicketByNumber(handle.db, owed.bet.shortId))!.amount;
+
+    const day = businessDayWindow(businessDateOf(new Date()));
+    const board = await retailDashboard(handle.db, {
+      agentId: desk.agentId,
+      shopId: desk.shop.id,
+      start: day.start,
+      end: day.end,
+    });
+    const sold = [winner, loser, owed, pending];
+    expect(board.confirmed).toEqual({
+      count: 4,
+      stake: birr(200),
+      potentialWin: sold.reduce((sum, t) => sum + t.bet.potentialNetPayout, 0n),
+    });
+    expect(board.results).toEqual({
+      won: 2,
+      wonAmount: paid.amount + owedAmount,
+      lost: 1,
+      pending: 1,
+      voided: 0,
+    });
+    expect(board.payouts).toEqual({ count: 1, amount: paid.amount });
+    expect(board.payable).toEqual({ count: 1, amount: owedAmount });
+    expect(board.cancellations).toEqual({ count: 1, amount: birr(40) });
+    expect(board.cash).toEqual({
+      deposits: 0,
+      depositAmount: 0n,
+      withdrawals: 0,
+      withdrawalAmount: 0n,
+    });
+    // In: the stakes, cancelled ones too; out: the payout and the refund of the cancelled stake.
+    expect(board.totals).toEqual({
+      in: birr(240),
+      out: paid.amount + birr(40),
+      net: birr(200) - paid.amount,
+    });
+
+    // The whole agent gives the same here (one shop); another day nothing; another agent nothing.
+    expect(
+      await retailDashboard(handle.db, { agentId: desk.agentId, shopId: null, ...day }),
+    ).toEqual(board);
+    const tomorrow = businessDayWindow(addBusinessDays(businessDateOf(new Date()), 1));
+    const empty = await retailDashboard(handle.db, {
+      agentId: desk.agentId,
+      shopId: desk.shop.id,
+      ...tomorrow,
+    });
+    expect(empty.confirmed.count).toBe(0);
+    expect(empty.payable).toEqual(board.payable);
+    const stranger = await counter({ balance: birr(100) });
+    expect(
+      (await retailDashboard(handle.db, { agentId: stranger.agentId, shopId: null, ...day }))
+        .confirmed.count,
+    ).toBe(0);
   });
 });
 

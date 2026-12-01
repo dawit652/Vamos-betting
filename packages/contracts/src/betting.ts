@@ -211,8 +211,13 @@ export const CashOutResponse = z.object({
 });
 export type CashOutResponse = z.infer<typeof CashOutResponse>;
 
+/**
+ * GET /me/bets: `open` (Pending), `won`, `lost`, `refund` and `all`, the filters of the bet
+ * history (owner, 30 Nov 2026; core BET_LIST_FILTERS), and `settled` (every closed bet). Without
+ * a status, the open bets, as before.
+ */
 export const MyBetsQuery = PageQuery.extend({
-  status: z.enum(['open', 'settled']).default('open'),
+  status: z.enum(['all', 'open', 'won', 'lost', 'refund', 'settled']).default('open'),
 });
 export type MyBetsQuery = z.infer<typeof MyBetsQuery>;
 

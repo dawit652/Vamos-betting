@@ -94,7 +94,7 @@ export async function readHulusportBoard(
   ) {
     ctx.logger.warn(
       { lastSuccessAt: board.lastSuccessAt?.toISOString() ?? null },
-      'mr-x poller has not read Hulusport recently: its prices are expiring',
+      'mr-x poller has not read its board recently: its prices are expiring',
     );
     // mr-x answers but reads nothing (the PC, its Chrome or the tunnel is off): a failure for the
     // service-health task (docs/plans/counter-codes-and-deposit-recovery.md, G7).
@@ -102,7 +102,7 @@ export async function readHulusportBoard(
       ctx.db,
       'mrx',
       now,
-      'mr-x has not read Hulusport lately (PC, Chrome or tunnel off?)',
+      'mr-x has not read its board lately (PC, Chrome or tunnel off?)',
     );
   } else {
     await reportServiceOk(ctx.db, 'mrx', now);
