@@ -41,8 +41,13 @@ possible:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").
-   **Newest, 1 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server
-   runs `44b3ceb9`):** bet history tabs All, Pending, Won, Lost and Refund, with legs behind "Show
+   **Newest, 1 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):**
+   the AI agent MCP server, read only, at `https://api.nahubet.com/agent/mcp`, with keys from Back
+   office → AI agent access (scopes site, shop and admin, 12 tools; migration 0088, next free 0089;
+   docs/deployment.md, "AI agent access"). **Next:** the owner deploys, makes a key and connects
+   Claude Code; then GS5-GS7.
+   **Earlier, 1 Dec (second account, pushed with the MCP, not deployed; the server runs
+   `44b3ceb9`):** bet history tabs All, Pending, Won, Lost and Refund, with legs behind "Show
    details"; alarms say only mr-x and mr-z; shop app Dashboard (`/dashboard`, Daily, Weekly, Monthly
    or Custom; docs/plans/agent-shops.md, "Sales dashboard"); a Telegram API-Football payment reminder
    from 5 days before the end date, with no amount (docs/deployment.md). No migration (next free 0088).
@@ -181,6 +186,10 @@ Node 22 and pnpm 10. Run these from the repository root.
 - **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured
 - **Hulusport prices** (owner's decision, 14 Nov 2026; `docs/plans/hulusport-feed.md`): the scraper reads Hulusport's board from the owner's mr-x service (`SCRAPER_HULUSPORT_URL`). Only while the back office switch `hulusport_pricing` is on (off by default) do markets we already price take Hulusport's fresh prices, with its margin replaced by ours. Stale prices or the switch off bring our own prices back. Hulusport matches in leagues we do not list become events of their own (feed_provider `hulusport`, priced from the board alone, suspended when stale; results from API-Football when SCRAPER_SECRET_API_FOOTBALL is set, else by hand), never in a league or with a team of our own catalogue.
 - **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Hulusport's, Narobet's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
+- **AI agent MCP** (owner, 1 Dec 2026; docs/deployment.md, "AI agent access"): `/agent/mcp` only reads.
+  A new tool never writes, never returns a player's personal data, an agent owner's contact or a
+  code, and goes through `sanitize` (no URL, boards named mr-x and mr-z); keys are made only by an
+  admin, shown once, stored as SHA-256 and always expire.
 - included by policy: casino/crash/virtual games, crypto, payouts to third-party wallets.
 
 ## Payments

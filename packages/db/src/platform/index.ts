@@ -43,3 +43,14 @@ export {
   type RetentionOptions,
   type RetentionResult,
 } from './retention';
+export {
+  AGENT_KEY_AUDIT,
+  authenticateAgentKey,
+  createAgentKey,
+  listAgentKeys,
+  revokeAgentKey,
+  type AgentKeyStatus,
+  type AgentKeyView,
+  type AgentPrincipal,
+  type CreateAgentKeyInput,
+} from './agent-keys';

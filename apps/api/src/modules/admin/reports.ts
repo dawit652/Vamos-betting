@@ -2,6 +2,7 @@ import { OwnerReportQuery, OwnerReportResponse } from '@vamos/contracts';
 import { businessDateOf } from '@vamos/core';
 import { getOwnerReport, type OwnerReport } from '@vamos/db';
 import type { FastifyInstance } from 'fastify';
+import type { AppDeps } from '../../deps';
 import { parseInput } from '../../lib/errors';
 import { wire } from './common';
 
@@ -15,14 +16,22 @@ export default async function adminReportRoutes(app: FastifyInstance): Promise<v
 
   app.get('/admin/reports', { config: { staff: 'reports.view' } }, async (request) => {
     const query = parseInput(OwnerReportQuery, request.query);
-    const now = deps.clock();
-    const report = await deps.db.transaction(
-      (tx) =>
-        getOwnerReport(tx, { period: query.period, date: query.date ?? businessDateOf(now), now }),
-      { isolationLevel: 'repeatable read', accessMode: 'read only' },
-    );
-    return wire(OwnerReportResponse, reportView(report));
+    return ownerReport(deps, query);
   });
+}
+
+/** The owner report of a period, as GET /admin/reports answers it (also the agent MCP's tool). */
+export async function ownerReport(
+  deps: AppDeps,
+  query: OwnerReportQuery,
+): Promise<OwnerReportResponse> {
+  const now = deps.clock();
+  const report = await deps.db.transaction(
+    (tx) =>
+      getOwnerReport(tx, { period: query.period, date: query.date ?? businessDateOf(now), now }),
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+  return wire(OwnerReportResponse, reportView(report));
 }
 
 function reportView(report: OwnerReport) {

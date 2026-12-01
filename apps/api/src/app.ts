@@ -27,6 +27,7 @@ import { BackgroundTasks } from './lib/background';
 import { AppError } from './lib/errors';
 import { IDEMPOTENCY_KEY_HEADER, IDEMPOTENT_REPLAYED_HEADER } from './lib/idempotency';
 import { DEFAULT_AUTH_LIMITS, type AuthLimits } from './lib/rate-limits';
+import { isAgentPath } from './lib/staff-path';
 import { registerModules } from './modules/index';
 import { installMetrics } from './plugins/metrics';
 import { CSRF_HEADER, sessionPlugin } from './plugins/session';
@@ -88,6 +89,8 @@ export function isAdminPath(url: string): boolean {
  * read the staff CSRF token from `/admin/session` and drive the staff API.
  */
 export function corsOriginsFor(config: AppConfig, url: string): string[] {
+  // The AI agent MCP is for programs, never a browser page (it refuses any Origin).
+  if (isAgentPath(url)) return [];
   if (isShopPath(url)) {
     // The shop app (docs/plans/agent-shops.md phase 1b): its own origin, /shop/* only.
     return config.web.shopUrl === null ? [] : [new URL(config.web.shopUrl).origin];

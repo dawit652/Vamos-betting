@@ -30,3 +30,4 @@ export * from './retail-statements';
 export * from './retail-alerts';
 export * from './devices';
 export * from './reports';
+export * from './agents';

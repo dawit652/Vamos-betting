@@ -732,6 +732,63 @@ amount in it. The scraper reads the subscription's end date from API-Football's 
   stops by itself. The alarm is `apifootball_renewal_due`
   (`apps/scraper/src/tasks/apifootball-subscription.ts`).
 
+## AI agent access: the MCP server (owner, 1 Dec 2026)
+
+AI agents such as Claude Code read live data through MCP (the Model Context Protocol) at
+`https://api.nahubet.com/agent/mcp`. The endpoint only reads: no tool places a bet, moves money or
+changes a setting, and none returns a player's personal data or an agent owner's contact details.
+Money comes back in birr, odds as decimals, and the boards are named mr-x and mr-z.
+
+**1. Make a key.** Back office → **AI agent access** (admins only):
+
+- Give the key a name, choose what it may read, and set an expiry of 1 to 365 days.
+- The scopes are:
+  - **Site:** nahubet.com's matches, odds and search.
+  - **Shops:** agents, shops, top-up balances and sales dashboards.
+  - **Back office:** owner reports from the ledger, the dashboard, service health, the feed,
+    liabilities and money waiting.
+- The key is shown once; copy it then. The list afterwards shows only its first characters and
+  when it was last used.
+- **Revoke** stops a key at once. Every made or revoked key is in the audit log.
+
+**2. Connect Claude Code on a computer.** The page gives the command, one line:
+
+```bash
+claude mcp add --transport http nahubet https://api.nahubet.com/agent/mcp --header "Authorization: Bearer <key>"
+```
+
+Then ask Claude Code, for example, "how much did the shops sell today?" or "which matches carry
+the most liability?". Any other MCP client works the same way, as long as it can send that header.
+
+**3. Claude Code in the cloud (claude.ai/code sessions):**
+
+- Save the key as a network secret of the session's environment, through the secure form; never
+  paste it in a chat. Use host `api.nahubet.com`, header `Authorization` and prefix `Bearer`.
+- A session can then call the endpoint directly. For example, this one line lists the tools:
+
+```bash
+curl -s https://api.nahubet.com/agent/mcp -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+**The tools:**
+
+| Scope   | Tools                                                                                                                            |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| any key | `about` (time now in UTC and Addis Ababa, mode, the key's scopes)                                                                |
+| site    | `site_list_matches`, `site_get_match`, `site_search`                                                                             |
+| shop    | `shop_list_agents`, `shop_dashboard`                                                                                             |
+| admin   | `admin_dashboard`, `admin_owner_report`, `admin_service_health`, `admin_feed_health`, `admin_liabilities`, `admin_money_waiting` |
+
+**Limits and safety:**
+
+- 120 calls a minute per key. Browsers are refused: any request with an `Origin` header gets 403.
+- Answers have every URL, email address and phone number removed.
+- If a client gets a Cloudflare challenge page instead of an answer, add a Cloudflare rule that skips
+  bot checks for `api.nahubet.com/agent/*`.
+- Each tool call is logged with the key's id, never the key itself.
+- The code is in `apps/api/src/modules/agent/` (protocol, tools and output cleaning), and the
+  keys in `packages/db/src/platform/agent-keys.ts`, migration 0088.
+
 ## Competition logos and Top leagues (owner's choice, 16 Nov 2026)
 
 - **Top leagues: a fixed list.** The desktop left column and the phone "Top leagues" panel (the

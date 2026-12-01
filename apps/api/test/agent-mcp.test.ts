@@ -1,0 +1,438 @@
+import { createAgentKey, revokeAgentKey } from '@vamos/db';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { asStaff, seedStaff, staffLogin, type StaffSession } from './admin-helpers';
+import {
+  insertCategory,
+  insertCompetition,
+  insertEvent,
+  insertMarket,
+  insertSport,
+  insertTeam,
+} from './fixtures';
+import { createTestContext, type TestContext } from './helpers';
+
+/**
+ * The AI agent MCP (owner, 1 Dec 2026): POST /agent/mcp with a key made in the back office;
+ * MCP's initialize, ping, tools/list and tools/call; every tool reads only, answers in birr, and
+ * returns no personal data; a key sees only its scopes' tools.
+ */
+
+let ctx: TestContext;
+let adminId: string;
+let admin: StaffSession;
+let fullKey: string;
+let siteKey: string;
+let gameId: number;
+const NOW = new Date('2026-12-01T06:00:00Z'); // 09:00 in Addis Ababa
+const OWNER_PHONE = '0911 22 33 44';
+const OWNER_NAME = 'Abebe Kebede';
+let agentNumber: number;
+
+interface Rpc<R = unknown> {
+  jsonrpc: '2.0';
+  id: number | string | null;
+  result?: R;
+  error?: { code: number; message: string };
+}
+interface InitResult {
+  protocolVersion: string;
+  capabilities: Record<string, unknown>;
+  serverInfo: { name: string };
+  instructions: string;
+}
+interface ToolsResult {
+  tools: Array<{
+    name: string;
+    inputSchema: { type: string };
+    annotations: Record<string, unknown>;
+  }>;
+}
+interface CallResult {
+  content: Array<{ type: string; text: string }>;
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+}
+
+function mcp(key: string | null, body: unknown, headers: Record<string, string> = {}) {
+  return ctx.app.inject({
+    method: 'POST',
+    url: '/agent/mcp',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(key === null ? {} : { authorization: `Bearer ${key}` }),
+      ...headers,
+    },
+    payload: JSON.stringify(body),
+  });
+}
+
+async function call(key: string, name: string, args: Record<string, unknown> = {}) {
+  const response = await mcp(key, {
+    jsonrpc: '2.0',
+    id: 7,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  return response.json<Rpc<CallResult>>().result!;
+}
+
+beforeAll(async () => {
+  ctx = await createTestContext();
+  await seedStaff(ctx);
+  admin = await staffLogin(ctx, 'admin');
+  adminId = admin.id;
+  const created = await asStaff(ctx, admin, 'POST', '/admin/agents', {
+    name: 'Bole Agent',
+    ownerName: OWNER_NAME,
+    ownerPhone: OWNER_PHONE,
+    commissionKind: 'ggr',
+    commissionBps: 1_000,
+  });
+  expect(created.statusCode).toBe(201);
+  agentNumber = created.json<{ agent: { number: number } }>().agent.number;
+
+  ctx.clock.now = new Date(NOW);
+  const db = ctx.deps.db;
+  await insertSport(db, 'football', { en: 'Football' }, 10);
+  const england = await insertCategory(db, 'football', 'england', { en: 'England' }, 10, 'GB');
+  const league = await insertCompetition(db, {
+    sportId: 'football',
+    categoryId: england,
+    slug: 'premier-league',
+    name: { en: 'Premier League' },
+  });
+  const arsenal = await insertTeam(db, 'football', 'ARS', { en: 'Arsenal' });
+  const chelsea = await insertTeam(db, 'football', 'CHE', { en: 'Chelsea' });
+  const event = await insertEvent(db, {
+    sportId: 'football',
+    competitionId: league,
+    homeTeamId: arsenal,
+    awayTeamId: chelsea,
+    startTime: new Date('2026-12-01T12:00:00Z'),
+  });
+  gameId = event.gameId;
+  await insertMarket(db, event.id, '1x2', null, [
+    ['1', 2100],
+    ['X', 3300],
+    ['2', 3400],
+  ]);
+
+  fullKey = (
+    await createAgentKey(db, {
+      name: 'Claude Code',
+      scopes: ['site', 'shop', 'admin'],
+      days: 30,
+      adminId,
+      now: NOW,
+    })
+  ).key;
+  siteKey = (
+    await createAgentKey(db, { name: 'Site only', scopes: ['site'], days: 30, adminId, now: NOW })
+  ).key;
+});
+
+afterAll(async () => {
+  await ctx?.close();
+});
+
+describe('the MCP protocol', () => {
+  it('initializes, takes notifications, pings and lists the tools of the key', async () => {
+    const init = await mcp(fullKey, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1' },
+      },
+    });
+    expect(init.statusCode).toBe(200);
+    expect(init.headers['content-type']).toMatch(/^application\/json/);
+    const result = init.json<Rpc<InitResult>>().result!;
+    expect(result).toMatchObject({
+      protocolVersion: '2025-06-18',
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: 'nahubet' },
+    });
+    expect(result.instructions).toContain('read only');
+    const older = await mcp(fullKey, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: { protocolVersion: '2099-01-01' },
+    });
+    expect(older.json<Rpc<InitResult>>().result?.protocolVersion).toBe('2025-06-18');
+
+    const note = await mcp(fullKey, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    expect(note.statusCode).toBe(202);
+    expect(note.body).toBe('');
+    expect((await mcp(fullKey, { jsonrpc: '2.0', id: 'p', method: 'ping' })).json()).toEqual({
+      jsonrpc: '2.0',
+      id: 'p',
+      result: {},
+    });
+
+    const tools = (await mcp(fullKey, { jsonrpc: '2.0', id: 3, method: 'tools/list' })).json<
+      Rpc<ToolsResult>
+    >().result!.tools;
+    expect(tools.map((t) => t.name)).toEqual([
+      'about',
+      'site_list_matches',
+      'site_get_match',
+      'site_search',
+      'shop_list_agents',
+      'shop_dashboard',
+      'admin_dashboard',
+      'admin_owner_report',
+      'admin_service_health',
+      'admin_feed_health',
+      'admin_liabilities',
+      'admin_money_waiting',
+    ]);
+    for (const t of tools) {
+      expect(t.inputSchema.type, t.name).toBe('object');
+      expect(t.annotations, t.name).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    }
+    const siteTools = (await mcp(siteKey, { jsonrpc: '2.0', id: 4, method: 'tools/list' })).json<
+      Rpc<ToolsResult>
+    >().result!.tools;
+    expect(siteTools.map((t) => t.name)).toEqual([
+      'about',
+      'site_list_matches',
+      'site_get_match',
+      'site_search',
+    ]);
+
+    // A batch answers its requests only; an unknown method is an error, not an outage.
+    const batch = await mcp(fullKey, [
+      { jsonrpc: '2.0', id: 5, method: 'ping' },
+      { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } },
+      { jsonrpc: '2.0', id: 6, method: 'resources/list' },
+    ]);
+    expect(batch.json()).toEqual([
+      { jsonrpc: '2.0', id: 5, result: {} },
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        error: { code: -32601, message: 'Method not found: resources/list' },
+      },
+    ]);
+    expect((await mcp(fullKey, { id: 9, method: 'ping' })).json()).toMatchObject({
+      id: 9,
+      error: { code: -32600 },
+    });
+  });
+
+  it('refuses without a live key, from a browser, another protocol version and other methods', async () => {
+    const none = await mcp(null, { jsonrpc: '2.0', id: 1, method: 'ping' });
+    expect(none.statusCode).toBe(401);
+    expect(none.headers['www-authenticate']).toBe('Bearer realm="nahubet-agent"');
+    expect(
+      (await mcp('nhb_agent_wrong', { jsonrpc: '2.0', id: 1, method: 'ping' })).statusCode,
+    ).toBe(401);
+    const browser = await mcp(
+      fullKey,
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      {
+        origin: 'https://nahubet.com',
+      },
+    );
+    expect(browser.statusCode).toBe(403);
+    const version = await mcp(
+      fullKey,
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      {
+        'mcp-protocol-version': '1999-01-01',
+      },
+    );
+    expect(version.statusCode).toBe(400);
+    expect(
+      (
+        await mcp(
+          fullKey,
+          { jsonrpc: '2.0', id: 1, method: 'ping' },
+          {
+            'mcp-protocol-version': '2025-03-26',
+          },
+        )
+      ).statusCode,
+    ).toBe(200);
+    const get = await ctx.app.inject({ method: 'GET', url: '/agent/mcp' });
+    expect(get.statusCode).toBe(405);
+    expect(get.headers.allow).toBe('POST');
+
+    // A tool outside the key's scopes does not exist for it.
+    const outside = await mcp(siteKey, {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'admin_owner_report', arguments: {} },
+    });
+    expect(outside.json<Rpc>().error).toEqual({
+      code: -32602,
+      message: 'Unknown tool: admin_owner_report',
+    });
+
+    // Revoked: refused at once.
+    const { key, agentKey } = await createAgentKey(ctx.deps.db, {
+      name: 'Gone soon',
+      scopes: ['site'],
+      days: 1,
+      adminId,
+      now: NOW,
+    });
+    expect((await mcp(key, { jsonrpc: '2.0', id: 1, method: 'ping' })).statusCode).toBe(200);
+    await revokeAgentKey(ctx.deps.db, { id: agentKey.id, adminId, now: NOW });
+    expect((await mcp(key, { jsonrpc: '2.0', id: 1, method: 'ping' })).statusCode).toBe(401);
+  });
+});
+
+describe('the tools', () => {
+  it('reads what nahubet.com shows: the lists, one match, the search', async () => {
+    const list = await call(siteKey, 'site_list_matches', { when: 'today' });
+    expect(list.isError).toBeUndefined();
+    expect(JSON.parse(list.content[0]!.text)).toEqual(list.structuredContent);
+    expect(list.structuredContent?.matches).toEqual([
+      expect.objectContaining({
+        gameId: String(gameId),
+        competition: 'Premier League',
+        country: 'England',
+        home: 'Arsenal',
+        away: 'Chelsea',
+        kickoff: '2026-12-01T12:00:00.000Z',
+        kickoffAddis: '2026-12-01 15:00',
+        main: expect.objectContaining({
+          type: '1x2',
+          selections: [
+            expect.objectContaining({ code: '1', odds: '2.10', open: true }),
+            expect.objectContaining({ code: 'X', odds: '3.30' }),
+            expect.objectContaining({ code: '2', odds: '3.40' }),
+          ],
+        }),
+      }),
+    ]);
+    const match = await call(siteKey, 'site_get_match', { gameId: String(gameId) });
+    expect(match.structuredContent).toMatchObject({
+      match: { home: 'Arsenal', away: 'Chelsea' },
+      marketsShown: 1,
+      marketsTotal: 1,
+      markets: [{ type: '1x2' }],
+    });
+    expect((await call(siteKey, 'site_get_match', {})).isError).toBe(true);
+    const found = await call(siteKey, 'site_search', { q: 'Arsen' });
+    expect(found.structuredContent?.matches).toHaveLength(1);
+    const bad = await call(siteKey, 'site_list_matches', { limit: 1000 });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0]!.text).toMatch(/^Invalid arguments: limit/);
+  });
+
+  it('answers the shop and admin questions in birr, without personal data', async () => {
+    const about = await call(fullKey, 'about');
+    expect(about.structuredContent).toMatchObject({
+      mode: 'demo',
+      now: NOW.toISOString(),
+      nowAddis: '2026-12-01 09:00',
+      key: { name: 'Claude Code', scopes: ['site', 'shop', 'admin'] },
+    });
+
+    const agents = await call(fullKey, 'shop_list_agents');
+    const listed = agents.structuredContent as { agents: Array<{ number: number }> };
+    const bole = listed.agents.find((a) => a.number === agentNumber);
+    expect(bole).toMatchObject({ name: 'Bole Agent', status: 'active', balanceEtb: '0.00' });
+    expect(agents.content[0]!.text).not.toContain('911');
+    expect(agents.content[0]!.text).not.toContain(OWNER_NAME);
+
+    const board = await call(fullKey, 'shop_dashboard', { agentNumber, period: 'week' });
+    expect(board.structuredContent).toMatchObject({
+      from: '2026-11-30',
+      to: '2026-12-01',
+      agents: [{ agent: { number: agentNumber }, confirmed: { bets: 0, stakeEtb: '0.00' } }],
+    });
+    expect(
+      (await call(fullKey, 'shop_dashboard', { shopId: '00000000-0000-4000-8000-000000000000' }))
+        .isError,
+    ).toBe(true);
+    expect((await call(fullKey, 'shop_dashboard', { agentNumber: 99_999 })).isError).toBe(true);
+
+    const dashboard = await call(fullKey, 'admin_dashboard', {});
+    expect(dashboard.structuredContent).toMatchObject({
+      from: '2026-12-01',
+      to: '2026-12-01',
+      betting: { turnover: '0.00' },
+    });
+    const report = await call(fullKey, 'admin_owner_report', { period: 'day' });
+    expect(report.structuredContent).toMatchObject({ period: 'day', firstDay: '2026-12-01' });
+    expect(report.structuredContent).toMatchObject({ figures: { totalGgr: '0.00' } });
+    for (const name of [
+      'admin_service_health',
+      'admin_feed_health',
+      'admin_liabilities',
+      'admin_money_waiting',
+    ]) {
+      const answer = await call(fullKey, name);
+      expect(answer.isError, name).toBeUndefined();
+    }
+    expect((await call(fullKey, 'admin_money_waiting')).structuredContent).toMatchObject({
+      notCredited: { payments: 0, amountEtb: '0.00' },
+      openClaims: 0,
+    });
+  });
+});
+
+describe('Back office → AI agent access', () => {
+  it('lets an admin make a key shown once, list it without the key, and revoke it', async () => {
+    // The tests above moved the clock on: a fresh back-office session.
+    admin = await staffLogin(ctx, 'admin');
+    const made = await asStaff(ctx, admin, 'POST', '/admin/agent-keys', {
+      name: 'Owner laptop',
+      scopes: ['admin', 'site'],
+      days: 7,
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    expect(made.headers['cache-control']).toBe('no-store');
+    const { key, agentKey, mcpUrl } = made.json<{
+      key: string;
+      agentKey: { id: string; scopes: string[]; hint: string; status: string };
+      mcpUrl: string;
+    }>();
+    expect(key).toMatch(/^nhb_agent_/);
+    expect(agentKey).toMatchObject({ scopes: ['site', 'admin'], status: 'active' });
+    expect(mcpUrl).toMatch(/\/agent\/mcp$/);
+
+    const list = await asStaff(ctx, admin, 'GET', '/admin/agent-keys');
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain(key);
+    expect(list.body).toContain(agentKey.hint);
+
+    expect((await mcp(key, { jsonrpc: '2.0', id: 1, method: 'ping' })).statusCode).toBe(200);
+    const revoked = await asStaff(ctx, admin, 'POST', `/admin/agent-keys/${agentKey.id}/revoke`);
+    expect(revoked.statusCode).toBe(200);
+    expect(revoked.json<{ agentKey: { status: string } }>().agentKey.status).toBe('revoked');
+    expect((await mcp(key, { jsonrpc: '2.0', id: 1, method: 'ping' })).statusCode).toBe(401);
+
+    const bad = await asStaff(ctx, admin, 'POST', '/admin/agent-keys', {
+      name: 'x',
+      scopes: ['write'],
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(
+      (await asStaff(ctx, admin, 'POST', '/admin/agent-keys/not-a-uuid/revoke')).statusCode,
+    ).toBe(404);
+  });
+
+  it('refuses every role but the admin', async () => {
+    const finance = await staffLogin(ctx, 'finance');
+    expect((await asStaff(ctx, finance, 'GET', '/admin/agent-keys')).statusCode).toBe(403);
+    expect(
+      (
+        await asStaff(ctx, finance, 'POST', '/admin/agent-keys', {
+          name: 'Nope',
+          scopes: ['site'],
+        })
+      ).statusCode,
+    ).toBe(403);
+  });
+});

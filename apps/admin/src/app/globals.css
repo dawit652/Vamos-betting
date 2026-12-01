@@ -572,3 +572,22 @@ button.big {
     background: #fff;
   }
 }
+
+/* AI agent access: the key and the Claude Code line wrap on a phone instead of widening the page. */
+.agent-key-value {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+}
+
+.agent-key-command,
+.agent-key-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-key-command {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}

@@ -1,7 +1,17 @@
 # Remaining tasks (read this first; updated 1 Dec 2026)
 
-**Newest, 1 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
-`44b3ceb9`):**
+**Newest, 1 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):**
+
+- **AI agent MCP server:** read only, at `https://api.nahubet.com/agent/mcp`.
+  - Keys are made in Back office → AI agent access: scopes site, shop and admin; shown once,
+    stored hashed, they always expire.
+  - 12 tools: matches and odds, shop dashboards and agents, owner reports, the dashboard, service
+    health, the feed, liabilities and money waiting.
+  - No personal data; URLs removed.
+  - Migration 0088 (next free 0089). Owner steps: docs/deployment.md, "AI agent access".
+
+**1 Dec (second account, `claude/happy-keller-i7cvrh`, pushed with the MCP, not deployed; the server
+runs `44b3ceb9`):**
 
 - **Bet history** follows the owner's sample:
   - tabs All, Pending, Won, Lost and Refund (core `BET_LIST_FILTERS`; Refund covers void, rejected
@@ -12,8 +22,8 @@
   shop or an owner's shops (docs/plans/agent-shops.md, "Sales dashboard").
 - **API-Football payment reminder:** one Telegram line a day from 5 days before the subscription's
   end date, with no amount in it (docs/deployment.md, "API-Football payment reminder").
-- **Deploy:** no migration (next free 0088). Deploy with the line under "Deploy"; then run the
-  league setup from 30 Nov below if it has not been run yet.
+- **Deploy:** migration 0088 comes with the MCP above. Deploy with the line under "Deploy"; then run
+  the league setup from 30 Nov below if it has not been run yet.
 
 **30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed with 1 Dec, not deployed; the server
 runs `44b3ceb9` since 24 Nov):**
@@ -233,7 +243,7 @@ server and shows its log (Ctrl+C stops only the log, not the deploy):
 ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin claude/happy-keller-i7cvrh && (nohup bash -c 'ALLOW_DROPPED_SETTINGS=1 bash <(git show origin/claude/happy-keller-i7cvrh:infra/scripts/deploy-full.sh) claude/happy-keller-i7cvrh /opt/nahubet-new/infra/.env.prod vamos' > /root/deploy.log 2>&1 &) ; sleep 3 ; tail -f /root/deploy.log"
 ```
 
-The deploy backs up the database, applies the new migrations (0085 to 0087 after the live `26096ab`),
+The deploy backs up the database, applies the new migrations (0088 after the live `44b3ceb9`),
 runs the smoke test and rolls back by itself if it fails. Nothing new to set in the env file; the
 switches `narobet_events`, `hulusport_pricing` and `apifootball_pricing` stay off until the owner
 turns them on in the back office; Telegram alerts need `TELEGRAM_BOT_TOKEN` and

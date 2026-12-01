@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { staffSessionPlugin } from '../../plugins/staff-session';
+import adminAgentKeyRoutes from './agent-keys';
 import adminAgentRoutes from './agents';
 import adminAuditRoutes from './audit';
 import adminAuthRoutes from './auth';
@@ -43,5 +44,6 @@ export default async function adminRoutes(app: FastifyInstance): Promise<void> {
   await app.register(adminComplianceRoutes);
   await app.register(adminReportRoutes);
   await app.register(adminServiceHealthRoutes);
+  await app.register(adminAgentKeyRoutes);
   await app.register(adminFeedRoutes);
 }

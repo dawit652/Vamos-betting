@@ -9,7 +9,7 @@ import type { AppDeps } from '../deps';
 import { randomToken, safeEqualHex, sha256Hex } from '../lib/crypto';
 import { forbidden, unauthorized } from '../lib/errors';
 import { toLocale, type Locale } from '../lib/locale';
-import { isShopPath, isStaffPath } from '../lib/staff-path';
+import { isAgentPath, isShopPath, isStaffPath } from '../lib/staff-path';
 
 /** Cookie names over plain http (local development and tests). */
 export const SESSION_COOKIE = 'vamos_session';
@@ -314,7 +314,7 @@ async function authenticate(deps: AppDeps, request: FastifyRequest): Promise<Ses
   if (request.method === 'OPTIONS') return null;
   // The staff API has its own sessions (plugins/staff-session.ts): a player
   // credential never reaches it, not even to fail a CSRF check there.
-  if (isStaffPath(request.url) || isShopPath(request.url)) return null;
+  if (isStaffPath(request.url) || isShopPath(request.url) || isAgentPath(request.url)) return null;
   const credential = readCredential(request, sessionCookieNames(deps.config).session);
   if (credential === null) return null;
 

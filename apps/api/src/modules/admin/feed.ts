@@ -147,6 +147,7 @@ import {
 import { MAX_TEAM_RATING, MIN_TEAM_RATING } from '@vamos/feed';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import type { AppDeps } from '../../deps';
 import {
   badRequest,
   conflict,
@@ -559,30 +560,9 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
   // -------------------------------------------------------------------------
   // Health and the kill switch.
 
-  app.get('/admin/feed/health', { config: { staff: 'trading.view' } }, async () => {
-    const now = deps.clock();
-    const [sources, byKind, policies, credits] = await Promise.all([
-      sourceViews(deps.db, now),
-      countReviewItemsByKind(deps.db),
-      listCompetitionPolicies(deps.db),
-      creditViews(deps.db, now),
-    ]);
-    return wire(FeedHealthResponse, {
-      sources,
-      credits,
-      queue: {
-        open: Object.values(byKind).reduce((sum, count) => sum + count, 0),
-        byKind,
-      },
-      competitions: {
-        total: policies.length,
-        enabled: policies.filter((row) => row.enabled).length,
-        autoOpen: policies.filter((row) => row.autoOpen).length,
-        autoResults: policies.filter((row) => row.autoResults).length,
-      },
-      generatedAt: now.toISOString(),
-    });
-  });
+  app.get('/admin/feed/health', { config: { staff: 'trading.view' } }, async () =>
+    feedHealthView(deps),
+  );
 
   app.put<IdParams>(
     '/admin/feed/sources/:id',
@@ -1816,4 +1796,30 @@ async function marketFamilyStates(db: DbExecutor): Promise<MarketFamilyStatesRes
     firstHalfShare: settings.firstHalfShare,
     drawCorrection: settings.drawCorrection,
   };
+}
+
+/** The feed's health (sources, credits, review queue, competitions), as the Feed page shows it. */
+export async function feedHealthView(deps: AppDeps): Promise<FeedHealthResponse> {
+  const now = deps.clock();
+  const [sources, byKind, policies, credits] = await Promise.all([
+    sourceViews(deps.db, now),
+    countReviewItemsByKind(deps.db),
+    listCompetitionPolicies(deps.db),
+    creditViews(deps.db, now),
+  ]);
+  return wire(FeedHealthResponse, {
+    sources,
+    credits,
+    queue: {
+      open: Object.values(byKind).reduce((sum, count) => sum + count, 0),
+      byKind,
+    },
+    competitions: {
+      total: policies.length,
+      enabled: policies.filter((row) => row.enabled).length,
+      autoOpen: policies.filter((row) => row.autoOpen).length,
+      autoResults: policies.filter((row) => row.autoResults).length,
+    },
+    generatedAt: now.toISOString(),
+  });
 }

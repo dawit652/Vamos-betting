@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppDeps } from '../deps';
 import adminRoutes from './admin/routes';
+import agentRoutes from './agent/routes';
 import shopRoutes from './shop/routes';
 import authRoutes from './auth/routes';
 import bettingRoutes from './betting/routes';
@@ -57,6 +58,8 @@ export async function registerModules(app: FastifyInstance, deps: AppDeps): Prom
   await app.register(adminRoutes);
   // The shop app (docs/plans/agent-shops.md phase 1b): shop sessions of their own.
   await app.register(shopRoutes);
+  // The AI agent MCP (owner, 1 Dec 2026): read only, with keys made in the back office.
+  await app.register(agentRoutes);
   if (devInboxEnabled(deps)) {
     await app.register(devRoutes);
   }
