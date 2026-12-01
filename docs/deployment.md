@@ -714,6 +714,24 @@ Today and Upcoming lists. API-Football replaces it (docs/plans/feed-gaps-2026-11
 3. Back office → Feed → Review → unknown names: map any league name it asks about once.
 4. With `narobet_pricing` on, matches Narobet also lists get its fresher price near kickoff.
 
+## API-Football payment reminder (owner, 1 Dec 2026)
+
+The owner wanted a Telegram warning 5 days before the API-Football subscription payment, with no
+amount in it. The scraper reads the subscription's end date from API-Football's `/status` every
+6 hours. That call does not use the daily request quota. It runs only when
+`SCRAPER_SECRET_API_FOOTBALL` is set.
+
+- **From 5 days before the end date** (Addis Ababa dates): one Telegram line a day, for example
+  "API-Football subscription payment is due on 2026-12-06, in 5 days. Without it the leagues lose
+  their fixtures, results and prices."
+- **After the end date, or if API-Football reports the subscription inactive:** the line says it is
+  not active. It repeats daily for 3 days after the end date and then stops.
+- **What it reads:** only `subscription.end` and `subscription.active`. The plan, its price and the
+  account's name and email in the same answer are never read, logged or stored.
+- **Turning it off:** pay or renew. The next end date is then more than 5 days away, so the line
+  stops by itself. The alarm is `apifootball_renewal_due`
+  (`apps/scraper/src/tasks/apifootball-subscription.ts`).
+
 ## Competition logos and Top leagues (owner's choice, 16 Nov 2026)
 
 - **Top leagues: a fixed list.** The desktop left column and the phone "Top leagues" panel (the

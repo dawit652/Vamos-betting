@@ -108,6 +108,11 @@ export type OwnerAlertInput =
    * The owner's daily line (docs/plans/counter-codes-and-deposit-recovery.md, G6): money that
    * arrived but is not credited yet, how much and since when (Back office → Money not credited).
    */
+  /**
+   * The API-Football subscription's payment is near or past (owner, 1 Dec 2026): once a day on
+   * Telegram from 5 days before its end until 3 days after (renewalReminder). Never its price.
+   */
+  | { alarm: 'apifootball_renewal_due'; endDate: string; daysLeft: number; ended: boolean }
   | {
       alarm: 'money_not_credited';
       /** The business day (Addis Ababa) of the line: one a day. */
@@ -159,6 +164,10 @@ const plural = (n: number, one: string, many: string): string => (n === 1 ? one 
 
 /** The subject part of a key: plain, no separator inside, bounded. */
 const subjectOf = (value: string): string => clip(plain(value).replaceAll('|', '/'), 120);
+
+/** "in 5 days", "tomorrow", "today". */
+const dueIn = (days: number): string =>
+  days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
 
 function build(input: OwnerAlertInput): OwnerAlert {
   switch (input.alarm) {
@@ -335,6 +344,13 @@ function build(input: OwnerAlertInput): OwnerAlert {
         key: `report_check_failed|${input.date}`,
         message: `The report of ${input.date} failed its checks (${clip(input.checks.join(', '), 80)}). Open Reports in the back office.`,
       };
+    case 'apifootball_renewal_due':
+      return {
+        key: `apifootball_renewal_due|${input.endDate}`,
+        message: input.ended
+          ? `The API-Football subscription is not active (end date ${input.endDate}): the leagues lose their fixtures, results and prices until it is paid.`
+          : `API-Football subscription payment is due on ${input.endDate}, ${dueIn(input.daysLeft)}. Without it the leagues lose their fixtures, results and prices.`,
+      };
     case 'money_not_credited':
       return {
         key: `money_not_credited|${input.date}`,
@@ -422,6 +438,8 @@ export const OWNER_ALERT_POLICY: Readonly<Record<OwnerAlertInput['alarm'], Owner
   report_check_failed: { send: true, repeatMs: 6 * HOUR_MS },
   // Money waiting to be credited: one Telegram line a day (G6), never an SMS.
   money_not_credited: { send: true, repeatMs: 20 * HOUR_MS, telegramOnly: true },
+  // The API-Football payment (owner, 1 Dec 2026): one Telegram line a day while it is near.
+  apifootball_renewal_due: { send: true, repeatMs: 20 * HOUR_MS, telegramOnly: true },
 };
 
 /** Whether an alarm is texted at all, and the least time between two texts of one key. */

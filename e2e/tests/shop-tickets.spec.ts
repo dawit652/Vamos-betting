@@ -10,8 +10,9 @@ import { loginApi, loginInBrowser, staffApiOf } from '../support/staff';
  * and the pick `1`, lands on the printable ticket (number and barcode, the original printed once),
  * cancels it inside the cancel window and sees CANCELLED; then sells a ticket from a 6-digit
  * booking code, which the ticket prints, and a visitor's slip ID with its stake in one press of
- * Sell and print (owner, 24 Nov 2026); last, this device's print settings. The agent, shop,
- * cashier and balance are created here, so the spec needs no other spec's data.
+ * Sell and print (owner, 24 Nov 2026); then the sales dashboard; last, this device's print
+ * settings. The agent, shop, cashier and balance are created here, so the spec needs no other
+ * spec's data.
  */
 
 const SHOP_URL = (
@@ -299,6 +300,33 @@ test('a cashier sells a ticket by Game ID, prints it with a barcode and cancels 
     await expect(shop.getByTestId('ticket-code-lost')).toHaveCount(0);
     await shop.waitForTimeout(500);
     expect(await shop.evaluate(() => (window as unknown as { __prints: number }).__prints)).toBe(0);
+
+    // The sales dashboard (owner, 30 Nov 2026): today two tickets confirmed for ETB 50, the first
+    // one cancelled and its ETB 20 refunded; this week holds them too; chosen dates are checked.
+    await shop
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: /^Dashboard/ })
+      .click();
+    await expect(shop.getByTestId('dashboard')).toBeVisible();
+    await expect(shop.getByTestId('dashboard-period-daily')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(shop.getByTestId('dash-value-bets')).toHaveText('2');
+    await expect(shop.getByTestId('dash-value-stake')).toHaveText('ETB 50.00');
+    await expect(shop.getByTestId('dash-value-cancelled')).toHaveText('1');
+    await expect(shop.getByTestId('dash-value-refund')).toHaveText('ETB 20.00');
+    await expect(shop.getByTestId('dash-balance')).toBeVisible();
+    await shop.getByTestId('dashboard-period-weekly').click();
+    await expect(shop.getByTestId('dashboard-period-weekly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(shop.getByTestId('dash-value-bets')).toHaveText('2');
+    await shop.getByTestId('dashboard-period-custom').click();
+    await shop.getByTestId('dashboard-from').fill('2020-01-01');
+    await shop.getByTestId('dashboard-apply').click();
+    await expect(shop.getByText('Choose at most 366 days.')).toBeVisible();
 
     // This device's print settings: bigger and bold, saved here, used by every print.
     await shop

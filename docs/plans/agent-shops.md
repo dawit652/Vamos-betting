@@ -662,6 +662,39 @@ refill before it runs out, and when it is empty the shop cannot sell."
   `e2e/tests/shop-tickets.spec.ts` (empty top-up, the slip ID sold in one press, no reprint on a
   reload, print settings kept after a reload).
 
+## Sales dashboard (owner, 30 Nov 2026)
+
+The owner sent photos of another bookmaker's sales dashboard and asked for the same in the shop app.
+Open it from **Dashboard** in the top menu (`/dashboard`).
+
+- **Who sees what:** a cashier sees their own shop. An agent owner sees every shop of the agent or
+  picks one.
+- **Periods** (Addis Ababa calendar):
+  - **Daily:** today.
+  - **Weekly:** Monday to today.
+  - **Monthly:** the 1st to today.
+  - **Custom:** two dates, at most 366 days apart.
+- **Cards:**
+  - **Credit balance:** the top-up left now; not shown at Nahubet HQ's own shops.
+  - **Confirmed bets:** tickets sold in the period and not cancelled, their total stake and their
+    potential win (the most they can pay).
+  - **Bet results:** the same tickets, counted as won, lost, pending or void, plus the win amount.
+  - **Payouts:** winning tickets paid in the period, counted by the shop whose drawer paid them.
+  - **Payable bets:** winning tickets not paid yet, whenever they were sold.
+  - **Cancellations:** tickets cancelled in the period and the stake refunded.
+  - **Branch cash flow:** players' cash deposits and withdrawals at the desk, and the net cash.
+  - **Net summary:** total in (stakes, cancelled stakes, cash deposits), total out (payouts,
+    refunds, cash withdrawals) and the net amount. A negative net is shown in red.
+- **Not included:** the sample's "Cashback paid" line, because Nahubet has no cashback.
+- **Where the figures come from:** each shop's own rows (tickets, payouts, cash operations), each
+  written in the same transaction as its ledger posting. The owner's money reports still come only
+  from the ledger (docs/plans/owner-reports.md).
+- **Code:** `packages/db/src/retail/dashboard.ts` (`retailDashboard`); the API routes
+  `GET /shop/desk/dashboard` and `GET /shop/owner/dashboard` (`from`, `to`, optional `shopId`).
+- **Tests:** `packages/db/test/retail-tickets.test.ts`, `apps/api/test/shop-tickets.test.ts`,
+  `shop-owner.test.ts`, `apps/shop/src/lib/dashboard.test.ts`, and
+  `e2e/tests/shop-tickets.spec.ts` and `shop-owner.spec.ts`.
+
 ## Rules for every session of this work
 
 - **Build on top of the server's branch.** Before every push:

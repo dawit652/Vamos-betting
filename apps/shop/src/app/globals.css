@@ -654,3 +654,79 @@ textarea {
   border-top: 2px solid var(--accent);
   font-weight: 700;
 }
+
+/* The sales dashboard: period buttons, then one card per figure group. */
+.period-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.period-tabs button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.dash-custom {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  align-items: end;
+  margin-top: 14px;
+}
+
+.dash-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.dash-bar p {
+  margin: 0;
+}
+
+.dash-shop {
+  flex: 1 1 220px;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  max-width: 900px;
+  margin: 0 auto 20px;
+}
+
+.dash-grid .card {
+  margin: 0;
+}
+
+.dash-rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.dash-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-rows dt {
+  color: var(--muted);
+}
+
+.dash-rows dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-negative {
+  color: var(--danger);
+}

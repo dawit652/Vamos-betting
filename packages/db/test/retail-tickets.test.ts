@@ -617,7 +617,8 @@ describe('the sales dashboard (owner, 30 Nov 2026)', () => {
         now: new Date(),
       }),
     );
-    expect(paid.outcome).toBe('paid');
+    if (paid.outcome !== 'paid')
+      throw new Error(`the winning ticket was not paid: ${paid.outcome}`);
     const owedAmount = (await findTicketByNumber(handle.db, owed.bet.shortId))!.amount;
 
     const day = businessDayWindow(businessDateOf(new Date()));

@@ -12,7 +12,8 @@ export function isPublicPath(pathname: string): boolean {
 /**
  * The path to redirect to, or null to stay. Not signed in: only the public pages. Signed in with
  * an admin-chosen password: only /password (every desk route refuses until it is replaced).
- * Signed in otherwise: the public pages lead on to the desk (an owner's overview).
+ * Signed in otherwise: the public pages lead on to the desk (an owner's overview). Both open the
+ * sales dashboard (/dashboard).
  */
 export function redirectFor(
   pathname: string,
@@ -23,7 +24,7 @@ export function redirectFor(
   if (status === 'loading') return null;
   if (status === 'anonymous') return isPublicPath(pathname) ? null : '/login';
   if (passwordChangeRequired) return pathname === '/password' ? null : '/password';
-  // Owners work on /owner and /password only; cashiers never see /owner.
+  // Owners work on /owner, /dashboard and /password; cashiers never see /owner.
   if (role === 'agent_owner') {
     return isPublicPath(pathname) || pathname === '/' || pathname === '/printer' ? '/owner' : null;
   }

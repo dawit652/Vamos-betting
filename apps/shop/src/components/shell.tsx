@@ -15,12 +15,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const links: ReadonlyArray<readonly [string, string]> = owner
     ? [
         ['/owner', TEXT.navOverview],
+        ['/dashboard', TEXT.navDashboard],
         ['/password', TEXT.navPassword],
       ]
     : [
         ['/', TEXT.navDesk],
         ['/sell', TEXT.navSell],
         ['/pay', TEXT.navPay],
+        ['/dashboard', TEXT.navDashboard],
         ['/printer', TEXT.navPrinter],
         ['/password', TEXT.navPassword],
       ];

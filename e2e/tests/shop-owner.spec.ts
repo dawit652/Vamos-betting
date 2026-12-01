@@ -96,6 +96,16 @@ test('an admin makes the owner account; the owner signs in to the shop app with 
     await shop.goto('/');
     await expect(shop).toHaveURL(`${SHOP_URL}/owner`);
 
+    // The sales dashboard covers every shop of the agent, or one (owner, 30 Nov 2026).
+    await shop
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: /^Dashboard/ })
+      .click();
+    await expect(shop).toHaveURL(`${SHOP_URL}/dashboard`);
+    await expect(shop.getByTestId('dashboard')).toBeVisible();
+    await expect(shop.getByTestId('dashboard-shop')).toHaveValue('');
+    await expect(shop.getByTestId('dash-value-bets')).toHaveText('0');
+
     // The back office shows the password changed.
     await admin.reload();
     await expect(admin.getByText('Must change the generated password')).toHaveCount(0);

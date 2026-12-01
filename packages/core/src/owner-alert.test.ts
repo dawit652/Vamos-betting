@@ -50,9 +50,12 @@ const SAMPLES: readonly OwnerAlertInput[] = [
   { alarm: 'market_family_moved', family: 'htft_ou', move: 'return', week: '2026-W48' },
   { alarm: 'market_family_moved', family: 'htft_ou', move: 'off', week: '2026-W52' },
   { alarm: 'service_down', service: 'Chapa', minutesDown: 3, detail: null },
-  { alarm: 'service_down', service: 'mr-z (Narobet)', minutesDown: 47, detail: 'HTTP 502' },
+  { alarm: 'service_down', service: 'mr-z', minutesDown: 47, detail: 'HTTP 502' },
   { alarm: 'service_recovered', service: 'Chapa', minutesDown: 12, downSinceMs: 1_795_000_000_000 },
   { alarm: 'manual_deposit_credited', intentId: 'i-1', amountEtb: '6,000.00', provider: 'chapa' },
+  { alarm: 'apifootball_renewal_due', endDate: '2026-12-06', daysLeft: 5, ended: false },
+  { alarm: 'apifootball_renewal_due', endDate: '2027-01-06', daysLeft: 1, ended: false },
+  { alarm: 'apifootball_renewal_due', endDate: '2027-02-06', daysLeft: -2, ended: true },
 ];
 
 /** Words of a request or an obligation, wherever they stand. */
@@ -231,6 +234,30 @@ describe('buildOwnerAlert', () => {
         'Money not credited: 3 payment(s), ETB 1250.00, the oldest from 2026-11-20. Open Money not credited in the back office.',
     });
     expect(ownerAlertDelivery(line, 30 * 60_000)).toMatchObject({ send: true, telegramOnly: true });
+  });
+
+  it('tells of the API-Football payment once a day on Telegram, never its amount', () => {
+    const due = (daysLeft: number, ended = false) =>
+      buildOwnerAlert({ alarm: 'apifootball_renewal_due', endDate: '2026-12-06', daysLeft, ended });
+    expect(due(5)).toEqual({
+      key: 'apifootball_renewal_due|2026-12-06',
+      message:
+        'API-Football subscription payment is due on 2026-12-06, in 5 days. Without it the leagues lose their fixtures, results and prices.',
+    });
+    expect(due(1).message).toContain('2026-12-06, tomorrow.');
+    expect(due(0).message).toContain('2026-12-06, today.');
+    expect(due(-1, true).message).toBe(
+      'The API-Football subscription is not active (end date 2026-12-06): the leagues lose their fixtures, results and prices until it is paid.',
+    );
+    for (const message of [due(5).message, due(-1, true).message]) {
+      expect(message).not.toMatch(/ETB|USD|\$|€|price of|plan|\d+\.\d\d/i);
+    }
+    expect(
+      ownerAlertDelivery(
+        { alarm: 'apifootball_renewal_due', endDate: '2026-12-06', daysLeft: 5, ended: false },
+        30 * 60_000,
+      ),
+    ).toEqual({ send: true, intervalMs: 20 * 3_600_000, telegramOnly: true });
   });
 
   it('repeats a service-down alert every 15 minutes on Telegram only, then says it works again', () => {

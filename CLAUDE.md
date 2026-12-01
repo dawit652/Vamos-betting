@@ -41,8 +41,14 @@ possible:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").
-   **Newest, 30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server
-   runs `44b3ceb9`):** the disk filled on 28 Nov (36 GB build cache), now a daily cleanup the deploy
+   **Newest, 1 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server
+   runs `44b3ceb9`):** bet history tabs All, Pending, Won, Lost and Refund, with legs behind "Show
+   details"; alarms say only mr-x and mr-z; shop app Dashboard (`/dashboard`, Daily, Weekly, Monthly
+   or Custom; docs/plans/agent-shops.md, "Sales dashboard"); a Telegram API-Football payment reminder
+   from 5 days before the end date, with no amount (docs/deployment.md). No migration (next free 0088).
+   **Next:** the owner deploys and runs the league setup; then GS5-GS7.
+   **Earlier, 30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed with 1 Dec, not deployed):**
+   the disk filled on 28 Nov (36 GB build cache), now a daily cleanup the deploy
    schedules (`infra/scripts/disk-cleanup.sh`, 14 days of backups) and a Telegram alarm at 85%; owner
    decisions: withdrawals to the own phone wallet need no KYC (bank and counter cash still do), the
    printed ticket shows the payout code in the header and under the barcode and ends there; "+" opens

@@ -187,7 +187,7 @@ test('cash out a running accumulator through the confirm sheet', async ({ page }
 
   const other = await page.context().newPage();
   await test.step('a second tab of the player shows the bet on My Bets', async () => {
-    await other.goto('/my-bets');
+    await other.goto('/my-bets?tab=open');
     await expect(
       other.locator('article').filter({ hasText: `#${survivor.shortId}` }),
     ).toBeVisible();

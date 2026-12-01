@@ -37,8 +37,14 @@ export interface RetailDashboard {
   totals: { in: bigint; out: bigint; net: bigint };
 }
 
-const big = (value: unknown): bigint => BigInt(String(value ?? 0));
-const num = (value: unknown): number => Number(value ?? 0);
+/** A count or a sum as the driver returns it (text for bigint and numeric), 0 for none. */
+const big = (value: unknown): bigint =>
+  typeof value === 'bigint'
+    ? value
+    : typeof value === 'string' || typeof value === 'number'
+      ? BigInt(value)
+      : 0n;
+const num = (value: unknown): number => Number(big(value));
 
 export async function retailDashboard(
   exec: DbExecutor,

@@ -1,7 +1,22 @@
-# Remaining tasks (read this first; updated 30 Nov 2026)
+# Remaining tasks (read this first; updated 1 Dec 2026)
 
-**Newest, 30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
-`44b3ceb9` since 24 Nov):**
+**Newest, 1 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
+`44b3ceb9`):**
+
+- **Bet history** follows the owner's sample:
+  - tabs All, Pending, Won, Lost and Refund (core `BET_LIST_FILTERS`; Refund covers void, rejected
+    and cancelled bets);
+  - each card shows the stake, odds and payout, and its legs open with "Show details".
+- **Alarms** name the boards only as mr-x and mr-z, never Hulusport or Narobet.
+- **Shop app Dashboard** (`/dashboard`): Daily, Weekly, Monthly or Custom dates, for a cashier's own
+  shop or an owner's shops (docs/plans/agent-shops.md, "Sales dashboard").
+- **API-Football payment reminder:** one Telegram line a day from 5 days before the subscription's
+  end date, with no amount in it (docs/deployment.md, "API-Football payment reminder").
+- **Deploy:** no migration (next free 0088). Deploy with the line under "Deploy"; then run the
+  league setup from 30 Nov below if it has not been run yet.
+
+**30 Nov (second account, `claude/happy-keller-i7cvrh`, pushed with 1 Dec, not deployed; the server
+runs `44b3ceb9` since 24 Nov):**
 
 - 28 Nov the server disk filled (36 GB Docker build cache); freed by hand. Now: a daily cleanup
   (`infra/scripts/disk-cleanup.sh`, scheduled by every deploy in `/etc/cron.d`, backups kept 14 days,

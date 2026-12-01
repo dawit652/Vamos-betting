@@ -1,6 +1,7 @@
 import type { ScraperContext } from '../context';
 import type { ScraperTask } from '../lib/interval';
 import { aliasCheckTask } from './alias-check';
+import { subscriptionCheckTask } from './apifootball-subscription';
 import { marketFamilyTask } from './market-families';
 import { boardResultsTask, stuckBoardEventsTask } from './board-results';
 import { hulusportTask } from './hulusport';
@@ -16,7 +17,8 @@ import { weeklyReportTask } from './weekly-report';
  * The scraper's tasks, in start order (they stop in reverse). The Hulusport board only when
  * configured (SCRAPER_HULUSPORT_URL); the Narobet board (mr-z) only when SCRAPER_NAROBET_URL is
  * set. With either board: the board matches' API-Football results (with a key as well) and the
- * cancelling of stuck board matches nobody bet on (O-F1).
+ * cancelling of stuck board matches nobody bet on (O-F1). With the API-Football key: team logos
+ * and the subscription's payment reminder.
  */
 export function createTasks(ctx: ScraperContext): ScraperTask[] {
   const hulusport = hulusportTask(ctx);
@@ -25,6 +27,7 @@ export function createTasks(ctx: ScraperContext): ScraperTask[] {
   const results = boards ? boardResultsTask(ctx) : null;
   const stuck = boards ? stuckBoardEventsTask(ctx) : null;
   const logos = teamLogosTask(ctx);
+  const subscription = subscriptionCheckTask(ctx);
   return [
     schedulerTask(ctx),
     promoteTask(ctx),
@@ -38,6 +41,7 @@ export function createTasks(ctx: ScraperContext): ScraperTask[] {
     ...(results === null ? [] : [results]),
     ...(stuck === null ? [] : [stuck]),
     ...(logos === null ? [] : [logos]),
+    ...(subscription === null ? [] : [subscription]),
   ];
 }
 
@@ -64,3 +68,4 @@ export {
   BOARD_RESULTS_INTERVAL_MS,
 } from './board-results';
 export { runTeamLogos, TEAM_LOGOS_INTERVAL_MS } from './team-logos';
+export { runSubscriptionCheck, SUBSCRIPTION_CHECK_INTERVAL_MS } from './apifootball-subscription';

@@ -96,6 +96,8 @@ export {
   sameTeamName,
 } from './apifootball-results';
 export type { ApiFootballFixture, MrzResult, NarobetResultDecision } from './apifootball-results';
+export { API_FOOTBALL_STATUS_URL, parseApiFootballSubscription } from './apifootball-status';
+export type { ApiFootballSubscription } from './apifootball-status';
 export { americanToMilli, decimalToMilli, exactDecimal, priceToMilli } from './odds-price';
 export type { PriceFormat, PriceProblem, PriceResult } from './odds-price';
 export * from './capabilities';

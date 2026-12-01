@@ -724,9 +724,13 @@ describe('GET /me/bets', () => {
     const cursor = await myBets(owner, '?cursor=nonsense');
     expect(cursor.statusCode).toBe(400);
     expect(apiError(cursor).code).toBe('invalid_cursor');
-    const status = await myBets(owner, '?status=won');
+    const status = await myBets(owner, '?status=nonsense');
     expect(status.statusCode).toBe(400);
     expect(apiError(status).code).toBe('validation_error');
+    // The bet history's tabs (owner, 30 Nov 2026) are filters the API takes.
+    for (const tab of ['all', 'open', 'won', 'lost', 'refund', 'settled']) {
+      expect((await myBets(owner, `?status=${tab}`)).statusCode, tab).toBe(200);
+    }
   });
 
   it("shows only the player's own bets", async () => {

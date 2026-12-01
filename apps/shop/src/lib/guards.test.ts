@@ -42,5 +42,8 @@ describe('route guard', () => {
     expect(redirectFor('/password', 'ready', false, 'agent_owner')).toBeNull();
     expect(redirectFor('/owner', 'ready', true, 'agent_owner')).toBe('/password');
     expect(redirectFor('/owner', 'ready', false, 'cashier')).toBe('/');
+    // The sales dashboard opens for both (owner, 30 Nov 2026).
+    expect(redirectFor('/dashboard', 'ready', false, 'agent_owner')).toBeNull();
+    expect(redirectFor('/dashboard', 'ready', false, 'cashier')).toBeNull();
   });
 });
