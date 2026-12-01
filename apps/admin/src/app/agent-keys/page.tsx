@@ -43,6 +43,15 @@ export default function AgentKeysPage() {
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
+    // Say what is missing instead of greying the button out (owner, 1 Dec 2026).
+    if (name.trim() === '') {
+      setError('Type a name first: who or what will use this key (e.g. Claude Code laptop).');
+      return;
+    }
+    if (scopes.length === 0) {
+      setError('Tick at least one thing the key may read.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setCopied(false);
@@ -81,7 +90,6 @@ export default function AgentKeysPage() {
           <input
             value={name}
             maxLength={60}
-            required
             placeholder="Claude Code, owner's laptop"
             onChange={(e) => setName(e.target.value)}
             data-testid="agent-key-name"
@@ -114,7 +122,7 @@ export default function AgentKeysPage() {
         <button
           type="submit"
           className="primary"
-          disabled={busy || scopes.length === 0 || name.trim() === ''}
+          disabled={busy}
           aria-busy={busy}
           data-testid="agent-key-create"
         >

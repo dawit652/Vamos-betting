@@ -20,6 +20,9 @@ test('an admin makes an AI agent key, an MCP client reads with it, the admin rev
     .getByRole('navigation', { name: 'Main' })
     .getByRole('link', { name: 'AI agent access' })
     .click();
+  // The button never sits greyed out: pressed without a name, it says what is missing.
+  await page.getByTestId('agent-key-create').click();
+  await expect(page.getByText('Type a name first')).toBeVisible();
   const name = `E2E agent ${Date.now()}`;
   await page.getByTestId('agent-key-name').fill(name);
   await page.getByTestId('agent-key-scope-admin').check();

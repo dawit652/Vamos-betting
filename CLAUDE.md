@@ -41,8 +41,11 @@ possible:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").
-   **Newest, 1 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):**
-   the AI agent MCP server, read only, at `https://api.nahubet.com/agent/mcp`, with keys from Back
+   **Newest, 1 Dec late (second account, `claude/happy-keller-i7cvrh`):** the server runs
+   `587e747e` (deployed 1 Dec; the first disk cleanup's large backlog caused about 30 page timeouts
+   right after it, not repeated). Pushed after it, not deployed: "Make key" no longer sits greyed
+   out (it says what is missing). League setup run (25 sources saved, to Enable in Feed).
+   **1 Dec evening (deployed as `587e747e`):** the AI agent MCP server, read only, at `https://api.nahubet.com/agent/mcp`, with keys from Back
    office → AI agent access (scopes site, shop and admin, 12 tools; migration 0088, next free 0089;
    docs/deployment.md, "AI agent access"). **Next:** the owner deploys, makes a key and connects
    Claude Code; then GS5-GS7.

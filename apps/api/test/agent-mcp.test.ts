@@ -80,6 +80,8 @@ async function call(key: string, name: string, args: Record<string, unknown> = {
 
 beforeAll(async () => {
   ctx = await createTestContext();
+  // The fixed clock first: a later jump back would make the next sign-in code a replay.
+  ctx.clock.now = new Date(NOW);
   await seedStaff(ctx);
   admin = await staffLogin(ctx, 'admin');
   adminId = admin.id;
@@ -93,7 +95,6 @@ beforeAll(async () => {
   expect(created.statusCode).toBe(201);
   agentNumber = created.json<{ agent: { number: number } }>().agent.number;
 
-  ctx.clock.now = new Date(NOW);
   const db = ctx.deps.db;
   await insertSport(db, 'football', { en: 'Football' }, 10);
   const england = await insertCategory(db, 'football', 'england', { en: 'England' }, 10, 'GB');
@@ -330,10 +331,11 @@ describe('the tools', () => {
   });
 
   it('answers the shop and admin questions in birr, without personal data', async () => {
+    const asked = ctx.deps.clock();
     const about = await call(fullKey, 'about');
     expect(about.structuredContent).toMatchObject({
       mode: 'demo',
-      now: NOW.toISOString(),
+      now: asked.toISOString(),
       nowAddis: '2026-12-01 09:00',
       key: { name: 'Claude Code', scopes: ['site', 'shop', 'admin'] },
     });
