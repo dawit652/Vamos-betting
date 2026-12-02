@@ -364,9 +364,11 @@ export const TEXT = {
   printPaperShop: 'As set for this shop',
   printLength: 'Page length',
   printLengths: {
-    paper: "The printer's paper (recommended)",
-    ticket: "The ticket's own length (only printers that accept it; Edge on Windows centres it)",
+    paper: "The printer's paper",
+    ticket: "The ticket's own length",
   } as Readonly<Record<string, string>>,
+  printLengthNote:
+    "Page length: keep the printer's paper. The ticket's own length is only for printers that accept a page size: Edge on Windows centres that page on the driver's paper.",
   printSideMargin: 'Side margin, mm',
   printBarcode: 'Barcode size',
   printBarcodes: { normal: 'Normal', large: 'Large' } as Readonly<Record<string, string>>,

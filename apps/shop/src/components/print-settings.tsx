@@ -173,6 +173,9 @@ export function PrintSettingsForm({ shopWidthMm }: { shopWidthMm: 58 | 80 }) {
           </select>
         </label>
       </div>
+      <p className="muted small" data-testid="print-length-note">
+        {TEXT.printLengthNote}
+      </p>
       <label htmlFor="print-thickness">
         {TEXT.printThickness}
         <select
