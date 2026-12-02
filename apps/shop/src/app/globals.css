@@ -268,17 +268,21 @@ th.num {
   font-weight: 700;
 }
 
-/* Receipts print alone on thermal paper (80 or 58 mm roll). */
+/*
+ * Receipts print alone on thermal paper (80 or 58 mm roll), on ONE page with no margins (owner,
+ * 2 Dec 2026): with no margin the browser has no room for its header and footer (the "Nahubet"
+ * title, the address, the date), and lib/print.ts sets the page height to the receipt's own just
+ * before it prints, so no empty paper follows the ticket. Its width comes from there too.
+ */
+@page {
+  margin: 0;
+}
 @page receipt80 {
-  size: 80mm auto;
-  margin: 2mm;
+  margin: 0;
 }
-
 @page receipt58 {
-  size: 58mm auto;
-  margin: 2mm;
+  margin: 0;
 }
-
 .receipt-80 {
   page: receipt80;
   width: 76mm;
@@ -367,6 +371,10 @@ th.num {
   break-inside: avoid;
 }
 
+/*
+ * What prints. `:root.printing` repeats these rules on screen for the moment lib/print.ts measures
+ * the receipt (no repaint happens in between), so the page it sets is exactly as tall as the print.
+ */
 @media print {
   .no-print {
     display: none !important;
@@ -376,12 +384,21 @@ th.num {
     display: block !important;
   }
 
-  body {
-    background: #fff;
+  /* Only the receipt prints: everything else on a page with a receipt is left out. */
+  body:has(.receipt) *:not(.receipt):not(:has(.receipt)):not(.receipt *) {
+    display: none !important;
   }
 
-  .pad {
-    padding: 0;
+  /* Nothing around it takes room (a margin or padding after it would start a second page). */
+  html,
+  body,
+  body :has(.receipt) {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    background: #fff;
   }
 
   .receipt {
@@ -392,11 +409,6 @@ th.num {
    * The whole document prints on the receipt's page. With only the receipt on its named page,
    * Chrome started a new default page after it (an empty sheet with the date and title line).
    */
-  html,
-  body {
-    margin: 0;
-    padding: 0;
-  }
 
   body:has(.receipt-80) {
     page: receipt80;
@@ -414,6 +426,32 @@ th.num {
     page: receipt58;
   }
 }
+:root.printing .no-print {
+  display: none !important;
+}
+
+:root.printing .print-only {
+  display: block !important;
+}
+
+:root.printing body:has(.receipt) *:not(.receipt):not(:has(.receipt)):not(.receipt *) {
+  display: none !important;
+}
+
+:root.printing,
+:root.printing body,
+:root.printing body :has(.receipt) {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+}
+
+:root.printing .receipt {
+  border: 0;
+}
+
 /* The sell page's slip and the printed ticket. */
 textarea {
   width: 100%;
@@ -458,6 +496,23 @@ textarea {
   font-size: 1.4em;
   font-weight: 700;
   text-align: center;
+}
+
+/* The Amharic name first, bold and large (owner, 2 Dec 2026), then the Latin one. */
+.ticket-logo-am {
+  display: block;
+  font-family: Nyala, Ebrima, 'Noto Sans Ethiopic', 'Abyssinica SIL', sans-serif;
+  font-size: 1.6em;
+  font-weight: 800;
+  line-height: 1.15;
+  -webkit-text-stroke: 0.5px #000;
+}
+
+.ticket-logo-en {
+  display: block;
+  font-size: 0.8em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
 .ticket .ticket-leg {
@@ -712,6 +767,7 @@ textarea {
 
 .dash-rows div {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
 }
@@ -725,6 +781,12 @@ textarea {
   font-weight: 700;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.dash-rows dd.dash-sub {
+  flex-basis: 100%;
+  margin-top: -4px;
+  font-weight: 400;
 }
 
 .dash-negative {

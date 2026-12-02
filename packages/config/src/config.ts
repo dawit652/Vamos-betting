@@ -267,7 +267,7 @@ const envSchema = z.object({
   /** Hosts fetched in parallel. */
   SCRAPER_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
   /** How long an agreed result must stay unchanged before it is applied (rule R4). */
-  SCRAPER_RESULT_CONFIRM_MINUTES: z.coerce.number().int().min(5).max(1440).default(15),
+  SCRAPER_RESULT_CONFIRM_MINUTES: z.coerce.number().int().min(5).max(1440).default(5),
   /** Rated matches a team needs before real bets are priced from its ratings (rule O1). */
   SCRAPER_MIN_RATING_MATCHES: z.coerce.number().int().min(1).max(10_000).default(8),
   /**

@@ -48,7 +48,6 @@ export function pickList(items: readonly StaffWithdrawalView[], staffId: string 
 }
 
 const REFUSALS: Record<string, string> = {
-  manual_payout_approver_cannot_pay: 'You approved it, so another operator must pay it.',
   manual_payout_wrong_status: 'Not available any more (another operator took it, or it moved on).',
   manual_payout_claimed_by_someone_else: 'Another operator is paying it.',
   aml_review_pending: 'Compliance is reviewing this player.',

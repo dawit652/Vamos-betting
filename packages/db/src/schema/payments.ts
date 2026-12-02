@@ -232,7 +232,7 @@ export const payouts = pgTable(
     /**
      * Paid by hand by an operator (SMS rail) rather than by a provider API:
      * the payout worker never takes it, staff claim and settle it
-     * (claimManualPayout / settleManualPayout) under the four-eyes rule.
+     * (claimManualPayout / settleManualPayout); the approver may pay it too (owner, 2 Dec 2026).
      */
     manual: boolean('manual').notNull().default(false),
     /** Manual payouts: the saved payout account it goes to. */
@@ -306,11 +306,6 @@ export const payouts = pgTable(
       sql`${t.status} IN ('requested', 'rejected', 'cancelled') OR ${t.approvedAt} IS NOT NULL`,
     ),
     check('payouts_flag', sql`(${t.flagReason} IS NULL) = (${t.flaggedAt} IS NULL)`),
-    // Manual payouts: the person who approved it never pays it.
-    check(
-      'payouts_manual_four_eyes',
-      sql`(${t.payingBy} IS NULL OR ${t.approvedBy} IS NULL OR ${t.payingBy} <> ${t.approvedBy}) AND (${t.settledBy} IS NULL OR ${t.approvedBy} IS NULL OR ${t.settledBy} <> ${t.approvedBy})`,
-    ),
     check(
       'payouts_manual_destination',
       sql`NOT ${t.manual} OR (${t.destinationInstitution} IS NOT NULL AND ${t.destinationAccount} IS NOT NULL AND ${t.payoutAccountId} IS NOT NULL)`,

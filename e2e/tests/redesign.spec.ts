@@ -102,9 +102,11 @@ test('market chips narrow the event page to one section, and market search filte
   await expect(sections).toHaveCount(0);
 });
 
-test('on a phone a pick shows the slip bar, which opens the betslip drawer', async ({ page }) => {
+test('on a phone the slip bar shows 0 and then the picks, and opens the betslip drawer', async ({
+  page,
+}) => {
   await page.goto('/');
-  await expect(page.locator('.slip-bar')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Betslip: 0 / })).toBeVisible();
   await pick(firstOpenOdds(page));
 
   const bar = page.getByRole('button', { name: /^Betslip: 1 / });

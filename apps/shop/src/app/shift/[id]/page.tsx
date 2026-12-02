@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { describeError } from '@/lib/errors';
 import { formatDateTime, formatEtb } from '@/lib/format';
 import { receiptClass } from '@/lib/forms';
+import { printReceipt } from '@/lib/print';
 import { TEXT } from '@/lib/text';
 
 /**
@@ -39,7 +40,7 @@ function ShiftReport() {
   useEffect(() => {
     if (shift === null || !print || printed.current) return;
     printed.current = true;
-    const timer = setTimeout(() => window.print(), 100);
+    const timer = setTimeout(() => printReceipt(), 100);
     return () => clearTimeout(timer);
   }, [shift, print]);
 
@@ -69,13 +70,16 @@ function ShiftReport() {
   return (
     <div data-testid="shift-report-page">
       <div className="no-print">
-        <button type="button" className="primary" onClick={() => window.print()}>
+        <button type="button" className="primary" onClick={() => printReceipt()}>
           {TEXT.receiptPrint}
         </button>{' '}
         <Link href="/">{TEXT.ticketBack}</Link>
       </div>
       <div className={`${receiptClass(width)} ticket`} data-testid="shift-report">
-        <div className="ticket-logo">Nahubet · ናሁቤት</div>
+        <div className="ticket-logo">
+          <span className="ticket-logo-am">ናሁቤት</span>
+          <span className="ticket-logo-en">NAHUBET</span>
+        </div>
         <div>
           <strong>{TEXT.shiftReportTitle}</strong>
         </div>

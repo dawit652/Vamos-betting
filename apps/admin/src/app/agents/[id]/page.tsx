@@ -516,7 +516,7 @@ function Devices({
 
 const TOPUP_TONES = { requested: 'warn', approved: 'good', rejected: 'bad' } as const;
 
-/** Record a top-up or take-back; a second person approves it below (four eyes). */
+/** Record a top-up or take-back; an admin approves it below. */
 function RecordTopup({ agentId, onRecorded }: { agentId: string; onRecorded: () => void }) {
   const [direction, setDirection] = useState<'in' | 'out'>('in');
   const [amount, setAmount] = useState('');
@@ -617,7 +617,7 @@ function Balance({
   manage: boolean;
   onChanged: () => void;
 }) {
-  const { can, staff } = useSession();
+  const { can } = useSession();
   const decide = async (topup: AgentTopupView, action: 'approve' | 'reject', note: string) => {
     await api(`/admin/agent-topups/${topup.id}/${action}`, {
       method: 'POST',
@@ -635,7 +635,7 @@ function Balance({
         </strong>
       </p>
       <p className="muted small">
-        One person records, another approves (four eyes). An approved top-up adds to the balance; a
+        The admin who records may approve it too. An approved top-up adds to the balance; a
         take-back takes from it and can never take it below zero.
       </p>
       {manage && <RecordTopup agentId={agentId} onRecorded={onChanged} />}
@@ -685,7 +685,7 @@ function Balance({
                 </td>
                 {canDecide && (
                   <td>
-                    {t.status === 'requested' && t.requestedBy !== staff?.id && (
+                    {t.status === 'requested' && (
                       <div className="actions">
                         <ReasonAction
                           label="Approve"

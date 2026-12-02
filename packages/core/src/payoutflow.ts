@@ -4,18 +4,18 @@
  * step so two operators never both send the same payout.
  *
  * Deciding that a withdrawal is genuine and sending the money are different
- * actions held by different permissions, and the person who sends it may not
- * be the person who approved it:
+ * actions held by different permissions. Owner's decision of 2 Dec 2026 ("do not
+ * ask a second admin approval"): one admin may do both, so the approver may claim
+ * and settle the payout (it was refused, with the database check
+ * payouts_manual_four_eyes, dropped by migration 0089). Every step stays audited
+ * under the person who took it:
  *
  *     requested  --approve (withdrawals.approve)-->  approved
- *     approved   --claim   (payouts.settle_manual)-> processing   claimer ≠ approver
+ *     approved   --claim   (payouts.settle_manual)-> processing   the approver may claim
  *     processing --settle  (the claimer)---------->  paid         settler = claimer
  *     processing --release (the claimer)---------->  approved     (nothing was sent)
  *     processing --fail    (the claimer)---------->  failed       (the transfer bounced)
  *
- * The most expensive fraud here is an insider paying themselves, and it needs
- * exactly one person able to do both halves. The database repeats the rule
- * (payouts_manual_four_eyes) so a second write path cannot skip it.
  * Auto-approved payouts (approver `system:auto`) still need one human to
  * claim them and send the money.
  *
@@ -26,7 +26,7 @@
  * The double-proof worker may record a claimed payout as paid once the debit
  * SMS and the institution's receipt agree (core decideDoubleProof). Only
  * that actor may take `auto_settle`, never from another state, never when
- * the claimer is the approver or not a person; and no `system:` actor may
+ * nobody approved it or the claimer is not a person; and no `system:` actor may
  * use the human `settle` (whose proof rules are weaker). The worker never
  * claims, releases or fails a manual payout.
  */
@@ -41,7 +41,6 @@ export type ManualPayoutStatus =
 
 export type ManualPayoutDenial =
   | 'wrong_status'
-  | 'approver_cannot_pay'
   | 'claimed_by_someone_else'
   /** `auto_settle` by anyone but the double-proof system actor. */
   | 'not_automatic'
@@ -83,10 +82,6 @@ export function assessManualPayout(input: {
   if (input.action === 'settle' && input.actor.startsWith(SYSTEM_ACTOR_PREFIX)) {
     return { ok: false, reason: 'not_a_person' };
   }
-  const paysMoney = input.action === 'claim' || input.action === 'settle';
-  if (paysMoney && input.approvedBy !== null && input.approvedBy === input.actor) {
-    return { ok: false, reason: 'approver_cannot_pay' };
-  }
   const claimerOnly =
     input.action === 'settle' || input.action === 'release' || input.action === 'fail';
   if (claimerOnly && input.payingBy !== input.actor) {
@@ -97,23 +92,21 @@ export function assessManualPayout(input: {
 
 /**
  * `auto_settle` (status already checked): only the double-proof actor, only
- * for a payout someone approved and a person claimed, and never one its
- * approver claimed. The settlement is recorded under the claimer, so the
- * claimer must be a person. A claimed payout with no recorded approver or no
- * claimer is an impossible row: refused as `wrong_status`, never settled.
+ * for a payout someone approved and a person claimed (the approver may be the
+ * claimer: owner, 2 Dec 2026). The settlement is recorded under the claimer, so
+ * the claimer must be a person, and the double-proof actor can never have
+ * approved it. A claimed payout with no recorded approver or no claimer is an
+ * impossible row: refused as `wrong_status`, never settled.
  */
 function assessAutoSettle(
   input: { actor: string; approvedBy: string | null; payingBy: string | null },
   next: ManualPayoutStatus,
 ): ManualPayoutVerdict {
   if (input.actor !== AUTO_SETTLE_ACTOR) return { ok: false, reason: 'not_automatic' };
-  if (input.approvedBy !== null && input.approvedBy === input.actor) {
-    return { ok: false, reason: 'approver_cannot_pay' };
-  }
   if (input.approvedBy === null || input.payingBy === null) {
     return { ok: false, reason: 'wrong_status' };
   }
-  if (input.payingBy === input.approvedBy) return { ok: false, reason: 'approver_cannot_pay' };
+  if (input.approvedBy === input.actor) return { ok: false, reason: 'not_a_person' };
   if (input.payingBy.startsWith(SYSTEM_ACTOR_PREFIX)) return { ok: false, reason: 'not_a_person' };
   return { ok: true, next };
 }

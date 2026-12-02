@@ -49,6 +49,8 @@ export interface AgentPrincipal {
   keyId: string;
   name: string;
   scopes: AgentScope[];
+  /** The admin who made the key: a `feed_write` decision is taken as them, with their role now. */
+  createdBy: string;
 }
 
 const sha256Hex = (value: string): string =>
@@ -205,6 +207,7 @@ export async function authenticateAgentKey(
       id: agentKeys.id,
       name: agentKeys.name,
       scopes: agentKeys.scopes,
+      createdBy: agentKeys.createdBy,
       lastUsedAt: agentKeys.lastUsedAt,
     })
     .from(agentKeys)
@@ -234,5 +237,10 @@ export async function authenticateAgentKey(
         ),
       );
   }
-  return { keyId: row.id, name: row.name, scopes: normalizeAgentScopes(row.scopes) ?? [] };
+  return {
+    keyId: row.id,
+    name: row.name,
+    scopes: normalizeAgentScopes(row.scopes) ?? [],
+    createdBy: row.createdBy,
+  };
 }

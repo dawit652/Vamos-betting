@@ -101,18 +101,14 @@ async function ledgerTotal(): Promise<bigint> {
 }
 
 describe('agent top-ups', () => {
-  it('a top-up credits the balance only once a second person approves it', async () => {
+  it('a top-up credits the balance only once an admin approves it, the recorder included', async () => {
     const agent = await newAgent('Topup Bets');
     const topup = await record(agent.id, 'in', birr(5_000));
     expect(topup).toMatchObject({ status: 'requested', direction: 'in', method: 'cash' });
     expect(await getAgentBalance(handle.db, agent.id)).toBe(0n);
 
-    // Four eyes: the recorder cannot approve.
-    expect(await refusal(decide(topup.id, 'approve', recorder))).toEqual({
-      status: 409,
-      code: 'four_eyes',
-    });
-    const approved = await decide(topup.id, 'approve');
+    // Owner, 2 Dec 2026: the admin who recorded it may approve it alone.
+    const approved = await decide(topup.id, 'approve', recorder);
     expect(approved).toMatchObject({ changed: true, topup: { status: 'approved' } });
     expect(approved.topup.ledgerTransactionId).not.toBeNull();
     expect(await getAgentBalance(handle.db, agent.id)).toBe(birr(5_000));
@@ -137,7 +133,7 @@ describe('agent top-ups', () => {
     expect(listed[0]).toMatchObject({
       id: topup.id,
       requestedByName: 'Test admin',
-      decidedByName: 'Test finance',
+      decidedByName: 'Test admin',
     });
   });
 

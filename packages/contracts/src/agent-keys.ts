@@ -8,7 +8,7 @@ import { IsoDateTime } from './common';
  *   POST /admin/agent-keys               (staff.manage) → the key, shown once
  *   POST /admin/agent-keys/:id/revoke    (staff.manage)
  */
-export const AGENT_KEY_SCOPES = ['site', 'shop', 'admin'] as const;
+export const AGENT_KEY_SCOPES = ['site', 'shop', 'admin', 'feed_write'] as const;
 export const AgentKeyScopeSchema = z.enum(AGENT_KEY_SCOPES);
 export type AgentKeyScope = z.infer<typeof AgentKeyScopeSchema>;
 
@@ -36,7 +36,14 @@ export type AgentKeyListResponse = z.infer<typeof AgentKeyListResponse>;
 
 export const CreateAgentKeyRequest = z.strictObject({
   name: z.string().trim().min(1).max(60),
-  scopes: z.array(AgentKeyScopeSchema).min(1).max(3),
+  scopes: z
+    .array(AgentKeyScopeSchema)
+    .min(1)
+    .max(AGENT_KEY_SCOPES.length)
+    // The one writing scope reads what it decides through `admin` (core normalizeAgentScopes).
+    .refine((scopes) => !scopes.includes('feed_write') || scopes.includes('admin'), {
+      message: 'feed_write needs admin too',
+    }),
   days: z.number().int().min(1).max(365).default(90),
 });
 export type CreateAgentKeyRequest = z.infer<typeof CreateAgentKeyRequest>;

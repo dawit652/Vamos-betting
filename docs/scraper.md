@@ -450,6 +450,15 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
 - **R6 Single source.** A final score from only one upstream, still alone
   `UNVERIFIED_AFTER_MS` after the earliest possible end, opens
   `result_unverified`. A trader can apply it, audited as an override.
+- **R6a One source that may decide alone** (owner's decision, 2 Dec 2026: "auto after 20 min").
+  A final score that only API-Football reports (`SINGLE_SOURCE_RESULT_UPSTREAMS`, upstream
+  `api-sports`) is applied without a person once every observation of the match has stood
+  `SINGLE_SOURCE_CONFIRM_MS` (20 minutes, never less than the R4 wait), with nothing against it:
+  no finding at all (kickoff, score basis, dispute), a regular-time score (an FT: after extra time
+  or penalties API-Football's score has an unknown basis and goes to a person, R10), the half time
+  when the event needs it, and the competition automatic as in R5. Any other lone upstream, or any
+  doubt, keeps R6. Two agreeing sources wait the R4 time, 5 minutes since the same decision (it was
+  15), so one source is never quicker than two.
 - **R7 No automatic cancel/void.** Results with status `cancelled`,
   `abandoned` or `postponed` are never applied automatically (they void bets):
   `cancellation_proposed`.
@@ -1149,7 +1158,7 @@ normative):
 | `SCRAPER_ROBOTS`                   | `enforce`        | `enforce` or `off`; `off` is refused in licensed mode                                                                                                                                                                  |
 | `SCRAPER_PORT`                     | `4200`           | health server (0 = off)                                                                                                                                                                                                |
 | `SCRAPER_MAX_CONCURRENCY`          | `4`              | parallel hosts                                                                                                                                                                                                         |
-| `SCRAPER_RESULT_CONFIRM_MINUTES`   | `15`             | R4 wait, minimum 5                                                                                                                                                                                                     |
+| `SCRAPER_RESULT_CONFIRM_MINUTES`   | `5`              | R4 wait, minimum 5                                                                                                                                                                                                     |
 | `SCRAPER_MIN_RATING_MATCHES`       | `8`              | O1                                                                                                                                                                                                                     |
 | `SCRAPER_HALF_TIME_MARKETS`        | `all`            | O6: `all`, or `covered`: half-time markets only where a source gives half time                                                                                                                                         |
 | `SCRAPER_CAP_AT_BEST_PRICE`        | `off`            | O7: `off` (flag only), or `on`: cap the 1X2 and over/under prices at the best fresh book price                                                                                                                         |

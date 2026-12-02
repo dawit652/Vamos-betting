@@ -316,6 +316,11 @@ test('a cashier sells a ticket by Game ID, prints it with a barcode and cancels 
     await expect(shop.getByTestId('dash-value-stake')).toHaveText('ETB 50.00');
     await expect(shop.getByTestId('dash-value-cancelled')).toHaveText('1');
     await expect(shop.getByTestId('dash-value-refund')).toHaveText('ETB 20.00');
+    await expect(shop.getByTestId('dash-sub-stake')).toContainText('2 tickets confirmed');
+    await expect(shop.getByTestId('dash-sub-refund')).toContainText('1 ticket cancelled');
+    await expect(shop.getByTestId('dash-sub-in')).toContainText(
+      'ETB 50.00 stakes + ETB 20.00 cancelled',
+    );
     await expect(shop.getByTestId('dash-balance')).toBeVisible();
     await shop.getByTestId('dashboard-period-weekly').click();
     await expect(shop.getByTestId('dashboard-period-weekly')).toHaveAttribute(

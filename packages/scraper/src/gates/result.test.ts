@@ -7,6 +7,7 @@ import {
   MIN_MATCH_DURATION_MS,
   MIN_RESULT_CONFIRM_MS,
   MINUTE_MS,
+  SINGLE_SOURCE_CONFIRM_MS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -366,6 +367,125 @@ describe('R6 single source', () => {
   });
 });
 
+describe('R6a one source that may decide alone (owner, 2 Dec 2026)', () => {
+  // API-Football's final score, first seen (and unchanged since) at END.
+  const apiFootball = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'apifootball-bydate', upstream: 'api-sports', ...over });
+  const standsAt = END + SINGLE_SOURCE_CONFIRM_MS;
+
+  it('applies an unchanged API-Football final score after 20 minutes, without a person', () => {
+    expect(decide([apiFootball()], { now: standsAt - 1 })).toEqual({
+      action: 'wait',
+      until: new Date(standsAt),
+      reason: 'single_source',
+    });
+    expect(decide([apiFootball()], { now: standsAt })).toEqual({
+      action: 'apply',
+      eventId: makeEvent().eventId,
+      feedRef: FEED_REF,
+      status: 'finished',
+      score: score(2, 1),
+      upstreams: ['api-sports'],
+      sources: ['apifootball-bydate'],
+      confirmMs: SINGLE_SOURCE_CONFIRM_MS,
+    });
+  });
+
+  it('names the upstream in any letter case or spacing, and two API-Football sources are one', () => {
+    const d = decide(
+      [apiFootball({ upstream: ' API-Sports ' }), apiFootball({ source: 'apifootball-ours' })],
+      { now: standsAt },
+    );
+    expect(d).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports'],
+      sources: ['apifootball-bydate', 'apifootball-ours'],
+    });
+  });
+
+  it('waits again from the last change of ANY observation of the match', () => {
+    // A second API-Football source whose score changed later (only finished or void reports are
+    // result observations: a source still showing the match in play is silence).
+    const later = apiFootball({ source: 'apifootball-ours', changedAt: END + 10 * MINUTE_MS });
+    expect(decide([apiFootball(), later], { now: standsAt })).toEqual({
+      action: 'wait',
+      until: new Date(END + 10 * MINUTE_MS + SINGLE_SOURCE_CONFIRM_MS),
+      reason: 'single_source',
+    });
+  });
+
+  it('never waits less than the configured R4 wait, so one source is never quicker than two', () => {
+    const confirmMs = 30 * MINUTE_MS;
+    expect(decide([apiFootball()], { now: standsAt, confirmMs })).toMatchObject({
+      action: 'wait',
+      until: new Date(END + confirmMs),
+    });
+    expect(decide([apiFootball()], { now: END + confirmMs, confirmMs })).toMatchObject({
+      action: 'apply',
+      confirmMs,
+    });
+  });
+
+  it('any other lone upstream still waits the 6 hours and then asks a person', () => {
+    const fd = resultObs({ source: 'fd', upstream: 'football-data.org' });
+    expect(decide([fd], { now: standsAt })).toMatchObject({
+      action: 'wait',
+      reason: 'single_source',
+      until: new Date(END + UNVERIFIED_AFTER_MS),
+    });
+    expect(kinds(decide([fd], { now: END + UNVERIFIED_AFTER_MS }))).toEqual(['result_unverified']);
+  });
+
+  it('a competition not on automatic results, switched off or with extra time keeps R6', () => {
+    for (const policy of [{ autoResults: false }, { enabled: false }, { extraTime: true }]) {
+      expect(decide([apiFootball()], { now: standsAt, policy })).toMatchObject({
+        action: 'wait',
+        until: new Date(END + UNVERIFIED_AFTER_MS),
+      });
+      expect(kinds(decide([apiFootball()], { now: END + UNVERIFIED_AFTER_MS, policy }))).toEqual([
+        'result_unverified',
+      ]);
+    }
+  });
+
+  it('after extra time or penalties (unknown basis) a person decides', () => {
+    const aet = apiFootball({ basis: 'unknown' });
+    const d = decide([aet], { now: standsAt });
+    expect(d.action).toBe('hold');
+    expect(kinds(d)).toContain('score_basis_unknown');
+  });
+
+  it('a needed half time that is missing keeps R6 (half_time_missing)', () => {
+    const needs = { event: { needsHalfTimeScore: true } };
+    expect(decide([apiFootball()], { ...needs, now: standsAt })).toMatchObject({
+      action: 'wait',
+      reason: 'half_time_missing',
+    });
+    const withHalf = apiFootball({ score: score(2, 1, [1, 0]) });
+    expect(decide([withHalf], { ...needs, now: standsAt })).toMatchObject({
+      action: 'apply',
+      score: score(2, 1, [1, 0]),
+    });
+  });
+
+  it('a kickoff that is not the event start, or any dissent, blocks it', () => {
+    const late = apiFootball({ kickoff: KICKOFF + KICKOFF_TOLERANCE_MS + 1 });
+    expect(decide([late], { now: standsAt }).action).toBe('hold');
+    const other = resultObs({ source: 'of', upstream: 'openfootball', score: score(1, 1) });
+    expect(decide([apiFootball(), other], { now: standsAt }).action).toBe('hold');
+    const voided = resultObs({ source: 'of', upstream: 'openfootball', status: 'postponed' });
+    expect(decide([apiFootball(), voided], { now: standsAt }).action).toBe('hold');
+  });
+
+  it('a second agreeing source takes the two-source path (the R4 wait)', () => {
+    const fd = resultObs({ source: 'fd', upstream: 'football-data.org' });
+    expect(decide([apiFootball(), fd], { now: END + DEFAULT_RESULT_CONFIRM_MS })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports', 'football-data.org'],
+    });
+  });
+});
+
 describe('R7 no automatic cancel/void', () => {
   it.each(['cancelled', 'abandoned', 'postponed'] as const)(
     '%s opens cancellation_proposed at once, even before kickoff',
@@ -674,6 +794,9 @@ const SOURCES: readonly (readonly [string, string])[] = [
   ['s3', 'u1'],
   ['s4', ' U2 '],
   ['s5', 'u3'],
+  // R6a: may decide alone.
+  ['s6', 'api-sports'],
+  ['s7', ' API-Sports'],
 ];
 const FULL_TIMES = [
   [2, 1],
@@ -781,6 +904,12 @@ function agreeingSources(
   const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
   const mine = observations.filter(belongs);
   const finished = mine.filter((o) => o.obs.status === 'finished');
+  // An API-Football observation has stood long enough only once R6a's wait has passed too: before
+  // that it still delays a lone API-Football score (R6a waits for every observation of the match).
+  const stand = (o: ResolvedObservation<ResultObservation>): number =>
+    o.upstream.trim().toLowerCase() === 'api-sports'
+      ? Math.max(confirm, SINGLE_SOURCE_CONFIRM_MS)
+      : confirm;
   const clean = (o: ResolvedObservation<ResultObservation>): boolean => {
     const sc = o.obs.score;
     return (
@@ -788,7 +917,7 @@ function agreeingSources(
       sc !== null &&
       o.obs.scoreBasis === 'regular_time' &&
       Math.abs(o.obs.kickoff.getTime() - KICKOFF) <= KICKOFF_TOLERANCE_MS &&
-      Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + confirm <= nowMs &&
+      Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + stand(o) <= nowMs &&
       (!s.needsHalfTime || sc.htHome !== null) &&
       finished.every((other) => {
         const os = other.obs.score;
@@ -883,9 +1012,20 @@ describe('properties', () => {
         const mine = observations.filter(belongs);
         // R2: the full time has two upstreams among all finished scores; a needed half time
         // comes from at least one of them (checked below against every score that gives one).
+        // R6a: or API-Football alone, every observation unchanged for 20 minutes (or the R4 wait).
         const voters = mine;
         const upstreams = new Set(voters.map((o) => o.upstream.trim().toLowerCase()));
-        expect(upstreams.size).toBeGreaterThanOrEqual(2);
+        if (upstreams.size === 1) {
+          expect([...upstreams]).toEqual(['api-sports']);
+          const stand = Math.max(SINGLE_SOURCE_CONFIRM_MS, s.confirmMs, MIN_RESULT_CONFIRM_MS);
+          for (const o of mine) {
+            expect(
+              Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + stand,
+            ).toBeLessThanOrEqual(nowMs);
+          }
+        } else {
+          expect(upstreams.size).toBeGreaterThanOrEqual(2);
+        }
         if (s.needsHalfTime) expect(decision.score.htHome).not.toBeNull();
         for (const o of mine) {
           expect(o.obs.status).toBe('finished');

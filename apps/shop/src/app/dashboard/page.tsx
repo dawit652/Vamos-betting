@@ -8,14 +8,17 @@ import { useSession } from '@/components/session';
 import {
   DASHBOARD_PERIODS,
   dashboardPath,
+  netVerdict,
   periodRange,
   rangeProblem,
   santimMinus,
+  totalBreakdown,
   type DashboardPeriod,
   type DateRange,
+  type TotalPart,
 } from '@/lib/dashboard';
 import { formatEtb } from '@/lib/format';
-import { TEXT } from '@/lib/text';
+import { TEXT, dashBreakdownLine, dashCountLine } from '@/lib/text';
 
 /**
  * The sales dashboard (owner, 30 Nov 2026, from the sample he sent): what was sold, paid and taken
@@ -33,6 +36,8 @@ interface Row {
   label: string;
   value: string;
   negative?: boolean;
+  /** A small muted line under the figure: its count, its parts, its verdict. */
+  sub?: string;
 }
 
 function Dashboard({ owner }: { owner: boolean }) {
@@ -66,6 +71,11 @@ function Dashboard({ owner }: { owner: boolean }) {
   };
 
   const d = board.data;
+  const parts = d === null ? null : totalBreakdown(d);
+  const breakdown = (list: readonly TotalPart[] | undefined) =>
+    list === undefined
+      ? undefined
+      : dashBreakdownLine(list.map((p) => ({ ...p, amount: formatEtb(p.amount) })));
   return (
     <>
       <h1>{TEXT.dashTitle}</h1>
@@ -159,7 +169,12 @@ function Dashboard({ owner }: { owner: boolean }) {
             id="confirmed"
             title={TEXT.dashConfirmed}
             rows={[
-              { id: 'stake', label: TEXT.dashTotalStake, value: formatEtb(d.confirmed.stake) },
+              {
+                id: 'stake',
+                label: TEXT.dashTotalStake,
+                value: formatEtb(d.confirmed.stake),
+                sub: dashCountLine.confirmed(d.confirmed.count),
+              },
               { id: 'bets', label: TEXT.dashBetCount, value: String(d.confirmed.count) },
               {
                 id: 'potential',
@@ -187,7 +202,12 @@ function Dashboard({ owner }: { owner: boolean }) {
             id="payouts"
             title={TEXT.dashPayouts}
             rows={[
-              { id: 'paid', label: TEXT.dashTotalPayout, value: formatEtb(d.payouts.amount) },
+              {
+                id: 'paid',
+                label: TEXT.dashTotalPayout,
+                value: formatEtb(d.payouts.amount),
+                sub: dashCountLine.paid(d.payouts.count),
+              },
               { id: 'paid-count', label: TEXT.dashTicketsPaid, value: String(d.payouts.count) },
             ]}
           />
@@ -196,7 +216,12 @@ function Dashboard({ owner }: { owner: boolean }) {
             title={TEXT.dashPayable}
             note={TEXT.dashPayableNote}
             rows={[
-              { id: 'payable', label: TEXT.dashPayableAmount, value: formatEtb(d.payable.amount) },
+              {
+                id: 'payable',
+                label: TEXT.dashPayableAmount,
+                value: formatEtb(d.payable.amount),
+                sub: dashCountLine.payable(d.payable.count),
+              },
               { id: 'payable-count', label: TEXT.dashTickets, value: String(d.payable.count) },
             ]}
           />
@@ -204,7 +229,12 @@ function Dashboard({ owner }: { owner: boolean }) {
             id="cancellations"
             title={TEXT.dashCancellations}
             rows={[
-              { id: 'refund', label: TEXT.dashRefund, value: formatEtb(d.cancellations.amount) },
+              {
+                id: 'refund',
+                label: TEXT.dashRefund,
+                value: formatEtb(d.cancellations.amount),
+                sub: dashCountLine.cancelled(d.cancellations.count),
+              },
               { id: 'cancelled', label: TEXT.dashTickets, value: String(d.cancellations.count) },
             ]}
           />
@@ -215,12 +245,14 @@ function Dashboard({ owner }: { owner: boolean }) {
               {
                 id: 'deposits',
                 label: TEXT.dashDeposits,
-                value: `${formatEtb(d.cash.depositAmount)} (${d.cash.deposits})`,
+                value: formatEtb(d.cash.depositAmount),
+                sub: dashCountLine.deposits(d.cash.deposits),
               },
               {
                 id: 'withdrawals',
                 label: TEXT.dashWithdrawals,
-                value: `${formatEtb(d.cash.withdrawalAmount)} (${d.cash.withdrawals})`,
+                value: formatEtb(d.cash.withdrawalAmount),
+                sub: dashCountLine.withdrawals(d.cash.withdrawals),
               },
               netRow(
                 'net-cash',
@@ -234,9 +266,22 @@ function Dashboard({ owner }: { owner: boolean }) {
             title={TEXT.dashNet}
             note={TEXT.dashNetNote}
             rows={[
-              { id: 'in', label: TEXT.dashTotalIn, value: formatEtb(d.totals.in) },
-              { id: 'out', label: TEXT.dashTotalOut, value: formatEtb(d.totals.out) },
-              netRow('net', TEXT.dashNetAmount, d.totals.net),
+              {
+                id: 'in',
+                label: TEXT.dashTotalIn,
+                value: formatEtb(d.totals.in),
+                sub: breakdown(parts?.in),
+              },
+              {
+                id: 'out',
+                label: TEXT.dashTotalOut,
+                value: formatEtb(d.totals.out),
+                sub: breakdown(parts?.out),
+              },
+              {
+                ...netRow('net', TEXT.dashNetAmount, d.totals.net),
+                sub: verdictText(d.totals.net),
+              },
             ]}
           />
         </div>
@@ -244,6 +289,11 @@ function Dashboard({ owner }: { owner: boolean }) {
     </>
   );
 }
+
+const verdictText = (net: string): string | undefined => {
+  const verdict = netVerdict(net);
+  return verdict === 'profit' ? TEXT.dashProfit : verdict === 'loss' ? TEXT.dashLoss : undefined;
+};
 
 const netRow = (id: string, label: string, santim: string): Row => ({
   id,
@@ -276,6 +326,11 @@ function Section({
             >
               {row.value}
             </dd>
+            {row.sub === undefined ? null : (
+              <dd className="dash-sub muted small" data-testid={`dash-sub-${row.id}`}>
+                {row.sub}
+              </dd>
+            )}
           </div>
         ))}
       </dl>

@@ -66,7 +66,7 @@ export type StaffAssignableRole = z.infer<typeof StaffAssignableRoleSchema>;
  * - withdrawals.view: withdrawal queues and flagged payments [GET /admin/withdrawals*, /admin/deposits/flagged]
  * - withdrawals.approve: approve / reject withdrawals, flag / clear / settle payouts, resolve flagged deposits
  * - payouts.settle_manual: claim, pay by hand and settle SMS-rail payouts [/admin/manual-payouts*]
- *   (never one the same staff member approved: the four-eyes rule)
+ *   (the approver may pay too: owner, 2 Dec 2026)
  * - sms.review: the SMS rail's received messages and review queue, crediting or closing them
  *   [/admin/sms*]
  * - jackpots.view: rounds and their entries [GET /admin/jackpots/*]
@@ -1189,7 +1189,7 @@ export const ClaimManualPayoutBatchRequest = z.object({
 });
 export type ClaimManualPayoutBatchRequest = z.infer<typeof ClaimManualPayoutBatchRequest>;
 
-/** `reason` is the single claim's refusal code (e.g. `manual_payout_approver_cannot_pay`). */
+/** `reason` is the single claim's refusal code (e.g. `manual_payout_wrong_status`). */
 export const ClaimManualPayoutBatchResponse = z.object({
   results: z.array(
     z.object({ payoutId: Uuid, claimed: z.boolean(), reason: z.string().optional() }),

@@ -5,7 +5,7 @@ import {
   payoutDestination,
   type ManualPayoutAction,
 } from '@vamos/core';
-import { and, asc, eq, inArray, isNull, lt, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
 import type { Database } from '../client';
 import { amlHoldsWithdrawals } from '../compliance/aml';
 import { DomainError, domainConflict, domainUnprocessable } from '../errors';
@@ -36,8 +36,10 @@ import {
  *                                    --release-> approved (nothing was sent)
  *                                    --fail----> failed   (the hold goes back)
  *
- * The approver never claims or settles; only the claimer settles, releases
- * or fails a claimed payout, so two operators never both send it.
+ * Owner, 2 Dec 2026 ("do not ask a second admin approval"): the approver may claim
+ * and settle it too (one admin alone; core assessManualPayout, migration 0089). Only
+ * the claimer settles, releases or fails a claimed payout, so two operators never
+ * both send it. Every step is audited under the person who took it.
  */
 
 /** Staff acting on a manual payout (admin user id; audit and ledger actor). */
@@ -50,7 +52,6 @@ const MAX_TEXT_LENGTH = 500;
 
 const DENIAL_MESSAGES = {
   wrong_status: 'This withdrawal is not in a state that allows this.',
-  approver_cannot_pay: 'You approved this withdrawal, so someone else must pay it.',
   claimed_by_someone_else: 'Another operator is paying this withdrawal.',
   not_automatic: 'Only the automatic double-proof check may record this settlement.',
   not_a_person: 'A person must settle this withdrawal; an automatic process cannot.',
@@ -173,17 +174,17 @@ const CLAIM_SCAN_FACTOR = 5;
 export interface ClaimManualPayoutBatchResult {
   payoutId: string;
   claimed: boolean;
-  /** The refusal's code (`manual_payout_approver_cannot_pay`, `aml_review_pending`, ...) when not claimed. */
+  /** The refusal's code (`manual_payout_wrong_status`, `aml_review_pending`, ...) when not claimed. */
   reason?: string;
 }
 
 /**
  * Claims several approved manual payouts for one operator: exactly the given
- * `ids`, or else the oldest approved payouts nobody holds, skipping the ones this
- * operator approved themselves (they could never claim those), until `limit` are
- * claimed or CLAIM_SCAN_FACTOR times `limit` candidates have been tried. Every payout
- * goes through claimManualPayout in a transaction of its own, so each claim keeps its
- * row lock, its rules (the approver never claims, AML hold, status) and its audit
+ * `ids`, or else the oldest approved payouts nobody holds (the operator's own approvals
+ * too: one admin alone, owner 2 Dec 2026), until `limit` are claimed or
+ * CLAIM_SCAN_FACTOR times `limit` candidates have been tried. Every payout goes
+ * through claimManualPayout in a transaction of its own, so each claim keeps its
+ * row lock, its rules (AML hold, status) and its audit
  * line, and a refused payout never blocks the others. Two operators racing for the
  * same rows each win a disjoint set: the loser of a row is told
  * `manual_payout_wrong_status` and goes on to the next one.
@@ -202,13 +203,7 @@ export async function claimManualPayoutBatch(
       .select({ id: payouts.id })
       .from(payouts)
       .where(
-        and(
-          eq(payouts.manual, true),
-          eq(payouts.status, 'approved'),
-          isNull(payouts.payingBy),
-          // 'system:auto' and other staff approvals stay claimable; only the caller's own are not.
-          or(isNull(payouts.approvedBy), ne(payouts.approvedBy, input.staffId)),
-        ),
+        and(eq(payouts.manual, true), eq(payouts.status, 'approved'), isNull(payouts.payingBy)),
       )
       .orderBy(asc(payouts.approvedAt), asc(payouts.id))
       .limit(want * CLAIM_SCAN_FACTOR);

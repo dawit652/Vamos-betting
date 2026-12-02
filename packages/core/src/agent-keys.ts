@@ -5,11 +5,20 @@
  *   - site: what nahubet.com shows (matches, odds, results);
  *   - shop: the agent shops (agents, shops, top-up balances, sales dashboards);
  *   - admin: back-office figures (owner reports from the ledger, service health, feed and
- *     boards, liabilities, money waiting): amounts and counts, never a player's personal data.
+ *     boards, the feed review queue, liabilities, money waiting): amounts and counts, never a
+ *     player's personal data;
+ *   - feed_write (owner, 2 Dec 2026: "fix issues through the MCP, in a safest way"): the one scope
+ *     that writes, and only in the feed review queue: dismiss an item that moves no money, map a
+ *     name to a team or competition, add a team. Never a result, a price, a kickoff, money, a
+ *     setting, staff, keys or player data. It needs `admin` too (to read what it decides), is
+ *     never given to a key made before it, and acts as the admin who made the key (that admin's
+ *     role must allow the decision, now).
  * A key is shown once when made; only its SHA-256 is stored. It always expires.
  */
-export const AGENT_SCOPES = ['site', 'shop', 'admin'] as const;
+export const AGENT_SCOPES = ['site', 'shop', 'admin', 'feed_write'] as const;
 export type AgentScope = (typeof AGENT_SCOPES)[number];
+/** The scopes that write (anything else only reads). */
+export const AGENT_WRITE_SCOPES: readonly AgentScope[] = ['feed_write'];
 
 export const AGENT_KEY_PREFIX = 'nhb_agent_';
 /** 32 random bytes: 43 base64url characters after the prefix. */
@@ -26,9 +35,13 @@ export function isAgentScope(value: unknown): value is AgentScope {
   return typeof value === 'string' && (AGENT_SCOPES as readonly string[]).includes(value);
 }
 
-/** Scopes in their fixed order without repeats; null when one is unknown or none is given. */
+/**
+ * Scopes in their fixed order without repeats; null when one is unknown, none is given, or
+ * `feed_write` comes without `admin`.
+ */
 export function normalizeAgentScopes(scopes: readonly string[]): AgentScope[] | null {
   if (scopes.length === 0 || !scopes.every(isAgentScope)) return null;
+  if (scopes.includes('feed_write') && !scopes.includes('admin')) return null;
   return AGENT_SCOPES.filter((scope) => scopes.includes(scope));
 }
 

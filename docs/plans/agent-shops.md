@@ -94,19 +94,19 @@ shop app); see "Phases" for what each step holds.
 New accounts: one balance per agent (what Nahubet owes the agent; never below zero) and
 `house:retail_payable` (won shop tickets not yet paid).
 
-| What happens                                | Posting                                                     |
-| ------------------------------------------- | ----------------------------------------------------------- |
-| Top-up at HQ (cash or bank, four eyes)      | HQ cash → agent balance                                     |
-| Ticket sold                                 | agent balance → stakes (as an online bet)                   |
-| Ticket cancelled                            | stakes → agent balance                                      |
-| Ticket won (settlement)                     | winnings → retail payable, never to the agent; tax withheld |
-| Ticket paid at the shop                     | retail payable → agent balance (the agent paid out cash)    |
-| Ticket paid at HQ                           | retail payable → HQ cash                                    |
-| Winning ticket expired unpaid               | retail payable → house income                               |
-| Player cash deposit at the shop             | agent balance → player wallet                               |
-| Player cash withdrawal at the shop          | player wallet → agent balance                               |
-| Agent takes money back (closing, four eyes) | agent balance → HQ cash                                     |
-| Commission                                  | paid outside, or credited to the balance with four eyes     |
+| What happens                       | Posting                                                     |
+| ---------------------------------- | ----------------------------------------------------------- |
+| Top-up at HQ (cash or bank)        | HQ cash → agent balance                                     |
+| Ticket sold                        | agent balance → stakes (as an online bet)                   |
+| Ticket cancelled                   | stakes → agent balance                                      |
+| Ticket won (settlement)            | winnings → retail payable, never to the agent; tax withheld |
+| Ticket paid at the shop            | retail payable → agent balance (the agent paid out cash)    |
+| Ticket paid at HQ                  | retail payable → HQ cash                                    |
+| Winning ticket expired unpaid      | retail payable → house income                               |
+| Player cash deposit at the shop    | agent balance → player wallet                               |
+| Player cash withdrawal at the shop | player wallet → agent balance                               |
+| Agent takes money back (closing)   | agent balance → HQ cash                                     |
+| Commission                         | paid outside, or credited to the balance with four eyes     |
 
 - Shop tickets reuse bet placement and settlement (odds checks, limits, idempotency, voids, tax).
   The bettor of a shop ticket is the agent's system account (not a player, cannot sign in); the
@@ -278,7 +278,7 @@ password, label}`; the API sets the httpOnly cookie `vamos_device` with the secr
 **Status 19 Nov:** steps 1, 2 and 3 built (migration `0068_agent_balance`; database `6b813e1`,
 API `5911deb`, screens next): the account `agent:<id>:balance` (kind `agent_balance`,
 `ledger_accounts.agent_id`, never below zero), top-ups and take-backs in `agent_topups`
-(`packages/db/src/retail/topups.ts`; four eyes in the service and a database check; one bank
+(`packages/db/src/retail/topups.ts`; one admin may record and approve (owner, 2 Dec 2026); one bank
 reference once), balances on the Agents pages and the owner's overview. **Changed from the design
 below:** top-ups post against `house:agent_funding`, not `house:psp:cash`, because the PSP
 clearing accounts reconcile against player deposits and payouts only (a top-up there would show
@@ -304,14 +304,14 @@ posts today with `house:psp:cash`).
    `ledger_accounts` owner check allows `user` or `house` today: either add an `agent` owner type
    with an `agent_id` column (migration; the cleaner choice) or keep `house` with the agent in the
    key. Nahubet HQ (agent 1000) has no balance account: its shops keep `house:psp:cash`.
-2. **Top-ups (four eyes; owner: cash or bank at HQ only).** Table `agent_topups` (agent, amount,
+2. **Top-ups (owner: cash or bank at HQ only; owner, 2 Dec 2026: no second approval).** Table `agent_topups` (agent, amount,
    method `cash` | `bank`, bank reference, requested_by, approved_by, status `requested` |
    `approved` | `rejected`, timestamps; `REVOKE UPDATE, DELETE` except the status columns, or an
-   append-only decision row). An admin records it (`agents.manage`); a second admin or finance
-   approves (`withdrawals.approve`, never the one who recorded it); the approval posts
+   append-only decision row). An admin records it (`agents.manage`); an admin or finance
+   approves (`withdrawals.approve`, the one who recorded it included); the approval posts
    `house:psp:cash` → `agent:<id>:balance` with the idempotency key `agent-topup:<id>` in the same
    transaction, plus an outbox event. Rejection posts nothing. All audited.
-3. **The agent takes money back** (closing, or too much prepaid): the same four-eyes flow the
+3. **The agent takes money back** (closing, or too much prepaid): the same flow the
    other way, refused above the balance.
 4. **Player cash at an agent's shop** (switch `player_cash_enabled` per agent, `agents.manage`):
    `assertPlayerCashAllowed` lets an agent shop through only when the switch is on; a deposit
@@ -323,7 +323,7 @@ posts today with `house:psp:cash`).
    Reject, and the ledger lines of the agent; the Agents list shows each balance and a low-balance
    mark. The shop app's desk shows the balance (read-only).
 6. **Tests:** postings sum to zero and the balance never goes negative (property test on the core
-   rule), four eyes refused for the same admin, idempotent approval, player cash refused with the
+   rule), the same admin may approve their own (owner, 2 Dec 2026), idempotent approval, player cash refused with the
    switch off or the balance too low, reconciliation clean after a day of agent operations.
 
 ### Step 4 design detail (player cash at an agent's shop; written 19 Nov from the code)

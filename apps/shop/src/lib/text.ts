@@ -326,8 +326,8 @@ export const TEXT = {
   printerTitle: 'Receipt printer · የደረሰኝ አታሚ',
   printerGuide: [
     "Install the thermal printer's Windows driver and make it the default printer.",
-    'In the print dialog choose margins None and scale 100%.',
-    'Set the paper to the shop width shown below (58 or 80 mm roll), with the longest length the driver offers (for example 80 x 3276 mm): the printer then cuts once, right after the ticket, never in the middle.',
+    'In the print dialog keep Margins on Default (or None), Scale 100% and Headers and footers off.',
+    'Set the paper to the shop width shown below (58 or 80 mm roll); if the driver asks for a length, take the longest it offers (for example 80 x 3276 mm). Nahubet makes each page exactly as long as the ticket, so the printer prints one sheet and cuts right after it.',
     'To print without the dialog, start Chrome or Edge with --kiosk-printing.',
   ],
   printerWidth: 'Paper width of this shop',
@@ -456,11 +456,12 @@ export const TEXT = {
   dashAllShops: 'All shops · ሁሉም ሱቆች',
   dashBalance: 'Credit balance · ቀሪ ሂሳብ',
   dashBalanceNow: 'Top-up left now',
-  dashBalanceNote: 'Each ticket sold uses it; Nahubet tops it up.',
+  dashBalanceNote:
+    'Your top-up from Nahubet. Each ticket sold and each player deposit at the desk takes from it. A cancelled ticket, a paid winning ticket and a player withdrawal at the desk give back to it. · ከናሁቤት የተሞላ ሂሳብ። የሚሸጥ ትኬት እና በሱቁ የሚደረግ የተጫዋች ገቢ ከእሱ ይቀንሳሉ። የተሰረዘ ትኬት፣ የተከፈለ አሸናፊ ትኬት እና በሱቁ የሚደረግ የተጫዋች ወጪ ወደ እሱ ይመለሳሉ።',
   dashConfirmed: 'Confirmed bets · የተረጋገጡ ውርርዶች',
   dashTotalStake: 'Total stake',
   dashBetCount: 'Bets',
-  dashPotentialWin: 'Potential win (most it can pay)',
+  dashPotentialWin: 'Maximum liability · ከፍተኛ ሊከፈል የሚችል',
   dashResults: 'Bet results · የውርርድ ውጤቶች',
   dashWon: 'Won',
   dashLost: 'Lost',
@@ -484,8 +485,23 @@ export const TEXT = {
   dashTotalIn: 'Total in',
   dashTotalOut: 'Total out',
   dashNetAmount: 'Net amount',
+  dashProfit: 'Profit · ትርፍ',
+  dashLoss: 'Loss · ኪሳራ',
   dashNetNote:
     'In: stakes, cancelled stakes and cash deposits. Out: payouts, refunds and cash withdrawals.',
+
+  dashTotalParts: {
+    stakes: { en: 'stakes', am: 'ውርርድ' },
+    cancelled: { en: 'cancelled', am: 'የተሰረዘ' },
+    deposits: { en: 'deposits', am: 'ገቢ' },
+    payouts: { en: 'payouts', am: 'ክፍያ' },
+    withdrawals: { en: 'withdrawals', am: 'ወጪ' },
+  } as Readonly<
+    Record<
+      'stakes' | 'cancelled' | 'deposits' | 'payouts' | 'withdrawals',
+      { en: string; am: string }
+    >
+  >,
 
   networkError: 'The server could not be reached. Check the internet connection.',
   genericError: 'Something went wrong. Try again.',
@@ -493,6 +509,28 @@ export const TEXT = {
   csrfInvalid: 'Your session needs a refresh. Reload the page.',
   passwordChangeRequired: 'Choose your own password first.',
 } as const;
+
+const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
+
+/** The small count lines under the dashboard figures (English · Amharic, as everywhere). */
+export const dashCountLine = {
+  confirmed: (n: number) => `${n} ${plural(n, 'ticket', 'tickets')} confirmed · ${n} ትኬት ተረጋግጧል`,
+  paid: (n: number) => `${n} winning ${plural(n, 'ticket', 'tickets')} paid · ${n} አሸናፊ ትኬት ተከፍሏል`,
+  payable: (n: number) =>
+    `${n} winning ${plural(n, 'ticket', 'tickets')} not paid yet · ${n} አሸናፊ ትኬት አልተከፈለም`,
+  cancelled: (n: number) => `${n} ${plural(n, 'ticket', 'tickets')} cancelled · ${n} ትኬት ተሰርዟል`,
+  deposits: (n: number) => `${n} ${plural(n, 'deposit', 'deposits')} · ${n} ገቢ`,
+  withdrawals: (n: number) => `${n} ${plural(n, 'withdrawal', 'withdrawals')} · ${n} ወጪ`,
+};
+
+/** "ETB 1,200.00 stakes + ETB 50.00 cancelled · ETB 1,200.00 ውርርድ + ETB 50.00 የተሰረዘ" */
+export function dashBreakdownLine(
+  parts: readonly { key: keyof typeof TEXT.dashTotalParts; amount: string }[],
+): string {
+  const line = (lang: 'en' | 'am') =>
+    parts.map((p) => `${p.amount} ${TEXT.dashTotalParts[p.key][lang]}`).join(' + ');
+  return `${line('en')} · ${line('am')}`;
+}
 
 /** The bar at the foot of a phone's Sell page while the ticket is scrolled away. */
 export function ticketBarLabel(matches: number, totalOdds: string | null): string {

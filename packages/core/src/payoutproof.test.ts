@@ -217,14 +217,18 @@ describe('decideDoubleProof: the decision table', () => {
     );
   });
 
-  it('S2 is a mismatch when the claimer approved it, is not a person, or nobody approved it', () => {
-    expect(decide({ payout: { payingBy: 'admin-1' } })).toEqual(mismatches('four_eyes_violation'));
-    expect(decide({ payout: { approvedBy: null } })).toEqual(mismatches('four_eyes_violation'));
+  it('S2 is a mismatch when the claimer is not a person or nobody approved it', () => {
+    // Owner, 2 Dec 2026: one admin alone, so the approver may claim it and it settles.
+    expect(decide({ payout: { payingBy: 'admin-1' } })).toEqual({
+      ...SETTLE,
+      settledBy: 'admin-1',
+    });
+    expect(decide({ payout: { approvedBy: null } })).toEqual(mismatches('claim_not_valid'));
     expect(decide({ payout: { payingBy: 'system:auto', approvedBy: 'admin-1' } })).toEqual(
-      mismatches('four_eyes_violation'),
+      mismatches('claim_not_valid'),
     );
     expect(decide({ payout: { payingBy: AUTO_SETTLE_ACTOR } })).toEqual(
-      mismatches('four_eyes_violation'),
+      mismatches('claim_not_valid'),
     );
     // An auto-approved payout claimed by a person settles.
     expect(decide({ payout: { approvedBy: 'system:auto' } })).toEqual(SETTLE);
@@ -470,11 +474,11 @@ describe('decideDoubleProof: the decision table', () => {
   it('collects every reason: any mismatch wins over waits', () => {
     expect(
       decide({
-        payout: { payingBy: 'admin-1', amlHold: true },
+        payout: { approvedBy: null, amlHold: true },
         receipt: { status: 'indeterminate', reason: 'timeout', facts: undefined },
         sms: { amount: 1n },
       }),
-    ).toEqual(mismatches('four_eyes_violation', 'sms_amount_differs'));
+    ).toEqual(mismatches('claim_not_valid', 'sms_amount_differs'));
     expect(
       decide({ payout: { amlHold: true }, policy: { remainingToday: 0n }, now: null }),
     ).toEqual(waits('over_daily_cap', 'player_on_hold', 'receipt_stale'));
@@ -771,10 +775,8 @@ const mutations: fc.Arbitrary<{ name: string; mutate: Mutation }> = fc.oneof(
     })),
   ),
   fc.constantFrom('p-2', '').map((id) => mut(`payout.id ${id}`, () => ({ payout: { id } }))),
-  // The claimer: absent, the approver, or not a person.
+  // The claimer: absent or not a person (the approver may claim it: owner, 2 Dec 2026).
   fc.constant(mut('payingBy null', () => ({ payout: { payingBy: null } }))),
-  fc.constant(mut('payingBy = approvedBy', (i) => ({ payout: { payingBy: i.payout.approvedBy } }))),
-  fc.constant(mut('approvedBy = payingBy', (i) => ({ payout: { approvedBy: i.payout.payingBy } }))),
   fc
     .constantFrom('system:auto', AUTO_SETTLE_ACTOR)
     .map((payingBy) => mut(`payingBy ${payingBy}`, () => ({ payout: { payingBy } }))),
@@ -875,7 +877,7 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe('decideDoubleProof: properties', () => {
-  it('a valid input always settles, recorded under the claimer (never the approver or the system)', () => {
+  it('a valid input always settles, recorded under the claimer (never the system)', () => {
     fc.assert(
       fc.property(validInput, (input) => {
         const decision = decideDoubleProof(input);
@@ -885,7 +887,6 @@ describe('decideDoubleProof: properties', () => {
           settledBy: input.payout.payingBy,
         });
         if (decision.decision === 'settle') {
-          expect(decision.settledBy).not.toBe(input.payout.approvedBy);
           expect(decision.settledBy.startsWith('system:')).toBe(false);
         }
       }),
@@ -977,7 +978,6 @@ describe('decideDoubleProof: properties', () => {
         const decision = decideDoubleProof(copy);
         if (decision.decision === 'settle') {
           expect(decision.settledBy).toBe(copy.payout.payingBy);
-          expect(decision.settledBy).not.toBe(copy.payout.approvedBy);
           expect(decision.settledBy.startsWith('system:')).toBe(false);
         }
       }),

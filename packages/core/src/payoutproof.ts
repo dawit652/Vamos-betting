@@ -163,7 +163,8 @@ export type ReceiptRejectedCode = `receipt_${string}`;
 
 /** Reasons the two proofs (or the payout and its proofs) disagree: alarm, never settle. */
 export type MismatchCode =
-  | 'four_eyes_violation'
+  /** Nobody approved the payout, or its claimer is not a person. */
+  | 'claim_not_valid'
   | 'sms_not_debit'
   | 'sms_institution_differs'
   | 'sms_destination_differs'
@@ -363,11 +364,12 @@ export function decideDoubleProof(input: DoubleProofInput): ProofDecision {
       ? PASS
       : wait('not_processing');
 
-  // S2 Four eyes: the claimer is a person who did not approve it, and someone approved it.
+  // S2 Someone approved it and a person claimed it. Owner, 2 Dec 2026: the claimer may be the
+  // approver (one admin alone); it was a four-eyes mismatch before.
   let s2: Verdict;
   if (payingBy === null) s2 = wait('not_processing');
-  else if (approvedBy === null || payingBy === approvedBy || payingBy.startsWith('system:')) {
-    s2 = mismatch('four_eyes_violation');
+  else if (approvedBy === null || payingBy.startsWith('system:')) {
+    s2 = mismatch('claim_not_valid');
   } else s2 = PASS;
 
   // S3 SMS is the live proposal for this payout.

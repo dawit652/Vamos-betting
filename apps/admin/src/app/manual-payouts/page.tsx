@@ -82,7 +82,6 @@ function SettleForm({ w, onDone }: { w: StaffWithdrawalView; onDone: () => void 
 function PayoutRow({ w, reload }: { w: StaffWithdrawalView; reload: () => void }) {
   const { staff } = useSession();
   const mine = w.payingBy !== null && w.payingBy === staff?.id;
-  const approvedByMe = w.approvedBy !== null && w.approvedBy === staff?.id;
   const act = async (path: string, body?: unknown) => {
     await api(`/admin/manual-payouts/${w.id}/${path}`, { method: 'POST', body: body ?? {} });
     reload();
@@ -121,12 +120,9 @@ function PayoutRow({ w, reload }: { w: StaffWithdrawalView; reload: () => void }
       </td>
       <td>
         <div className="actions">
-          {w.status === 'approved' &&
-            (approvedByMe ? (
-              <span className="muted small">You approved it: another operator must pay it.</span>
-            ) : (
-              <ActionButton label="Claim to pay" primary onAction={() => act('claim')} />
-            ))}
+          {w.status === 'approved' && (
+            <ActionButton label="Claim to pay" primary onAction={() => act('claim')} />
+          )}
           {w.status === 'processing' && mine && (
             <>
               <SettleForm w={w} onDone={reload} />

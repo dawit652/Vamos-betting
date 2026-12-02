@@ -118,7 +118,7 @@ x-app-env: &app-env
   SCRAPER_ROBOTS: '${SCRAPER_ROBOTS:-enforce}'
   SCRAPER_PORT: '4200'
   SCRAPER_MAX_CONCURRENCY: '${SCRAPER_MAX_CONCURRENCY:-4}'
-  SCRAPER_RESULT_CONFIRM_MINUTES: '${SCRAPER_RESULT_CONFIRM_MINUTES:-15}'
+  SCRAPER_RESULT_CONFIRM_MINUTES: '${SCRAPER_RESULT_CONFIRM_MINUTES:-5}'
   SCRAPER_MIN_RATING_MATCHES: '${SCRAPER_MIN_RATING_MATCHES:-8}'
   # Feed-quality switches (docs/scraper-operations.md).
   # Efficient defaults (owner, 23 Nov 2026; docs/plans/feed-gaps-2026-11-23.md): half-time markets

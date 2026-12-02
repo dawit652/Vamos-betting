@@ -93,7 +93,7 @@ const statusOf = async (id: string) => (await getPayout(db, id))?.status;
 const holderOf = async (id: string) => (await getPayout(db, id))?.payingBy;
 
 describe('claiming manual payouts in a batch', () => {
-  it('claims 18 of 20 and leaves the 2 the operator approved, every claim audited', async () => {
+  it('claims all 20, the 2 the operator approved included, every claim audited', async () => {
     const own: string[] = [];
     const others: string[] = [];
     for (let i = 0; i < 20; i += 1) {
@@ -107,62 +107,51 @@ describe('claiming manual payouts in a batch', () => {
       now: at(100),
       limit: 20,
     });
-    // Without ids the operator's own approvals are not even tried.
-    expect(results).toHaveLength(18);
+    // Owner, 2 Dec 2026: the operator's own approvals are claimed like any other.
+    expect(results).toHaveLength(20);
     expect(results.every((r) => r.claimed)).toBe(true);
-    // Asked for by id they are refused with the four-eyes code, and nothing is written.
-    const asked = await claimManualPayoutBatch(db, { staffId: 'op-b', now: at(100), ids: own });
-    expect(asked.map((r) => [r.claimed, r.reason])).toEqual([
-      [false, 'manual_payout_approver_cannot_pay'],
-      [false, 'manual_payout_approver_cannot_pay'],
-    ]);
-    for (const id of others) {
+    for (const id of [...others, ...own]) {
       expect(await statusOf(id)).toBe('processing');
       expect(await holderOf(id)).toBe('op-b');
       expect(await auditCount(db, id, 'payment.withdrawal_claimed')).toBe(1);
     }
-    for (const id of own) {
-      expect(await statusOf(id)).toBe('approved');
-      expect(await holderOf(id)).toBeNull();
-      expect(await auditCount(db, id, 'payment.withdrawal_claimed')).toBe(0);
-    }
-    // A second batch finds nothing: what is left is what the operator approved.
+    // A second batch finds nothing left.
     const again = await claimManualPayoutBatch(db, { staffId: 'op-b', now: at(101), limit: 20 });
     expect(again).toEqual([]);
     // The idle-claim query sees exactly the claimed ones, once they are old enough.
     expect(await listIdleManualClaims(db, { claimedBefore: at(99) })).toHaveLength(0);
     const idle = await listIdleManualClaims(db, { claimedBefore: at(101) });
-    expect(idle.map((c) => c.id).sort()).toEqual([...others].sort());
+    expect(idle.map((c) => c.id).sort()).toEqual([...others, ...own].sort());
     await expectBooksBalanced(db);
   });
 
   it('takes the oldest approved payouts first and only as many as asked', async () => {
-    // The two payouts the first test left approved are older than these.
-    const leftovers = (await listManualPayoutQueue(db)).filter((p) => p.status === 'approved');
-    expect(leftovers).toHaveLength(2);
     const ids: string[] = [];
     for (let i = 0; i < 4; i += 1) ids.push(await approvedPayout('admin-a'));
     const results = await claimManualPayoutBatch(db, { staffId: 'op-c', now: at(200), limit: 2 });
-    expect(results.map((r) => r.payoutId)).toEqual(leftovers.map((p) => p.id));
+    expect(results.map((r) => r.payoutId)).toEqual(ids.slice(0, 2));
     expect(results.every((r) => r.claimed)).toBe(true);
-    for (const id of ids) expect(await statusOf(id)).toBe('approved');
+    for (const id of ids.slice(2)) expect(await statusOf(id)).toBe('approved');
   });
 
-  it("is not starved by the operator's own approvals at the head of the queue", async () => {
+  it("claims the operator's own approvals along with the others, oldest first", async () => {
+    // The oldest approved payouts from earlier tests may come first; the operator's own ten sit
+    // at the head of what these tests add.
+    const leftovers = (await listManualPayoutQueue(db)).filter((p) => p.status === 'approved');
     const own: string[] = [];
     for (let i = 0; i < 10; i += 1) own.push(await approvedPayout('op-s'));
-    const others: string[] = [];
-    for (let i = 0; i < 10; i += 1) others.push(await approvedPayout('admin-a'));
-    const results = await claimManualPayoutBatch(db, { staffId: 'op-s', now: at(250), limit: 10 });
-    // Older payouts that earlier tests left approved may come first; what matters is that the
-    // operator's own ten at the head of the queue do not use up the batch.
+    const results = await claimManualPayoutBatch(db, {
+      staffId: 'op-s',
+      now: at(250),
+      limit: leftovers.length + 10,
+    });
     const claimed = results.filter((r) => r.claimed).map((r) => r.payoutId);
-    expect(claimed).toHaveLength(10);
-    expect(results).toHaveLength(10);
-    for (const id of own) expect(claimed).not.toContain(id);
-    for (const id of claimed) expect(await holderOf(id)).toBe('op-s');
-    for (const id of own) expect(await statusOf(id)).toBe('approved');
-    expect(others.filter((id) => claimed.includes(id)).length).toBeGreaterThan(0);
+    expect(claimed).toHaveLength(leftovers.length + 10);
+    for (const id of own) {
+      expect(claimed).toContain(id);
+      expect(await holderOf(id)).toBe('op-s');
+      expect(await statusOf(id)).toBe('processing');
+    }
   });
 
   it('lets an operator claim what the system approved by itself', async () => {

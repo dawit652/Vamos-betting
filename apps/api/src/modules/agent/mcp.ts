@@ -8,7 +8,8 @@ import { ToolError, toolListing, toolsFor } from './tools';
 /**
  * The Model Context Protocol over JSON-RPC 2.0 (Streamable HTTP, stateless, JSON answers only;
  * owner, 1 Dec 2026: "MCP is better"). Methods: initialize, ping, tools/list, tools/call; client
- * notifications are taken and answered with nothing. Every tool only reads.
+ * notifications are taken and answered with nothing. Every tool only reads, except the feed review
+ * decision of a `feed_write` key (tools.ts).
  */
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -26,7 +27,7 @@ export const RPC_ERRORS = {
 } as const;
 
 const INSTRUCTIONS = [
-  "Nahubet's live data, read only: nothing here places bets, moves money or changes settings.",
+  "Nahubet's live data. Nothing here places bets, moves money or changes settings: every tool reads, except admin_feed_review_resolve (keys with the feed_write scope), which decides feed review items that move no money, as the admin who made the key, and writes only with confirm: true (otherwise it is a dry run).",
   'Money is Ethiopian birr (ETB) as decimal strings; odds are decimal.',
   'Times are UTC (ISO 8601); fields ending in Addis are Addis Ababa time (UTC+3), where each business day runs midnight to midnight.',
   "No player's personal data is returned. The odds boards are called mr-x and mr-z.",
@@ -108,7 +109,7 @@ async function handleMessage(message: unknown, ctx: McpContext): Promise<RpcResp
         capabilities: { tools: { listChanged: false } },
         serverInfo: {
           name: 'nahubet',
-          title: 'Nahubet live data (read only)',
+          title: 'Nahubet live data',
           version: MCP_SERVER_VERSION,
         },
         instructions: INSTRUCTIONS,

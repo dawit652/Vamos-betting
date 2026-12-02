@@ -10,8 +10,9 @@ import { formatDateTime } from '@/lib/format';
 
 /**
  * Back office → AI agent access (owner, 1 Dec 2026): keys for AI agents such as Claude Code to read
- * live data through MCP, never to change it. Each key sees only its scopes and always expires; it
- * is shown once, then only its first characters. An admin page (staff.manage).
+ * live data through MCP. Only the `feed_write` scope (owner, 2 Dec 2026) writes, and only feed
+ * review decisions that move no money. Each key sees only its scopes and always expires; it is
+ * shown once, then only its first characters. An admin page (staff.manage).
  */
 
 const SCOPES: ReadonlyArray<{ id: AgentKeyScope; label: string; detail: string }> = [
@@ -20,7 +21,14 @@ const SCOPES: ReadonlyArray<{ id: AgentKeyScope; label: string; detail: string }
   {
     id: 'admin',
     label: 'Back office',
-    detail: 'reports, dashboard, service health, feed, liabilities, money waiting',
+    detail:
+      'reports, dashboard, service health, feed and its review queue, liabilities, money waiting',
+  },
+  {
+    id: 'feed_write',
+    label: 'Feed review: decide (writes)',
+    detail:
+      'dismiss items that move no money, map names, add teams, as you, with your role; never results, prices, kickoffs or money; needs Back office',
   },
 ];
 
@@ -52,6 +60,10 @@ export default function AgentKeysPage() {
       setError('Tick at least one thing the key may read.');
       return;
     }
+    if (scopes.includes('feed_write') && !scopes.includes('admin')) {
+      setError('"Feed review: decide" needs "Back office" too, to read what it decides.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setCopied(false);
@@ -81,7 +93,9 @@ export default function AgentKeysPage() {
       <p className="muted">
         A key lets an AI agent, such as Claude Code, read live data through MCP. It never places
         bets, moves money or changes settings, and never sees a player&apos;s personal data. Each
-        key reads only its scopes and stops when it expires or is revoked.
+        key reads only its scopes and stops when it expires or is revoked. Only &quot;Feed review:
+        decide&quot; writes: it lets the agent dismiss feed review items that move no money, map
+        names and add teams, in your name and audited; leave it off unless you want that.
       </p>
 
       <form className="card" onSubmit={(e) => void create(e)} data-testid="agent-key-form">

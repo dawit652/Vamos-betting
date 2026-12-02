@@ -902,7 +902,7 @@ describe('manual payouts', () => {
     );
   });
 
-  it('keeps approving and paying in different hands, and pays exactly once', async () => {
+  it('lets the approver claim and pay, keeps the claim to its holder, and pays exactly once', async () => {
     const player = await playerWithMoney(birr(9000));
     const { payout } = await manualWithdraw(player, player.walletId, birr(6000));
     expect(payout.status).toBe('requested');
@@ -910,15 +910,9 @@ describe('manual payouts', () => {
       approveWithdrawal(tx, { payoutId: payout.id, adminId: 'admin-a', now: at(12) }),
     );
 
-    const approverClaims = await domainError(
-      db.transaction((tx) =>
-        claimManualPayout(tx, { payoutId: payout.id, staffId: 'admin-a', now: at(13) }),
-      ),
-    );
-    expect(approverClaims.code).toBe('manual_payout_approver_cannot_pay');
-
+    // Owner, 2 Dec 2026: the approver may claim and pay alone; only the claimer settles.
     await db.transaction((tx) =>
-      claimManualPayout(tx, { payoutId: payout.id, staffId: 'op-b', now: at(13) }),
+      claimManualPayout(tx, { payoutId: payout.id, staffId: 'admin-a', now: at(13) }),
     );
     const intruder = await domainError(
       db.transaction((tx) =>
@@ -946,7 +940,7 @@ describe('manual payouts', () => {
     const paid = await db.transaction((tx) =>
       settleManualPayout(tx, {
         payoutId: payout.id,
-        staffId: 'op-b',
+        staffId: 'admin-a',
         reference: 'cb99999991',
         holderNameConfirmed: false,
         requireProof: false,
@@ -955,7 +949,7 @@ describe('manual payouts', () => {
     );
     expect(paid).toMatchObject({
       status: 'paid',
-      settledBy: 'op-b',
+      settledBy: 'admin-a',
       settlementReference: 'CB99999991',
       payingBy: null,
     });
@@ -967,7 +961,7 @@ describe('manual payouts', () => {
       db.transaction((tx) =>
         settleManualPayout(tx, {
           payoutId: payout.id,
-          staffId: 'op-b',
+          staffId: 'admin-a',
           reference: 'CB99999991',
           holderNameConfirmed: false,
           requireProof: false,
@@ -1468,19 +1462,43 @@ describe('manual payouts', () => {
     await expectBooksBalanced(db);
   });
 
-  it('enforces four eyes in the database too', async () => {
+  it('lets one admin approve, claim and settle a manual payout, and the database accepts it', async () => {
     const player = await playerWithMoney(birr(9000));
     const { payout } = await manualWithdraw(player, player.walletId, birr(6000));
     await db.transaction((tx) =>
-      approveWithdrawal(tx, { payoutId: payout.id, adminId: 'admin-a', now: at(12) }),
+      approveWithdrawal(tx, { payoutId: payout.id, adminId: 'admin-solo', now: at(12) }),
     );
-    const error = await db
+    // Straight to the table: the old check constraint refused this row.
+    await db
       .update(payouts)
-      .set({ status: 'processing', payingBy: 'admin-a' })
-      .where(eq(payouts.id, payout.id))
-      .catch((e: unknown) => e);
-    expect(pgCode(error)).toBe('23514');
-    expect((await getPayout(db, payout.id))?.status).toBe('approved');
+      .set({ status: 'processing', payingBy: 'admin-solo' })
+      .where(eq(payouts.id, payout.id));
+    expect((await getPayout(db, payout.id))?.status).toBe('processing');
+    await db
+      .update(payouts)
+      .set({ status: 'approved', payingBy: null })
+      .where(eq(payouts.id, payout.id));
+
+    await db.transaction((tx) =>
+      claimManualPayout(tx, { payoutId: payout.id, staffId: 'admin-solo', now: at(13) }),
+    );
+    const paid = await db.transaction((tx) =>
+      settleManualPayout(tx, {
+        payoutId: payout.id,
+        staffId: 'admin-solo',
+        reference: 'CB77777773',
+        holderNameConfirmed: false,
+        requireProof: false,
+        now: at(14),
+      }),
+    );
+    expect(paid).toMatchObject({
+      status: 'paid',
+      approvedBy: 'admin-solo',
+      settledBy: 'admin-solo',
+      payingBy: null,
+    });
+    await expectBooksBalanced(db);
   });
 
   it('keeps the books and the hold account in step across everything above', async () => {

@@ -624,6 +624,20 @@
       "when": 1796098971587,
       "tag": "0088_agent_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1796233716033,
+      "tag": "0089_one_admin_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796234172275,
+      "tag": "0090_agent_feed_write_scope",
+      "breakpoints": true
     }
   ]
 }

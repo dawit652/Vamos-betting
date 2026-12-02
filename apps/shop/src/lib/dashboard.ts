@@ -1,3 +1,4 @@
+import type { ShopDashboardResponse } from '@vamos/contracts';
 import {
   businessDateOf,
   businessDaysBetween,
@@ -50,4 +51,43 @@ export function dashboardPath(owner: boolean, range: DateRange, shopId: string |
 /** a - b of two santim strings (the net cash of the period). */
 export function santimMinus(a: string, b: string): string {
   return (BigInt(a) - BigInt(b)).toString();
+}
+
+export type TotalPartKey = 'stakes' | 'cancelled' | 'deposits' | 'payouts' | 'withdrawals';
+export interface TotalPart {
+  key: TotalPartKey;
+  /** Santim, a decimal string. */
+  amount: string;
+}
+
+const sumSantim = (parts: readonly TotalPart[]): string =>
+  parts.reduce((sum, part) => sum + BigInt(part.amount), 0n).toString();
+
+/**
+ * What "Total in" and "Total out" are made of (packages/db/src/retail/dashboard.ts: in = stakes +
+ * cancelled stakes + deposits; out = payouts + cancelled stakes refunded + withdrawals). The parts
+ * are given back only when they add up exactly to the totals the API sent, so a line shown never
+ * disagrees with the figure above it; null otherwise.
+ */
+export function totalBreakdown(
+  d: Pick<ShopDashboardResponse, 'confirmed' | 'cancellations' | 'cash' | 'payouts' | 'totals'>,
+): { in: TotalPart[]; out: TotalPart[] } | null {
+  const inParts: TotalPart[] = [
+    { key: 'stakes', amount: d.confirmed.stake },
+    { key: 'cancelled', amount: d.cancellations.amount },
+    { key: 'deposits', amount: d.cash.depositAmount },
+  ];
+  const outParts: TotalPart[] = [
+    { key: 'payouts', amount: d.payouts.amount },
+    { key: 'cancelled', amount: d.cancellations.amount },
+    { key: 'withdrawals', amount: d.cash.withdrawalAmount },
+  ];
+  if (sumSantim(inParts) !== d.totals.in || sumSantim(outParts) !== d.totals.out) return null;
+  return { in: inParts, out: outParts };
+}
+
+/** Profit above zero, loss below it, nothing at exactly zero. */
+export function netVerdict(net: string): 'profit' | 'loss' | null {
+  const value = BigInt(net);
+  return value > 0n ? 'profit' : value < 0n ? 'loss' : null;
 }

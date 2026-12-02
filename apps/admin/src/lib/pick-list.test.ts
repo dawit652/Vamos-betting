@@ -99,7 +99,6 @@ describe('pickList', () => {
 
 describe('claimRefusalText', () => {
   it('explains the known codes and falls back to the code itself', () => {
-    expect(claimRefusalText('manual_payout_approver_cannot_pay')).toMatch(/approved/);
     expect(claimRefusalText('aml_review_pending')).toMatch(/Compliance/);
     expect(claimRefusalText('something_new')).toBe('something_new');
     expect(claimRefusalText(undefined)).toBe('Refused.');

@@ -31,12 +31,23 @@ export const MISSING_AFTER_MS = 48 * HOUR_MS;
 export const MIN_MATCH_DURATION_MS = 105 * MINUTE_MS;
 /** Independent upstreams that must agree before a result can be applied. A floor, not a setting. */
 export const MIN_INDEPENDENT_SOURCES = 2;
-/** How long an agreed result must stay unchanged before it is applied (config can raise it). */
-export const DEFAULT_RESULT_CONFIRM_MS = 15 * MINUTE_MS;
+/**
+ * How long an agreed result must stay unchanged before it is applied (config can raise it). Owner's
+ * decision of 2 Dec 2026: 5 minutes (it was 15) when two independent sources agree.
+ */
+export const DEFAULT_RESULT_CONFIRM_MS = 5 * MINUTE_MS;
 /** The configured wait can never be shorter than this. */
 export const MIN_RESULT_CONFIRM_MS = 5 * MINUTE_MS;
 /** A lone final score older than this (after the earliest possible end) goes to a person. */
 export const UNVERIFIED_AFTER_MS = 6 * HOUR_MS;
+/**
+ * R6a (owner's decision, 2 Dec 2026: "auto after 20 min"): a final score that only an upstream of
+ * SINGLE_SOURCE_RESULT_UPSTREAMS reports is applied without a person once every observation of the
+ * match has stood this long (or the R4 wait, if that is longer), with nothing against it.
+ */
+export const SINGLE_SOURCE_CONFIRM_MS = 20 * MINUTE_MS;
+/** The upstreams that may decide a result alone (R6a), normalised (upstreamKey): API-Football. */
+export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set(['api-sports']);
 
 // --- Source health ----------------------------------------------------------
 

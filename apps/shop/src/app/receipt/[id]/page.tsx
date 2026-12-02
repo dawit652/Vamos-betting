@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { describeError } from '@/lib/errors';
 import { formatDateTime, formatEtb } from '@/lib/format';
 import { receiptClass, receiptTitle } from '@/lib/forms';
+import { printReceipt } from '@/lib/print';
 import { TEXT } from '@/lib/text';
 
 /**
@@ -71,7 +72,7 @@ function Receipt() {
       });
       setIsCopy(res.copy);
       setData({ receipt: res.receipt });
-      setTimeout(() => window.print(), 100);
+      setTimeout(() => printReceipt(), 100);
     } catch (e) {
       setError(describeError(e));
     }
@@ -81,7 +82,7 @@ function Receipt() {
     if (data === null || !print || printed.current) return;
     printed.current = true;
     // After the paint, so the dialog shows the receipt.
-    const timer = setTimeout(() => window.print(), 100);
+    const timer = setTimeout(() => printReceipt(), 100);
     return () => clearTimeout(timer);
   }, [data, print]);
 

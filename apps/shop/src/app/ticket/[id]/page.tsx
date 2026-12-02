@@ -11,6 +11,7 @@ import { describeError } from '@/lib/errors';
 import { formatDateTime, formatEtb } from '@/lib/format';
 import { receiptClass } from '@/lib/forms';
 import { TEXT } from '@/lib/text';
+import { printReceipt } from '@/lib/print';
 import { formatOddsMilli, takePayoutCode } from '@/lib/tickets';
 
 /**
@@ -88,7 +89,7 @@ function Ticket() {
     // After the paint, so the dialog shows the ticket.
     const timer = setTimeout(() => {
       printed.current = true;
-      window.print();
+      printReceipt();
     }, 100);
     return () => clearTimeout(timer);
   }, [ticket, autoPrint]);
@@ -103,7 +104,7 @@ function Ticket() {
       setError(null);
       setIsCopy(res.copy);
       setTicket(res.ticket);
-      setTimeout(() => window.print(), 100);
+      setTimeout(() => printReceipt(), 100);
     } catch (e) {
       setError(describeError(e, TEXT.ticketErrors));
     }
@@ -184,7 +185,10 @@ function Ticket() {
         )}
       </div>
       <div className={`${receiptClass(shop.receiptWidthMm)} ticket`} data-testid="ticket">
-        <div className="ticket-logo">Nahubet · ናሁቤት</div>
+        <div className="ticket-logo">
+          <span className="ticket-logo-am">ናሁቤት</span>
+          <span className="ticket-logo-en">NAHUBET</span>
+        </div>
         <div>
           {TEXT.ticketAgent}: {shop.agentNumber} · {shop.agentName}
         </div>

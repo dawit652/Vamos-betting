@@ -121,6 +121,7 @@ import {
   type DbTransaction,
   type LiveMessage,
   type ScrapeReviewItem,
+  type StaffActor,
   type SourceHealth,
 } from '@vamos/db';
 import { competitions, events, teams } from '@vamos/db/schema';
@@ -281,7 +282,7 @@ function parseResolution(text: string): Record<string, unknown> {
   return { note: text };
 }
 
-function reviewView(item: ScrapeReviewItem): ReviewItemView {
+export function reviewView(item: ScrapeReviewItem): ReviewItemView {
   return {
     id: item.id,
     kind: item.kind,
@@ -849,43 +850,7 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
 
   app.get('/admin/feed/review', { config: { staff: 'trading.view' } }, async (request) => {
     const query = parseInput(ReviewListQuery, request.query);
-    const statuses = query.status !== undefined && query.status.length > 0 ? query.status : null;
-    const kinds = query.kind !== undefined && query.kind.length > 0 ? query.kind : null;
-    const single = <T>(values: readonly T[] | null): T | undefined =>
-      values !== null && values.length === 1 ? values[0] : undefined;
-    const matches = (item: ScrapeReviewItem) =>
-      (statuses === null || statuses.includes(item.status)) &&
-      (kinds === null || kinds.includes(item.kind));
-
-    // The service filters on at most one status and one kind; a longer list is
-    // filtered here, reading on until the page (plus one) is full.
-    const found: ScrapeReviewItem[] = [];
-    let after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-    let resumeAfter: ScrapeReviewItem | null = null;
-    for (let pageNo = 0; pageNo < REVIEW_SCAN_PAGES && found.length <= query.limit; pageNo++) {
-      const batch = await listReviewItems(deps.db, {
-        ...opt('status', single(statuses)),
-        ...opt('kind', single(kinds)),
-        ...opt('after', after),
-        limit: REVIEW_SCAN_PAGE,
-      });
-      for (const item of batch) {
-        if (found.length > query.limit) break;
-        if (matches(item)) found.push(item);
-      }
-      const last = batch.at(-1);
-      if (last === undefined || batch.length < REVIEW_SCAN_PAGE) {
-        resumeAfter = null;
-        break;
-      }
-      resumeAfter = last;
-      after = { createdAt: last.createdAt, id: last.id };
-    }
-    const items = found.slice(0, query.limit);
-    let nextCursor: string | null = null;
-    if (found.length > query.limit) nextCursor = encodeCursor(items[items.length - 1]!);
-    else if (resumeAfter !== null) nextCursor = encodeCursor(resumeAfter);
-    return wire(ReviewListResponse, { items: items.map(reviewView), nextCursor });
+    return wire(ReviewListResponse, await reviewListView(deps, query));
   });
 
   app.get<IdParams>(
@@ -893,12 +858,9 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
     { config: { staff: 'trading.view' } },
     async (request) => {
       const id = parseUuid(request.params.id, 'Review item');
-      const item = await getReviewItem(deps.db, id);
-      if (item === null) throw notFound('Review item');
-      return wire(ReviewDetailResponse, {
-        item: reviewView(item),
-        comparison: await reviewMarketComparison(deps.db, item, deps.clock()),
-      });
+      const detail = await reviewDetailView(deps, id);
+      if (detail === null) throw notFound('Review item');
+      return wire(ReviewDetailResponse, detail);
     },
   );
 
@@ -925,288 +887,7 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
       const actor = staffActor(request);
       const now = deps.clock();
 
-      const outcome = await inTx(deps, async (tx) => {
-        const item = await getReviewItem(tx, id);
-        if (item === null) throw notFound('Review item');
-        const allowedKinds: readonly string[] = FEED_RESOLVE_DECISION_KINDS[input.decision];
-        if (!allowedKinds.includes(item.kind)) {
-          throw unprocessable(
-            'decision_not_allowed',
-            `The decision ${input.decision} does not apply to ${item.kind} items`,
-            { decision: input.decision, kind: item.kind },
-          );
-        }
-        // An odds_approval item is either the F7 request to open betting or a re-price
-        // (subject `<feedRef>|reprice`): each takes only its own decision.
-        if (
-          (input.decision === 'apply_reprice' && !isRepriceItem(item)) ||
-          (input.decision === 'open_betting' && isRepriceItem(item))
-        ) {
-          throw unprocessable(
-            'decision_not_allowed',
-            `The decision ${input.decision} does not apply to this ${item.kind} item`,
-            { decision: input.decision, kind: item.kind, subjectKey: item.subjectKey },
-          );
-        }
-        if (item.status !== 'open') {
-          throw conflict('review_closed', `The review item is already ${item.status}`, {
-            id,
-            status: item.status,
-          });
-        }
-        const badPayload = () =>
-          unprocessable('invalid_payload', `The ${item.kind} item has an unexpected payload`);
-        const messages: LiveMessage[] = [];
-        let status: 'resolved' | 'dismissed' = 'resolved';
-        let resolution: Record<string, unknown> = { decision: input.decision, by: actor.adminId };
-
-        switch (input.decision) {
-          case 'dismiss': {
-            status = 'dismissed';
-            resolution = { decision: 'dismiss', note: input.note, by: actor.adminId };
-            break;
-          }
-          case 'map_alias': {
-            resolution = await applyMapAlias(
-              tx,
-              item,
-              { targetId: input.targetId, sourceId: input.sourceId ?? null },
-              actor,
-            );
-            break;
-          }
-          case 'add_team': {
-            const payload = parseReviewPayload('unknown_team', item.payload);
-            if (payload === null) throw badPayload();
-            const sourceId = input.sourceId ?? null;
-            if (sourceId !== null && (await getSource(tx, sourceId)) === null) {
-              throw notFound('Source');
-            }
-            const name = input.name.am === undefined ? { en: input.name.en } : input.name;
-            const created = await addTeamWithAlias(
-              tx,
-              {
-                sportId: payload.sport,
-                name,
-                shortName: input.shortName,
-                countryCode: input.countryCode ?? null,
-                aliasNorm: normalizeName(payload.raw),
-                sourceId,
-                normalize: normalizeName,
-              },
-              actor,
-            );
-            resolution = {
-              decision: 'add_team',
-              teamId: created.teamId,
-              sourceId,
-              by: actor.adminId,
-            };
-            break;
-          }
-          case 'open_betting': {
-            const opened = await openBettingDecision(
-              tx,
-              item,
-              actor,
-              now,
-              deps.config.scraper.minRatingMatches,
-            );
-            messages.push(...opened.messages);
-            resolution = opened.resolution;
-            break;
-          }
-          case 'apply_result': {
-            // Nothing but the decision: the scraper applies the item's own score
-            // after re-validating it (rules R1, R8 to R11).
-            resolution = { decision: 'apply_result', by: actor.adminId };
-            break;
-          }
-          case 'apply_kickoff': {
-            const payload = parseReviewPayload('kickoff_change', item.payload);
-            if (payload === null) throw badPayload();
-            const event = await lockEvent(tx, payload.eventId);
-            const refusal = eventRefusal(event);
-            if (refusal !== null) throw refusal;
-            const proposed = new Date(payload.proposedKickoff);
-            if (
-              Number.isNaN(proposed.getTime()) ||
-              proposed.getTime() < now.getTime() + MIN_LEAD_MS
-            ) {
-              throw unprocessable(
-                'kickoff_too_close',
-                'The proposed kickoff is too close or already past',
-              );
-            }
-            // No markets: only the start time moves, nothing is re-priced.
-            const moved = await upsertFixture(
-              tx,
-              {
-                feedProvider: event!.feedProvider,
-                feedRef: event!.feedRef,
-                sport: event!.sportId as SportCode,
-                competitionId: event!.competitionId,
-                homeTeamId: event!.homeTeamId,
-                awayTeamId: event!.awayTeamId,
-                startTime: proposed,
-              },
-              [],
-              { now },
-            );
-            messages.push(...moved.messages);
-            resolution = {
-              decision: 'apply_kickoff',
-              eventId: event!.id,
-              kickoff: proposed.toISOString(),
-              by: actor.adminId,
-            };
-            break;
-          }
-          case 'apply_reprice': {
-            const payload = parseReviewPayload('odds_approval', item.payload);
-            if (
-              payload === null ||
-              payload.proposal === undefined ||
-              payload.ratingsKey === undefined
-            ) {
-              throw badPayload();
-            }
-            const event = await lockEvent(tx, payload.eventId);
-            const refusal = eventRefusal(event);
-            if (refusal !== null) throw refusal;
-            if (item.subjectKey !== `${event!.feedRef}${REPRICE_SUBJECT_SUFFIX}`)
-              throw badPayload();
-            if (event!.startTime.getTime() < now.getTime() + MIN_LEAD_MS) {
-              throw unprocessable(
-                'kickoff_too_close',
-                'The event starts too soon to change its prices by hand',
-              );
-            }
-            // The proposal is the book of the ratings it was priced from; if they moved, a
-            // newer proposal replaces it (the scraper refreshes the open item).
-            const rated = await getTeamRatings(tx, [event!.homeTeamId, event!.awayTeamId]);
-            let currentKey: string;
-            if (
-              payload.ratingsKey.startsWith(`${MARKET_PRICING_KEY_PREFIX}|`) ||
-              hasBoardPrices(payload.ratingsKey)
-            ) {
-              // A market proposal is current while it is the one the scraper last raised for the
-              // event (a newer proposal replaces it; applying or auto re-pricing clears it). So is
-              // a proposal with a competitor board's prices: the ratings alone cannot remake it.
-              const held = (await listEventPricing(tx, [event!.id])).get(event!.id)?.heldKey;
-              if (
-                held !== heldKeyOf(payload.ratingsKey, true) &&
-                held !== heldKeyOf(payload.ratingsKey, false)
-              ) {
-                throw conflict(
-                  'proposal_stale',
-                  'The bookmaker prices changed since this proposal was made',
-                  { id },
-                );
-              }
-              currentKey = payload.ratingsKey;
-            } else {
-              currentKey = ratingsKey(
-                rated.get(event!.homeTeamId)?.ratings,
-                rated.get(event!.awayTeamId)?.ratings,
-              );
-              // A proposal capped at the best book price (rule O7) carries the cap in its key.
-              if (currentKey !== uncappedPricingKey(payload.ratingsKey)) {
-                throw conflict(
-                  'proposal_stale',
-                  'The team ratings changed since this proposal was made',
-                  { id },
-                );
-              }
-              currentKey = payload.ratingsKey;
-            }
-            // Only prices change: the markets the upsert may touch must be exactly those of the
-            // proposal and the book must pass the sanity rules; the size of the move is what the
-            // trader is approving (O3), so it is not checked again.
-            const stored = await marketsWithSelections(tx, event!.id);
-            const updatable = stored.filter((m) => m.status === 'open' || m.status === 'suspended');
-            const frozen = new Set(stored.filter((m) => !updatable.includes(m)).map((m) => m.key));
-            const proposal: GateMarket[] = payload.proposal.map((m) => ({
-              type: m.type,
-              line: m.line,
-              selections: m.selections,
-            }));
-            const next = proposal.filter((m) => {
-              try {
-                return !frozen.has(anyMarketKey(m.type, m.line));
-              } catch {
-                return true; // checkReprice names it
-              }
-            });
-            const check = checkReprice(
-              updatable.map((m) => ({
-                type: m.type,
-                line: m.line,
-                selections: m.selections,
-              })),
-              next,
-            );
-            const blocking = check.ok
-              ? []
-              : check.issues.filter((issue) => issue.code !== 'price_move_too_large');
-            if (blocking.length > 0) {
-              throw unprocessable(
-                'proposal_not_applicable',
-                "The proposal does not fit the event's markets any more",
-                { issues: blocking.map((issue) => ({ ...issue })) },
-              );
-            }
-            const repriced = await upsertFixture(
-              tx,
-              {
-                feedProvider: event!.feedProvider,
-                feedRef: event!.feedRef,
-                sport: event!.sportId as SportCode,
-                competitionId: event!.competitionId,
-                homeTeamId: event!.homeTeamId,
-                awayTeamId: event!.awayTeamId,
-                startTime: event!.startTime,
-              },
-              next,
-              { now },
-            );
-            await recordEventPriced(tx, event!.id, currentKey, now);
-            await writeAudit(tx, {
-              actorType: 'admin',
-              actorId: actor.adminId,
-              action: 'scrape.fixture.repriced',
-              targetType: 'event',
-              targetId: event!.id,
-              metadata: {
-                feedRef: event!.feedRef,
-                via: 'staff',
-                reviewItemId: id,
-                ratingsKey: currentKey,
-                oddsChanged: repriced.oddsChanged,
-              },
-              ip: actor.ip ?? null,
-            });
-            messages.push(...repriced.messages);
-            resolution = {
-              decision: 'apply_reprice',
-              eventId: event!.id,
-              oddsChanged: repriced.oddsChanged,
-              by: actor.adminId,
-            };
-            break;
-          }
-        }
-
-        const closed = await resolveReviewItem(tx, id, {
-          status,
-          resolution: JSON.stringify(resolution),
-          actor,
-          now,
-        });
-        return { item: closed, messages };
-      }).catch((error: unknown) => {
-        throw contractError(error);
-      });
+      const outcome = await resolveReviewInTx(deps, { id, input, actor, now });
 
       await publishLive(app, outcome.messages);
       return wire(ResolveReviewResponse, { item: reviewView(outcome.item), changed: true });
@@ -1821,5 +1502,368 @@ export async function feedHealthView(deps: AppDeps): Promise<FeedHealthResponse>
       autoResults: policies.filter((row) => row.autoResults).length,
     },
     generatedAt: now.toISOString(),
+  });
+}
+
+/**
+ * The review queue page (filters and paging), shared by GET /admin/feed/review and the agent MCP's
+ * `admin_feed_review` tool.
+ */
+export async function reviewListView(
+  deps: AppDeps,
+  query: ReviewListQuery,
+): Promise<{ items: ReviewItemView[]; nextCursor: string | null }> {
+  const statuses = query.status !== undefined && query.status.length > 0 ? query.status : null;
+  const kinds = query.kind !== undefined && query.kind.length > 0 ? query.kind : null;
+  const single = <T>(values: readonly T[] | null): T | undefined =>
+    values !== null && values.length === 1 ? values[0] : undefined;
+  const matches = (item: ScrapeReviewItem) =>
+    (statuses === null || statuses.includes(item.status)) &&
+    (kinds === null || kinds.includes(item.kind));
+
+  // The service filters on at most one status and one kind; a longer list is
+  // filtered here, reading on until the page (plus one) is full.
+  const found: ScrapeReviewItem[] = [];
+  let after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+  let resumeAfter: ScrapeReviewItem | null = null;
+  for (let pageNo = 0; pageNo < REVIEW_SCAN_PAGES && found.length <= query.limit; pageNo++) {
+    const batch = await listReviewItems(deps.db, {
+      ...opt('status', single(statuses)),
+      ...opt('kind', single(kinds)),
+      ...opt('after', after),
+      limit: REVIEW_SCAN_PAGE,
+    });
+    for (const item of batch) {
+      if (found.length > query.limit) break;
+      if (matches(item)) found.push(item);
+    }
+    const last = batch.at(-1);
+    if (last === undefined || batch.length < REVIEW_SCAN_PAGE) {
+      resumeAfter = null;
+      break;
+    }
+    resumeAfter = last;
+    after = { createdAt: last.createdAt, id: last.id };
+  }
+  const items = found.slice(0, query.limit);
+  let nextCursor: string | null = null;
+  if (found.length > query.limit) nextCursor = encodeCursor(items[items.length - 1]!);
+  else if (resumeAfter !== null) nextCursor = encodeCursor(resumeAfter);
+  return { items: items.map(reviewView), nextCursor };
+}
+
+/** One review item with its market comparison (route and agent MCP); null when there is none. */
+export async function reviewDetailView(deps: AppDeps, id: string) {
+  const item = await getReviewItem(deps.db, id);
+  if (item === null) return null;
+  return {
+    item: reviewView(item),
+    comparison: await reviewMarketComparison(deps.db, item, deps.clock()),
+  };
+}
+
+/**
+ * Resolves a review item in one transaction (the decision checked against the item's kind and
+ * state, applied, the item closed and audited), shared by POST /admin/feed/review/:id/resolve and
+ * the agent MCP's `admin_feed_review_resolve` tool. The caller has checked the permission; the
+ * live messages are for the caller to publish after the commit.
+ */
+export async function resolveReviewInTx(
+  deps: AppDeps,
+  input0: {
+    id: string;
+    input: ResolveReviewRequest;
+    actor: StaffActor;
+    now: Date;
+    /** An AI agent key acting for `actor` (the admin who made it): named in the item and audit. */
+    agent?: { keyId: string; name: string };
+  },
+): Promise<{ item: ScrapeReviewItem; messages: LiveMessage[] }> {
+  const { id, input, actor, now, agent } = input0;
+  return inTx(deps, async (tx) => {
+    const item = await getReviewItem(tx, id);
+    if (item === null) throw notFound('Review item');
+    const allowedKinds: readonly string[] = FEED_RESOLVE_DECISION_KINDS[input.decision];
+    if (!allowedKinds.includes(item.kind)) {
+      throw unprocessable(
+        'decision_not_allowed',
+        `The decision ${input.decision} does not apply to ${item.kind} items`,
+        { decision: input.decision, kind: item.kind },
+      );
+    }
+    // An odds_approval item is either the F7 request to open betting or a re-price
+    // (subject `<feedRef>|reprice`): each takes only its own decision.
+    if (
+      (input.decision === 'apply_reprice' && !isRepriceItem(item)) ||
+      (input.decision === 'open_betting' && isRepriceItem(item))
+    ) {
+      throw unprocessable(
+        'decision_not_allowed',
+        `The decision ${input.decision} does not apply to this ${item.kind} item`,
+        { decision: input.decision, kind: item.kind, subjectKey: item.subjectKey },
+      );
+    }
+    if (item.status !== 'open') {
+      throw conflict('review_closed', `The review item is already ${item.status}`, {
+        id,
+        status: item.status,
+      });
+    }
+    const badPayload = () =>
+      unprocessable('invalid_payload', `The ${item.kind} item has an unexpected payload`);
+    const messages: LiveMessage[] = [];
+    let status: 'resolved' | 'dismissed' = 'resolved';
+    let resolution: Record<string, unknown> = { decision: input.decision, by: actor.adminId };
+
+    switch (input.decision) {
+      case 'dismiss': {
+        status = 'dismissed';
+        resolution = { decision: 'dismiss', note: input.note, by: actor.adminId };
+        break;
+      }
+      case 'map_alias': {
+        resolution = await applyMapAlias(
+          tx,
+          item,
+          { targetId: input.targetId, sourceId: input.sourceId ?? null },
+          actor,
+        );
+        break;
+      }
+      case 'add_team': {
+        const payload = parseReviewPayload('unknown_team', item.payload);
+        if (payload === null) throw badPayload();
+        const sourceId = input.sourceId ?? null;
+        if (sourceId !== null && (await getSource(tx, sourceId)) === null) {
+          throw notFound('Source');
+        }
+        const name = input.name.am === undefined ? { en: input.name.en } : input.name;
+        const created = await addTeamWithAlias(
+          tx,
+          {
+            sportId: payload.sport,
+            name,
+            shortName: input.shortName,
+            countryCode: input.countryCode ?? null,
+            aliasNorm: normalizeName(payload.raw),
+            sourceId,
+            normalize: normalizeName,
+          },
+          actor,
+        );
+        resolution = {
+          decision: 'add_team',
+          teamId: created.teamId,
+          sourceId,
+          by: actor.adminId,
+        };
+        break;
+      }
+      case 'open_betting': {
+        const opened = await openBettingDecision(
+          tx,
+          item,
+          actor,
+          now,
+          deps.config.scraper.minRatingMatches,
+        );
+        messages.push(...opened.messages);
+        resolution = opened.resolution;
+        break;
+      }
+      case 'apply_result': {
+        // Nothing but the decision: the scraper applies the item's own score
+        // after re-validating it (rules R1, R8 to R11).
+        resolution = { decision: 'apply_result', by: actor.adminId };
+        break;
+      }
+      case 'apply_kickoff': {
+        const payload = parseReviewPayload('kickoff_change', item.payload);
+        if (payload === null) throw badPayload();
+        const event = await lockEvent(tx, payload.eventId);
+        const refusal = eventRefusal(event);
+        if (refusal !== null) throw refusal;
+        const proposed = new Date(payload.proposedKickoff);
+        if (Number.isNaN(proposed.getTime()) || proposed.getTime() < now.getTime() + MIN_LEAD_MS) {
+          throw unprocessable(
+            'kickoff_too_close',
+            'The proposed kickoff is too close or already past',
+          );
+        }
+        // No markets: only the start time moves, nothing is re-priced.
+        const moved = await upsertFixture(
+          tx,
+          {
+            feedProvider: event!.feedProvider,
+            feedRef: event!.feedRef,
+            sport: event!.sportId as SportCode,
+            competitionId: event!.competitionId,
+            homeTeamId: event!.homeTeamId,
+            awayTeamId: event!.awayTeamId,
+            startTime: proposed,
+          },
+          [],
+          { now },
+        );
+        messages.push(...moved.messages);
+        resolution = {
+          decision: 'apply_kickoff',
+          eventId: event!.id,
+          kickoff: proposed.toISOString(),
+          by: actor.adminId,
+        };
+        break;
+      }
+      case 'apply_reprice': {
+        const payload = parseReviewPayload('odds_approval', item.payload);
+        if (
+          payload === null ||
+          payload.proposal === undefined ||
+          payload.ratingsKey === undefined
+        ) {
+          throw badPayload();
+        }
+        const event = await lockEvent(tx, payload.eventId);
+        const refusal = eventRefusal(event);
+        if (refusal !== null) throw refusal;
+        if (item.subjectKey !== `${event!.feedRef}${REPRICE_SUBJECT_SUFFIX}`) throw badPayload();
+        if (event!.startTime.getTime() < now.getTime() + MIN_LEAD_MS) {
+          throw unprocessable(
+            'kickoff_too_close',
+            'The event starts too soon to change its prices by hand',
+          );
+        }
+        // The proposal is the book of the ratings it was priced from; if they moved, a
+        // newer proposal replaces it (the scraper refreshes the open item).
+        const rated = await getTeamRatings(tx, [event!.homeTeamId, event!.awayTeamId]);
+        let currentKey: string;
+        if (
+          payload.ratingsKey.startsWith(`${MARKET_PRICING_KEY_PREFIX}|`) ||
+          hasBoardPrices(payload.ratingsKey)
+        ) {
+          // A market proposal is current while it is the one the scraper last raised for the
+          // event (a newer proposal replaces it; applying or auto re-pricing clears it). So is
+          // a proposal with a competitor board's prices: the ratings alone cannot remake it.
+          const held = (await listEventPricing(tx, [event!.id])).get(event!.id)?.heldKey;
+          if (
+            held !== heldKeyOf(payload.ratingsKey, true) &&
+            held !== heldKeyOf(payload.ratingsKey, false)
+          ) {
+            throw conflict(
+              'proposal_stale',
+              'The bookmaker prices changed since this proposal was made',
+              { id },
+            );
+          }
+          currentKey = payload.ratingsKey;
+        } else {
+          currentKey = ratingsKey(
+            rated.get(event!.homeTeamId)?.ratings,
+            rated.get(event!.awayTeamId)?.ratings,
+          );
+          // A proposal capped at the best book price (rule O7) carries the cap in its key.
+          if (currentKey !== uncappedPricingKey(payload.ratingsKey)) {
+            throw conflict(
+              'proposal_stale',
+              'The team ratings changed since this proposal was made',
+              { id },
+            );
+          }
+          currentKey = payload.ratingsKey;
+        }
+        // Only prices change: the markets the upsert may touch must be exactly those of the
+        // proposal and the book must pass the sanity rules; the size of the move is what the
+        // trader is approving (O3), so it is not checked again.
+        const stored = await marketsWithSelections(tx, event!.id);
+        const updatable = stored.filter((m) => m.status === 'open' || m.status === 'suspended');
+        const frozen = new Set(stored.filter((m) => !updatable.includes(m)).map((m) => m.key));
+        const proposal: GateMarket[] = payload.proposal.map((m) => ({
+          type: m.type,
+          line: m.line,
+          selections: m.selections,
+        }));
+        const next = proposal.filter((m) => {
+          try {
+            return !frozen.has(anyMarketKey(m.type, m.line));
+          } catch {
+            return true; // checkReprice names it
+          }
+        });
+        const check = checkReprice(
+          updatable.map((m) => ({
+            type: m.type,
+            line: m.line,
+            selections: m.selections,
+          })),
+          next,
+        );
+        const blocking = check.ok
+          ? []
+          : check.issues.filter((issue) => issue.code !== 'price_move_too_large');
+        if (blocking.length > 0) {
+          throw unprocessable(
+            'proposal_not_applicable',
+            "The proposal does not fit the event's markets any more",
+            { issues: blocking.map((issue) => ({ ...issue })) },
+          );
+        }
+        const repriced = await upsertFixture(
+          tx,
+          {
+            feedProvider: event!.feedProvider,
+            feedRef: event!.feedRef,
+            sport: event!.sportId as SportCode,
+            competitionId: event!.competitionId,
+            homeTeamId: event!.homeTeamId,
+            awayTeamId: event!.awayTeamId,
+            startTime: event!.startTime,
+          },
+          next,
+          { now },
+        );
+        await recordEventPriced(tx, event!.id, currentKey, now);
+        await writeAudit(tx, {
+          actorType: 'admin',
+          actorId: actor.adminId,
+          action: 'scrape.fixture.repriced',
+          targetType: 'event',
+          targetId: event!.id,
+          metadata: {
+            feedRef: event!.feedRef,
+            via: 'staff',
+            reviewItemId: id,
+            ratingsKey: currentKey,
+            oddsChanged: repriced.oddsChanged,
+          },
+          ip: actor.ip ?? null,
+        });
+        messages.push(...repriced.messages);
+        resolution = {
+          decision: 'apply_reprice',
+          eventId: event!.id,
+          oddsChanged: repriced.oddsChanged,
+          by: actor.adminId,
+        };
+        break;
+      }
+    }
+
+    if (agent !== undefined) {
+      resolution = {
+        ...resolution,
+        via: 'agent',
+        agentKeyId: agent.keyId,
+        agentKeyName: agent.name,
+      };
+    }
+    const closed = await resolveReviewItem(tx, id, {
+      status,
+      resolution: JSON.stringify(resolution),
+      actor,
+      now,
+    });
+    return { item: closed, messages };
+  }).catch((error: unknown) => {
+    throw contractError(error);
   });
 }

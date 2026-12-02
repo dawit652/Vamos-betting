@@ -646,7 +646,7 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       robots: 'enforce',
       port: 4200,
       maxConcurrency: 4,
-      resultConfirmMinutes: 15,
+      resultConfirmMinutes: 5,
       minRatingMatches: 8,
       halfTimeMarkets: 'all',
       autoAlias: false,

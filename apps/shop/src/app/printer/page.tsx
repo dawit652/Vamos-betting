@@ -4,6 +4,7 @@ import { PrintSettingsForm } from '@/components/print-settings';
 import { useSession } from '@/components/session';
 import { receiptClass } from '@/lib/forms';
 import { formatDateTime } from '@/lib/format';
+import { printReceipt } from '@/lib/print';
 import { paperWidthLabel, TEXT } from '@/lib/text';
 
 /**
@@ -34,7 +35,7 @@ export default function PrinterPage() {
           type="button"
           className="primary"
           data-testid="print-test"
-          onClick={() => window.print()}
+          onClick={() => printReceipt()}
         >
           {TEXT.printTest}
         </button>

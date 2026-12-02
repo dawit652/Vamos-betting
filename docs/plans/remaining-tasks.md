@@ -1,7 +1,47 @@
-# Remaining tasks (read this first; updated 1 Dec 2026)
+# Remaining tasks (read this first; updated 2 Dec 2026)
 
-**Newest, 2 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
-`587e747e`):**
+**Newest, 2 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the
+server runs `b85ea0b4`). Handed over before the e2e run:** format, lint, typecheck, infra and all
+unit and integration tests pass; the e2e specs of the changed flows still have to run before the
+deploy (`bash e2e/scripts/stack.sh build`, `start`, `pnpm db:migrate`, then agent-mcp,
+agent-topups, guest-slip, redesign, shop-desk-cash, shop-owner, shop-payouts, shop-tickets and
+budget with `--trace off`).
+
+- **Results faster** (owner's choice): two agreeing sources settle after 5 minutes unchanged (was
+  15); a score only API-Football reports settles after 20 minutes unchanged with nothing against it
+  (never after extra time or penalties), where it used to wait 6 hours for a person. Rule R6a in
+  docs/scraper.md. The results already waiting in the review queue settle on their own after the
+  deploy when they meet the rule. If the server's env file sets `SCRAPER_RESULT_CONFIRM_MINUTES`,
+  remove the line (the default is now 5).
+- **One admin alone** (owner's choice): the admin who records an agent top-up may approve it, and
+  the admin who approves a withdrawal may claim and pay its manual payout. Migration 0089.
+- **MCP:** `admin_feed_review` and `admin_feed_review_item` read the whole review queue; the opt-in
+  scope `feed_write` (migration 0090, next free 0091) lets a new key dismiss items that move no
+  money, map names and add teams, as a dry run unless confirmed, audited, 60 an hour.
+  docs/deployment.md, "Letting Claude fix review items".
+- **Shop:** each ticket, receipt, payout slip and shift report prints on one page as long as itself,
+  with no margins (no browser "Nahubet" header or footer, no empty paper); the Amharic name ናሁቤት is
+  bold and large; the Dashboard shows counts, the in and out breakdown, Profit or Loss and
+  "Maximum liability".
+- **Site:** the betslip bar is always shown, with 0 before the first pick.
+- **CLAUDE.md** is shorter: the old "Where we are" history moved to docs/plans/history.md, with a
+  six-line resume card and resume rules.
+
+**2 Dec afternoon (first account, a read-only check of the live site with the AI agent key; nothing
+changed):**
+
+- `apifootball_pricing` was switched on at 14:51 Addis. Before that no price source fed the cups:
+  every The Odds API source is off although its key still has 19,408 of 20,000 credits.
+- Champions League: 3 of matchday 6's 18 games listed (Villarreal, Viking, LASK); API-Football
+  prices all 18 (9 bookmakers). Europa and Conference League: none listed. The server reads
+  API-Football fixtures 7 days ahead, so their 10 Dec games are created from 3 Dec; bookmakers had
+  not priced them yet.
+- Review queue: 1,113 open (fixture_missing 346, source_broken 203, result_unverified 144,
+  odds_approval 141, ratings_uncalibrated 94). API-Football Pro ends 13 Dec 2026.
+- Waiting for the owner: the scraper's `auto open run` log line and a query of the cups' events
+  (the commands are in the conversation) if the Champions League still shows 3 after an hour.
+
+**2 Dec (second account, `claude/happy-keller-i7cvrh`, deployed as `b85ea0b4`):**
 
 - **Lists:** Today and a chosen day list the top leagues first, one box per league, 30 a page.
   Upcoming lists the top leagues first. The Conference League is added to the Top leagues.

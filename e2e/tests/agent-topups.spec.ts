@@ -5,7 +5,7 @@ import { loginInBrowser } from '../support/staff';
 
 /**
  * The agent balance (docs/plans/agent-shops.md, phase 2): an admin records a top-up on the agent's
- * page; the admin cannot approve it (four eyes); a finance user approves it and the balance shows.
+ * page; the admin may approve it too (owner, 2 Dec 2026); a finance user approves it and the balance shows.
  */
 
 test.use({ actionTimeout: 20_000 });
@@ -49,8 +49,8 @@ test('an admin records a top-up, finance approves it, the balance grows', async 
     const row = admin.getByTestId('agent-topups').getByRole('row').nth(1);
     await expect(row).toContainText('requested');
     await expect(row).toContainText('ETB 5,000.00');
-    // The recorder sees no Approve button (four eyes).
-    await expect(row.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    // The recorder sees the Approve button too (owner, 2 Dec 2026).
+    await expect(row.getByRole('button', { name: 'Approve' })).toHaveCount(1);
     await expect(admin.getByTestId('agent-balance')).toContainText('ETB 0.00');
 
     // A finance user approves it.

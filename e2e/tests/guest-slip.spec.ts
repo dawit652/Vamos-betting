@@ -52,7 +52,7 @@ test('a visitor places a bet and gets a slip ID that keeps the stake', async ({ 
 
   // A new slip starts empty.
   await slip.getByTestId('guest-slip').getByRole('button', { name: 'New slip' }).click();
-  await expect(page.locator('button.slip-bar')).toBeHidden();
+  await expect(page.getByRole('button', { name: /^Betslip: 0 / })).toBeVisible();
 });
 
 test('Check coupon at the top of the betslip shows the slip ID awaiting payment', async ({

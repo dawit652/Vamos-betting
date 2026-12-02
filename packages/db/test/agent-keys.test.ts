@@ -84,6 +84,7 @@ describe('AI agent keys', () => {
       keyId: agentKey.id,
       name: 'Claude Code, laptop',
       scopes: ['site', 'admin'],
+      createdBy: adminId,
     });
     await authenticateAgentKey(handle.db, key, new Date(minutes(1).getTime() + 30_000));
     const used = (await listAgentKeys(handle.db, minutes(2))).find((k) => k.id === agentKey.id);
@@ -129,6 +130,8 @@ describe('AI agent keys', () => {
       [{ name: 'x'.repeat(61) }, 'invalid_name'],
       [{ scopes: [] }, 'invalid_scopes'],
       [{ scopes: ['site', 'write'] }, 'invalid_scopes'],
+      // The one writing scope reads what it decides through admin (owner, 2 Dec 2026).
+      [{ scopes: ['site', 'feed_write'] }, 'invalid_scopes'],
       [{ days: 0 }, 'invalid_expiry'],
       [{ days: 366 }, 'invalid_expiry'],
     ] as const) {
@@ -141,5 +144,24 @@ describe('AI agent keys', () => {
         revokeAgentKey(tx, { id: '00000000-0000-4000-8000-000000000000', adminId, now: NOW }),
       ),
     ).rejects.toBeInstanceOf(DomainError);
+  });
+
+  it('takes feed_write only with admin, and the database refuses it alone', async () => {
+    const { agentKey } = await handle.db.transaction((tx) =>
+      createAgentKey(tx, {
+        name: 'Claude fixes',
+        scopes: ['feed_write', 'admin'],
+        days: 30,
+        adminId,
+        now: NOW,
+      }),
+    );
+    expect(agentKey.scopes).toEqual(['admin', 'feed_write']);
+    await expect(
+      handle.db
+        .update(agentKeys)
+        .set({ scopes: ['feed_write'] })
+        .where(eq(agentKeys.id, agentKey.id)),
+    ).rejects.toThrow();
   });
 });

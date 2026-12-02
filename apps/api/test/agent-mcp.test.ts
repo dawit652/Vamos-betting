@@ -1,4 +1,6 @@
-import { createAgentKey, revokeAgentKey } from '@vamos/db';
+import { createAgentKey, openReviewItem, revokeAgentKey } from '@vamos/db';
+import { auditLog } from '@vamos/db/schema';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asStaff, seedStaff, staffLogin, type StaffSession } from './admin-helpers';
 import {
@@ -158,7 +160,7 @@ describe('the MCP protocol', () => {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'nahubet' },
     });
-    expect(result.instructions).toContain('read only');
+    expect(result.instructions).toContain('every tool reads, except admin_feed_review_resolve');
     const older = await mcp(fullKey, {
       jsonrpc: '2.0',
       id: 2,
@@ -192,6 +194,8 @@ describe('the MCP protocol', () => {
       'admin_feed_health',
       'admin_liabilities',
       'admin_money_waiting',
+      'admin_feed_review',
+      'admin_feed_review_item',
     ]);
     for (const t of tools) {
       expect(t.inputSchema.type, t.name).toBe('object');
@@ -436,5 +440,211 @@ describe('Back office → AI agent access', () => {
         })
       ).statusCode,
     ).toBe(403);
+  });
+});
+
+describe('the feed review queue: read with admin, decide with feed_write (owner, 2 Dec 2026)', () => {
+  let writeKey: string;
+  let supportKey: string;
+  const ids = { team: '', broken: '', missing: '', result: '' };
+
+  async function open(kind: Parameters<typeof openReviewItem>[1]['kind'], payload: object) {
+    const { item } = await ctx.deps.db.transaction((tx) =>
+      openReviewItem(tx, {
+        kind,
+        subjectKey: `agent-${kind}`,
+        severity: 'warning',
+        title: `Item ${kind}`,
+        payload: payload as Record<string, unknown>,
+        now: ctx.clock.now,
+      }),
+    );
+    return item.id;
+  }
+
+  beforeAll(async () => {
+    ids.team = await open('unknown_team', {
+      sport: 'football',
+      raw: 'Nova Gebeya FC',
+      competition: 'Cup',
+      sourceId: 'src-x',
+      suggestions: [],
+    });
+    ids.broken = await open('source_broken', { sourceId: 'src-x', reason: 'parse_yield' });
+    ids.missing = await open('fixture_missing', { eventId: null, gameId: '77' });
+    ids.result = await open('result_unverified', { eventId: null, score: { home: 1, away: 0 } });
+    writeKey = (
+      await createAgentKey(ctx.deps.db, {
+        name: 'Claude fixes',
+        scopes: ['admin', 'feed_write'],
+        days: 30,
+        adminId,
+        now: NOW,
+      })
+    ).key;
+    const support = await staffLogin(ctx, 'support');
+    supportKey = (
+      await createAgentKey(ctx.deps.db, {
+        name: 'Support helper',
+        scopes: ['admin', 'feed_write'],
+        days: 30,
+        adminId: support.id,
+        now: NOW,
+      })
+    ).key;
+  });
+
+  it('reads the open items with every field, by kind, and one item by id', async () => {
+    const all = await call(fullKey, 'admin_feed_review', {});
+    const items = (all.structuredContent as { items: Array<{ id: string; kind: string }> }).items;
+    expect(items.map((i) => i.kind).sort()).toEqual([
+      'fixture_missing',
+      'result_unverified',
+      'source_broken',
+      'unknown_team',
+    ]);
+    const teams = await call(fullKey, 'admin_feed_review', { kind: ['unknown_team'] });
+    expect(teams.structuredContent).toMatchObject({
+      items: [{ id: ids.team, status: 'open', payload: { raw: 'Nova Gebeya FC' } }],
+      nextCursor: null,
+    });
+    const one = await call(fullKey, 'admin_feed_review_item', { id: ids.result });
+    expect(one.structuredContent).toMatchObject({
+      item: { id: ids.result, kind: 'result_unverified' },
+    });
+    const none = await call(fullKey, 'admin_feed_review_item', {
+      id: '00000000-0000-4000-8000-000000000000',
+    });
+    expect(none.isError).toBe(true);
+    const badCursor = await call(fullKey, 'admin_feed_review', { cursor: 'nonsense' });
+    expect(badCursor.isError).toBe(true);
+  });
+
+  it('shows the deciding tool only to a feed_write key, marked as writing', async () => {
+    const list = async (key: string) =>
+      (await mcp(key, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json<Rpc<ToolsResult>>()
+        .result!.tools;
+    expect((await list(fullKey)).map((t) => t.name)).not.toContain('admin_feed_review_resolve');
+    const writeTools = await list(writeKey);
+    const resolve = writeTools.find((t) => t.name === 'admin_feed_review_resolve');
+    expect(resolve?.annotations).toMatchObject({ readOnlyHint: false });
+    expect(writeTools.find((t) => t.name === 'admin_feed_review')?.annotations).toMatchObject({
+      readOnlyHint: true,
+    });
+    const refused = await mcp(fullKey, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'admin_feed_review_resolve',
+        arguments: { id: ids.broken, decision: 'dismiss', note: 'x', confirm: true },
+      },
+    });
+    expect(refused.json<Rpc>().error?.message).toMatch(/Unknown tool/);
+  });
+
+  it('checks without writing unless confirmed, then decides as the key admin, audited with the key name', async () => {
+    const dry = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.broken,
+      decision: 'dismiss',
+      note: 'The source was switched off on purpose.',
+    });
+    expect(dry.structuredContent).toMatchObject({
+      dryRun: true,
+      wouldDecide: { id: ids.broken, kind: 'source_broken', decision: 'dismiss' },
+    });
+    const still = await call(fullKey, 'admin_feed_review_item', { id: ids.broken });
+    expect(still.structuredContent).toMatchObject({ item: { status: 'open' } });
+
+    const done = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.broken,
+      decision: 'dismiss',
+      note: 'The source was switched off on purpose.',
+      confirm: true,
+    });
+    expect(done.isError, JSON.stringify(done)).toBeFalsy();
+    expect(done.structuredContent).toMatchObject({
+      dryRun: false,
+      item: {
+        id: ids.broken,
+        status: 'dismissed',
+        resolvedBy: adminId,
+        resolution: { decision: 'dismiss', via: 'agent', agentKeyName: 'Claude fixes' },
+      },
+    });
+    const audits = await ctx.deps.db
+      .select()
+      .from(auditLog)
+      .where(
+        and(eq(auditLog.targetId, ids.broken), eq(auditLog.action, 'scrape.review.dismissed')),
+      );
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.actorId).toBe(adminId);
+    expect(JSON.stringify(audits[0]!.metadata)).toContain('Claude fixes');
+
+    const added = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.team,
+      decision: 'add_team',
+      name: { en: 'Nova Gebeya FC' },
+      shortName: 'NOVA',
+      confirm: true,
+    });
+    expect(added.isError, JSON.stringify(added)).toBeFalsy();
+    expect(added.structuredContent).toMatchObject({
+      item: { status: 'resolved', resolution: { decision: 'add_team', via: 'agent' } },
+    });
+  });
+
+  it('never decides results, prices or kickoffs, a decision a kind does not take, or a closed item', async () => {
+    const result = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.result,
+      decision: 'dismiss',
+      note: 'no',
+      confirm: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/decided by a person/);
+    const applyResult = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.result,
+      decision: 'apply_result',
+      confirm: true,
+    });
+    expect(applyResult.isError).toBe(true);
+    expect(applyResult.content[0]!.text).toMatch(/Invalid arguments/);
+    const wrongKind = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.missing,
+      decision: 'map_alias',
+      targetId: '00000000-0000-4000-8000-000000000000',
+      confirm: true,
+    });
+    expect(wrongKind.isError).toBe(true);
+    expect(wrongKind.content[0]!.text).toMatch(/does not take the decision map_alias/);
+    const closed = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.broken,
+      decision: 'dismiss',
+      note: 'again',
+      confirm: true,
+    });
+    expect(closed.isError).toBe(true);
+    expect(closed.content[0]!.text).toMatch(/already dismissed/);
+    const noNote = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.missing,
+      decision: 'dismiss',
+      confirm: true,
+    });
+    expect(noNote.isError).toBe(true);
+    const item = await call(fullKey, 'admin_feed_review_item', { id: ids.result });
+    expect(item.structuredContent).toMatchObject({ item: { status: 'open' } });
+  });
+
+  it('acts with the role of the admin who made the key: a support key decides nothing', async () => {
+    const refused = await call(supportKey, 'admin_feed_review_resolve', {
+      id: ids.missing,
+      decision: 'dismiss',
+      note: 'The match moved to another day.',
+      confirm: true,
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toMatch(/may not take this decision/);
   });
 });

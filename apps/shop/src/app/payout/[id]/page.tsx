@@ -10,6 +10,7 @@ import { describeError } from '@/lib/errors';
 import { formatDateTime, formatEtb } from '@/lib/format';
 import { receiptClass } from '@/lib/forms';
 import { normalizeTicketNumber } from '@/lib/payouts';
+import { printReceipt } from '@/lib/print';
 import { TEXT } from '@/lib/text';
 
 /**
@@ -43,7 +44,7 @@ function Slip() {
     if (ticket === null || !print || printed.current || ticket.payState !== 'paid') return;
     printed.current = true;
     // After the paint, so the dialog shows the slip.
-    const timer = setTimeout(() => window.print(), 100);
+    const timer = setTimeout(() => printReceipt(), 100);
     return () => clearTimeout(timer);
   }, [ticket, print]);
 
@@ -74,7 +75,7 @@ function Slip() {
               type="button"
               className="primary"
               data-testid="payout-print"
-              onClick={() => window.print()}
+              onClick={() => printReceipt()}
             >
               {TEXT.payoutSlipPrint}
             </button>{' '}
@@ -83,7 +84,10 @@ function Slip() {
         <Link href="/pay">{TEXT.navPay}</Link> · <Link href="/">{TEXT.ticketBack}</Link>
       </div>
       <div className={`${receiptClass(shop.receiptWidthMm)} ticket`} data-testid="payout-slip">
-        <div className="ticket-logo">Nahubet · ናሁቤት</div>
+        <div className="ticket-logo">
+          <span className="ticket-logo-am">ናሁቤት</span>
+          <span className="ticket-logo-en">NAHUBET</span>
+        </div>
         <div className="ticket-net">{TEXT.payoutSlipTitle}</div>
         <div>
           {TEXT.ticketShop}: {shop.label} · {shop.name}

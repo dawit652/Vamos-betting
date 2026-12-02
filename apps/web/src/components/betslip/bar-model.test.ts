@@ -21,10 +21,17 @@ const quote = (over: Partial<QuoteResponse> = {}): QuoteResponse => ({
 const base = { hydrated: true, count: 2, isOpen: false, quote: quote() };
 
 describe('miniBarView', () => {
-  it('is hidden before hydration, when empty and when the drawer is open', () => {
+  it('is hidden before hydration and when the drawer is open', () => {
     expect(miniBarView({ ...base, hydrated: false })).toBeNull();
-    expect(miniBarView({ ...base, count: 0 })).toBeNull();
     expect(miniBarView({ ...base, isOpen: true })).toBeNull();
+  });
+
+  it('shows 0 and placeholders for an empty slip', () => {
+    expect(miniBarView({ ...base, count: 0, quote: null })).toEqual({
+      count: 0,
+      totalOdds: BAR_PLACEHOLDER,
+      netPay: BAR_PLACEHOLDER,
+    });
   });
 
   it('formats odds and net pay from the quote strings', () => {

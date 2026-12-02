@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asStaff, seedStaff, staffLogin, type StaffSession } from './admin-helpers';
 import { createTestContext, type TestContext } from './helpers';
 
-/** The agent balance (docs/plans/agent-shops.md, phase 2): top-ups and take-backs, four eyes. */
+/** The agent balance (docs/plans/agent-shops.md, phase 2): top-ups and take-backs; one admin may decide their own (owner, 2 Dec 2026). */
 
 let ctx: TestContext;
 let admin: StaffSession;
@@ -45,7 +45,7 @@ async function newAgent(name: string) {
 }
 
 describe('agent top-ups', () => {
-  it('one admin records, another person approves; the balance shows on the agent pages', async () => {
+  it('the admin who records a top-up may approve it; the balance shows on the agent pages', async () => {
     const agent = await newAgent('Topup Route Agent');
     const recorded = await asStaff(ctx, admin, 'POST', `/admin/agents/${agent.id}/topups`, {
       direction: 'in',
@@ -57,26 +57,18 @@ describe('agent top-ups', () => {
     const { topup } = AgentTopupResponse.parse(recorded.json());
     expect(topup).toMatchObject({ status: 'requested', requestedByName: 'Demo Admin' });
 
-    const own = await asStaff(ctx, admin, 'POST', `/admin/agent-topups/${topup.id}/approve`, {});
-    expect(own.statusCode).toBe(409);
-    expect(code(own.body)).toBe('four_eyes');
     expect(
       (await asStaff(ctx, support, 'POST', `/admin/agent-topups/${topup.id}/approve`, {}))
         .statusCode,
     ).toBe(403);
-    const approved = await asStaff(
-      ctx,
-      finance,
-      'POST',
-      `/admin/agent-topups/${topup.id}/approve`,
-      {
-        note: 'cash counted',
-      },
-    );
+    // Owner, 2 Dec 2026: deciding your own top-up now succeeds.
+    const approved = await asStaff(ctx, admin, 'POST', `/admin/agent-topups/${topup.id}/approve`, {
+      note: 'cash counted',
+    });
     expect(approved.statusCode, approved.body).toBe(200);
     expect(AgentTopupResponse.parse(approved.json())).toMatchObject({
       changed: true,
-      topup: { status: 'approved', decidedByName: 'Demo Finance', decisionNote: 'cash counted' },
+      topup: { status: 'approved', decidedByName: 'Demo Admin', decisionNote: 'cash counted' },
     });
 
     const detail = AgentDetailResponse.parse(

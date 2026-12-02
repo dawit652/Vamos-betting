@@ -17,8 +17,8 @@ import { agents, agentTopups } from '../schema/retail';
  * An agent's balance (docs/plans/agent-shops.md, phase 2): what Nahubet owes the agent, prepaid
  * and never below zero (`agent:<id>:balance`, allowNegative false). Money comes in with a top-up
  * (the agent paid Nahubet in cash or by bank at HQ) and goes back with a take-back (closing, or
- * too much prepaid). Each is recorded by one admin and approved or rejected by another person
- * (four eyes); the approval posts in the same transaction:
+ * too much prepaid). Each is recorded by an admin and approved or rejected (owner, 2 Dec 2026:
+ * the same admin may do both); the approval posts in the same transaction:
  *
  * | Event              | Type              | Entries                                                  |
  * | ------------------ | ----------------- | -------------------------------------------------------- |
@@ -150,8 +150,9 @@ export async function recordAgentTopup(
 }
 
 /**
- * Approves or rejects a recorded top-up or take-back. Four eyes: 409 `four_eyes` for the person
- * who recorded it (the database refuses it too). The approval posts the balance (idempotency key
+ * Approves or rejects a recorded top-up or take-back. Owner, 2 Dec 2026 ("do not ask a second admin
+ * approval"): the person who recorded it may decide it too (it was 409 `four_eyes`; the database
+ * check went with migration 0089); the audit line names who decided. The approval posts the balance (idempotency key
  * `agent-topup:<id>`) with an outbox event; a take-back above the balance now is refused (409
  * `agent_balance_low`, nothing changes). The same decision again changes nothing; another one is
  * 409 `topup_already_decided`. Audited.
@@ -179,9 +180,6 @@ export async function decideAgentTopup(
     throw domainConflict('topup_already_decided', 'This was decided already.', {
       status: current.status,
     });
-  }
-  if (current.requestedBy === input.adminId) {
-    throw domainConflict('four_eyes', 'Another person must approve or reject what you recorded.');
   }
   let ledgerTransactionId: string | null = null;
   if (input.decision === 'approve') {

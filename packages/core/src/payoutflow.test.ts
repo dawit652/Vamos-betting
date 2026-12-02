@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { assessManualPayout, type ManualPayoutAction } from './payoutflow';
+import { assessManualPayout } from './payoutflow';
 import { AUTO_SETTLE_ACTOR } from './payoutproof';
 
 const base = { actor: 'op', approvedBy: 'admin', payingBy: null as string | null };
@@ -25,10 +25,10 @@ describe('assessManualPayout', () => {
     ).toEqual({ ok: true, next: 'paid' });
   });
 
-  it('refuses the approver as the payer', () => {
+  it('lets the approver claim and pay it alone (owner, 2 Dec 2026)', () => {
     expect(
       assessManualPayout({ ...base, status: 'approved', action: 'claim', actor: 'admin' }),
-    ).toEqual({ ok: false, reason: 'approver_cannot_pay' });
+    ).toEqual({ ok: true, next: 'processing' });
     expect(
       assessManualPayout({
         ...base,
@@ -37,7 +37,7 @@ describe('assessManualPayout', () => {
         actor: 'admin',
         payingBy: 'admin',
       }),
-    ).toEqual({ ok: false, reason: 'approver_cannot_pay' });
+    ).toEqual({ ok: true, next: 'paid' });
   });
 
   it('lets only the claimer settle, release or fail a claimed payout', () => {
@@ -74,15 +74,25 @@ describe('assessManualPayout', () => {
     ).toBe(true);
   });
 
-  it('never lets one person approve and pay', () => {
-    const actions: ManualPayoutAction[] = ['claim', 'settle'];
+  it('lets one person approve, claim and pay (owner, 2 Dec 2026: one admin alone)', () => {
     fc.assert(
       fc.property(
-        fc.string(),
-        fc.constantFrom(...actions),
-        fc.constantFrom('approved', 'processing'),
-        (actor, action, status) =>
-          !assessManualPayout({ status, action, actor, approvedBy: actor, payingBy: actor }).ok,
+        fc.string().filter((actor) => !actor.startsWith('system:')),
+        (actor) =>
+          assessManualPayout({
+            status: 'approved',
+            action: 'claim',
+            actor,
+            approvedBy: actor,
+            payingBy: null,
+          }).ok &&
+          assessManualPayout({
+            status: 'processing',
+            action: 'settle',
+            actor,
+            approvedBy: actor,
+            payingBy: actor,
+          }).ok,
       ),
     );
   });
@@ -102,9 +112,7 @@ describe('assessManualPayout', () => {
             approvedBy,
             payingBy,
           });
-          return (
-            !verdict.ok || (status === 'processing' && payingBy === actor && approvedBy !== actor)
-          );
+          return !verdict.ok || (status === 'processing' && payingBy === actor);
         },
       ),
     );
@@ -164,13 +172,11 @@ describe('assessManualPayout: auto_settle and the human settle', () => {
       ok: false,
       reason: 'wrong_status',
     });
-    expect(assessManualPayout({ ...auto, payingBy: 'admin' })).toEqual({
-      ok: false,
-      reason: 'approver_cannot_pay',
-    });
+    // The approver's own claim settles too (one admin alone).
+    expect(assessManualPayout({ ...auto, payingBy: 'admin' })).toEqual({ ok: true, next: 'paid' });
     expect(assessManualPayout({ ...auto, approvedBy: AUTO_SETTLE_ACTOR })).toEqual({
       ok: false,
-      reason: 'approver_cannot_pay',
+      reason: 'not_a_person',
     });
     for (const payingBy of ['system:auto', AUTO_SETTLE_ACTOR]) {
       expect(assessManualPayout({ ...auto, payingBy }), payingBy).toEqual({

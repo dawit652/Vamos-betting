@@ -3,6 +3,8 @@ import {
   KICKOFF_TOLERANCE_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_MATCH_DURATION_MS,
+  SINGLE_SOURCE_CONFIRM_MS,
+  SINGLE_SOURCE_RESULT_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -13,12 +15,14 @@ import type {
   Score,
 } from '../types';
 import {
+  type ConsensusVoice,
   scoreContradicts,
   countIndependent,
   effectiveConfirmMs,
   fullTimeKey,
   halfTimeKey,
   stableSinceMs,
+  upstreamKey,
   upstreamsOf,
 } from './confirmation';
 import {
@@ -69,7 +73,15 @@ import {
  * - a result is applied without a person only when the policy has `autoResults`
  *   on AND is `enabled` (switching a competition off is the kill switch, S4) AND is
  *   not an `extraTime` competition; otherwise the agreed score goes to a person
- *   as `result_ready`.
+ *   as `result_ready`;
+ * - R6a (owner's decision, 2 Dec 2026): a final score from ONE upstream is applied
+ *   without a person only when that upstream may decide alone
+ *   (SINGLE_SOURCE_RESULT_UPSTREAMS: API-Football), the policy is automatic as above,
+ *   there is no finding at all, every finished observation is in regular time (an
+ *   API-Football FT; extra time and penalties come with an unknown basis, R10), the
+ *   half time is there when the event needs it, and every observation of the fixture
+ *   has stood SINGLE_SOURCE_CONFIRM_MS (never less than the R4 wait, so one source is
+ *   never quicker than two). Anything else keeps R6: the waiting time, then a person.
  */
 
 /** R9: the event's exposure, copied into review items that ask for a result decision. */
@@ -309,6 +321,12 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   const agreed = agreedScore(voters, needsHalfTime);
   const halfTimeReady = !needsHalfTime || (agreed !== null && agreed.htHome !== null);
 
+  // R5: automatic only with auto_results, the policy switched on (the kill switch, S4),
+  // no extra-time competition (a wrongly configured source could pass an extra-time
+  // score off as regular time) and no basis doubt (R10).
+  const automatic =
+    policy.autoResults === true && policy.enabled === true && policy.extraTime !== true;
+
   if (independent >= MIN_INDEPENDENT_SOURCES && agreed !== null && halfTimeReady) {
     // R4: every observation of the fixture unchanged for the delay.
     const latestChangeMs = Math.max(...mine.map(stableSinceMs));
@@ -318,11 +336,6 @@ export function decideResult(input: ResultGateInput): ResultDecision {
     }
     const upstreams = upstreamsOf(voices);
     const sources = sortedUnique(voters.map((o) => o.obs.sourceId));
-    // R5: automatic only with auto_results, the policy switched on (the kill switch, S4),
-    // no extra-time competition (a wrongly configured source could pass an extra-time
-    // score off as regular time) and no basis doubt (R10).
-    const automatic =
-      policy.autoResults === true && policy.enabled === true && policy.extraTime !== true;
     if (automatic && findings.length === 0) {
       return {
         action: 'apply',
@@ -352,6 +365,32 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   }
 
   if (regular.length > 0) {
+    // R6a: one upstream that may decide alone, with nothing against it (see the header).
+    const alone = soleTrustedUpstream(voices);
+    if (
+      alone !== null &&
+      automatic &&
+      findings.length === 0 &&
+      nonRegular.length === 0 &&
+      agreed !== null &&
+      halfTimeReady
+    ) {
+      const standMs = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirmMs);
+      const standsAtMs = Math.max(...mine.map(stableSinceMs)) + standMs;
+      if (standsAtMs > nowMs) {
+        return { action: 'wait', until: new Date(standsAtMs), reason: 'single_source' };
+      }
+      return {
+        action: 'apply',
+        eventId: event.eventId,
+        feedRef: event.feedRef,
+        status: 'finished',
+        score: agreed,
+        upstreams: [alone],
+        sources: sortedUnique(voters.map((o) => o.obs.sourceId)),
+        confirmMs: standMs,
+      };
+    }
     // R6: one upstream (or no usable half time) after the waiting time goes to a person.
     const unverifiedAtMs = earliestEndMs + UNVERIFIED_AFTER_MS;
     const reason: ResultWaitReason = halfTimeReady ? 'single_source' : 'half_time_missing';
@@ -464,4 +503,16 @@ function exposureJson(exposure: ResultExposure | null): GateJson {
   if (!Number.isSafeInteger(openBets) || openBets < 0) return null;
   if (typeof totalStake !== 'bigint' || totalStake < 0n) return null;
   return { openBets, totalStake: totalStake.toString() };
+}
+
+/**
+ * R6a: the one upstream behind every vote when it may decide alone (normalised), else null: no
+ * votes, votes from two or more independent upstreams, or an upstream not on the list.
+ */
+function soleTrustedUpstream(voices: readonly ConsensusVoice[]): string | null {
+  if (voices.length === 0 || countIndependent(voices) !== 1) return null;
+  const keys = new Set(voices.map((v) => upstreamKey(v.upstream)));
+  if (keys.size !== 1) return null;
+  const [key] = [...keys];
+  return key !== undefined && SINGLE_SOURCE_RESULT_UPSTREAMS.has(key) ? key : null;
 }

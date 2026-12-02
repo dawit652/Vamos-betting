@@ -6,7 +6,7 @@ accounts. The collection handset (a company Android phone holding the collection
 number) forwards each confirmation SMS to `POST /payments/webhooks/sms`. We parse it, match it to the open
 deposit by that exact amount and credit the player, in one database transaction with its ledger posting and
 outbox events. Withdrawals on this rail are **manual payouts**: staff send the money by hand from a
-collection account, under four eyes.
+collection account (owner, 2 Dec 2026: the admin who approved a withdrawal may also claim and pay it).
 
 What makes a credit safe, and what you check when something looks wrong:
 
@@ -229,12 +229,12 @@ release or fail it, so two operators never both send it. The worker never touche
 1. Manual payouts → **Claim next 10** takes the oldest approved payouts nobody holds
    (`POST /admin/manual-payouts/claim-batch`, `{limit?: 1..20, ids?: up to 20 uuids}`; permission
    `payouts.settle_manual`). Each payout is claimed on its own through the single claim, with the same rules
-   and audit line, so a refused one never blocks the others and the four-eyes rule holds per payout. Without
-   ids the batch skips the payouts you approved yourself (you could never claim them) and goes on past any
+   and audit line, so a refused one never blocks the others. The batch also takes the payouts you approved
+   yourself (owner, 2 Dec 2026) and goes on past any
    it has to refuse until it has claimed the number asked for, looking at up to five times as many; the
    answer lists each refusal with the single claim's code (`aml_review_pending` while compliance holds the
-   player, `manual_payout_wrong_status` when another operator was quicker; asked for by id, your own
-   approval gives `manual_payout_approver_cannot_pay`). Two operators claiming at once never get the same
+   player, `manual_payout_wrong_status` when another operator was quicker; only the operator who claimed a payout
+   settles, releases or fails it: `manual_payout_claimed_by_someone_else`). Two operators claiming at once never get the same
    payout, and each gets work. **Claim** on a row still claims just that one.
 2. **Your pick list** (top of the page, one column on a phone) shows what you hold, grouped by institution,
    oldest first: the destination (number, or account and holder name for a bank) and the exact amount, with

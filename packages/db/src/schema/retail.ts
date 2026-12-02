@@ -97,9 +97,10 @@ export const agentTopupMethod = pgEnum('agent_topup_method', ['cash', 'bank']);
 export const agentTopupStatus = pgEnum('agent_topup_status', ['requested', 'approved', 'rejected']);
 
 /**
- * Money between an agent and Nahubet (docs/plans/agent-shops.md, phase 2): recorded by one admin,
- * approved or rejected by another person (four eyes). The approval posts the agent's balance in
- * the same transaction; a rejection posts nothing.
+ * Money between an agent and Nahubet (docs/plans/agent-shops.md, phase 2): recorded by an admin,
+ * approved or rejected by an admin (owner, 2 Dec 2026: the same one may do both; the four-eyes
+ * check went with migration 0089). The approval posts the agent's balance in the same
+ * transaction; a rejection posts nothing.
  */
 export const agentTopups = pgTable(
   'agent_topups',
@@ -137,10 +138,6 @@ export const agentTopups = pgTable(
     check(
       'agent_topups_bank_reference',
       sql`(${t.method} = 'bank') = (${t.bankReference} IS NOT NULL)`,
-    ),
-    check(
-      'agent_topups_four_eyes',
-      sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.requestedBy}`,
     ),
     check(
       'agent_topups_decided',

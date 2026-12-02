@@ -497,7 +497,7 @@ describe('payout accounts and manual withdrawals', () => {
     expect(PayoutAccountView.parse(confirmed.json()).verified).toBe(true);
   });
 
-  it('pays a manual withdrawal under four eyes', async () => {
+  it('lets the approving admin claim and pay a manual withdrawal', async () => {
     // Money in through the simulator.
     const deposit = await openSmsDeposit(player, 900_000n);
     await simulate(player, deposit.id);
@@ -547,13 +547,6 @@ describe('payout accounts and manual withdrawals', () => {
     );
     expect(queue.items.map((w) => w.id)).toContain(withdrawal.id);
 
-    const approverClaims = await asStaff(
-      ctx,
-      finance,
-      'POST',
-      `/admin/manual-payouts/${withdrawal.id}/claim`,
-    );
-    expect(apiError(approverClaims).code).toBe('manual_payout_approver_cannot_pay');
     const providerSettle = await asStaff(
       ctx,
       admin,
@@ -567,12 +560,15 @@ describe('payout accounts and manual withdrawals', () => {
 
     const claimed = await asStaff(
       ctx,
-      admin,
+      finance,
       'POST',
       `/admin/manual-payouts/${withdrawal.id}/claim`,
     );
-    expect(StaffWithdrawalChangeResponse.parse(claimed.json()).withdrawal.payingBy).toBe(admin.id);
+    expect(StaffWithdrawalChangeResponse.parse(claimed.json()).withdrawal.payingBy).toBe(
+      finance.id,
+    );
 
+    // Owner, 2 Dec 2026: finance approved it and claims and pays it too.
     // The operator's handset forwards the outgoing confirmation: proposed as the proof.
     const outgoing = await ctx.app.inject({
       method: 'POST',
@@ -585,7 +581,7 @@ describe('payout accounts and manual withdrawals', () => {
     expect(proposed.proposedSms).not.toBeNull();
     const settled = await asStaff(
       ctx,
-      admin,
+      finance,
       'POST',
       `/admin/manual-payouts/${withdrawal.id}/settle`,
       {
@@ -594,7 +590,7 @@ describe('payout accounts and manual withdrawals', () => {
     );
     expect(settled.statusCode).toBe(200);
     const paid = StaffWithdrawalChangeResponse.parse(settled.json()).withdrawal;
-    expect(paid).toMatchObject({ status: 'paid', settledBy: admin.id });
+    expect(paid).toMatchObject({ status: 'paid', settledBy: finance.id });
 
     const mine = WithdrawalView.parse(
       (
@@ -809,14 +805,14 @@ describe('POST /admin/manual-payouts/claim-batch', () => {
     expect(body.results.every((r) => !r.claimed && r.reason === 'not_found')).toBe(true);
   });
 
-  it('claims for the signed-in operator and never tries what they approved', async () => {
-    // Asked for by id, the admin's own approval is refused with the four-eyes code.
+  it("claims for the signed-in operator, the operator's own approval included", async () => {
+    // Asked for by id, the admin's own approval is claimed like any other.
     const own = await asStaff(ctx, admin, 'POST', URL, { ids: [payoutIds[2]] });
     expect(ClaimManualPayoutBatchResponse.parse(own.json()).results).toEqual([
-      { payoutId: payoutIds[2], claimed: false, reason: 'manual_payout_approver_cannot_pay' },
+      { payoutId: payoutIds[2], claimed: true },
     ]);
 
-    // Without ids the batch skips it and takes the others.
+    // Without ids the batch takes the others.
     const response = await asStaff(ctx, admin, 'POST', URL, { limit: 20 });
     expect(response.statusCode).toBe(200);
     const { results } = ClaimManualPayoutBatchResponse.parse(response.json());
@@ -834,12 +830,11 @@ describe('POST /admin/manual-payouts/claim-batch', () => {
     );
     expect(claimed).toMatchObject({ status: 'processing', payingBy: admin.id });
 
-    // The other operator takes what is left (the one the admin approved), and the default limit is 10.
+    // The other operator finds nothing of ours left, and the default limit is 10.
     const second = await asStaff(ctx, finance, 'POST', URL);
     expect(second.statusCode).toBe(200);
     const taken = ClaimManualPayoutBatchResponse.parse(second.json()).results;
-    expect(taken.find((r) => r.payoutId === payoutIds[2])?.claimed).toBe(true);
-    expect(taken.some((r) => r.payoutId === payoutIds[0])).toBe(false);
+    expect(taken.some((r) => payoutIds.includes(r.payoutId))).toBe(false);
   });
 
   it('refuses a payout someone already claimed, by id, with the single claim code', async () => {
