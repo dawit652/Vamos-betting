@@ -50,8 +50,10 @@ test('a visitor places a bet and gets a slip ID that keeps the stake', async ({ 
   expect(res.ok()).toBe(true);
   expect(((await res.json()) as { stake: string | null }).stake).toBe('5000');
 
-  // A new slip starts empty.
+  // A new slip starts empty; once the drawer is closed the bar stays, showing 0.
   await slip.getByTestId('guest-slip').getByRole('button', { name: 'New slip' }).click();
+  await expect(page.getByRole('button', { name: /^Betslip: 0 / })).toBeHidden();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click();
   await expect(page.getByRole('button', { name: /^Betslip: 0 / })).toBeVisible();
 });
 

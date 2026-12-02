@@ -1,11 +1,7 @@
 # Remaining tasks (read this first; updated 2 Dec 2026)
 
 **Newest, 2 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the
-server runs `b85ea0b4`). Handed over before the e2e run:** format, lint, typecheck, infra and all
-unit and integration tests pass; the e2e specs of the changed flows still have to run before the
-deploy (`bash e2e/scripts/stack.sh build`, `start`, `pnpm db:migrate`, then agent-mcp,
-agent-topups, guest-slip, redesign, shop-desk-cash, shop-owner, shop-payouts, shop-tickets and
-budget with `--trace off`).
+server runs `b85ea0b4`). All checks pass, including the e2e of the changed flows (21 specs).**
 
 - **Results faster** (owner's choice): two agreeing sources settle after 5 minutes unchanged (was
   15); a score only API-Football reports settles after 20 minutes unchanged with nothing against it

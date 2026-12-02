@@ -43,13 +43,12 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 2 Dec evening, second
-   account, `claude/happy-keller-i7cvrh`, pushed, not deployed (server `b85ea0b4`): results faster
-   (R6a), one admin alone (migration 0089), MCP review tools + opt-in `feed_write` (0090; next free
-   0091), one-page shop print, Amharic name, dashboard lines, betslip bar always shown; unit and
-   integration checks green. **Next (half done): the e2e run**, before the deploy: stack build,
-   `pnpm db:migrate`, then specs agent-mcp, agent-topups, guest-slip, redesign, shop-desk-cash,
-   shop-owner, shop-payouts, shop-tickets, budget. **Owner:** deploy; league setup script; a new key
-   with "Feed review: decide". Open: fixtures 30 days ahead? History: `docs/plans/history.md`.
+   account, `claude/happy-keller-i7cvrh`, pushed and fully checked (unit, integration and the e2e
+   of the changed flows), not deployed (server `b85ea0b4`): results faster (R6a), one admin alone
+   (migration 0089), MCP review tools + opt-in `feed_write` (0090; next free 0091), one-page shop
+   print, Amharic name, dashboard lines, betslip bar always shown. **Owner:** deploy; league setup
+   script; print a test ticket; a new key with "Feed review: decide" if wanted. Open: fixtures 30
+   days ahead? History: `docs/plans/history.md`.
 
 ## Overview
 
