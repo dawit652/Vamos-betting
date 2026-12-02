@@ -317,3 +317,24 @@ test.describe('on a wide screen', () => {
     ).toBeVisible();
   });
 });
+
+test('Today shows each league once, and a slip leg opens its match, whose Back returns (owner, 2 Dec 2026)', async ({
+  page,
+}) => {
+  await page.goto('/?tab=today');
+  // One card per league: the same "Country · League" never appears twice on a page.
+  const leagues = (
+    await page.locator('main details:not(.rail-panel) > summary').allInnerTexts()
+  ).map((text) => text.replace(/\s*\d+\s*$/, '').trim());
+  expect(new Set(leagues).size).toBe(leagues.length);
+
+  await page.goto('/?tab=upcoming');
+  await pick(firstOpenOdds(page));
+  await page.locator('button.slip-bar').click();
+  const drawer = page.getByRole('dialog', { name: 'Betslip' });
+  await drawer.getByTestId('slip-leg-link').first().click();
+  await page.waitForURL(/\/event\//);
+  await expect(page.getByRole('dialog', { name: 'Betslip' })).toHaveCount(0);
+  await page.getByTestId('back-button').click();
+  await page.waitForURL(/[?&]tab=upcoming/);
+});

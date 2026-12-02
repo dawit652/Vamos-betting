@@ -262,6 +262,10 @@ describe('shop tickets through the shop app', () => {
       stake: '10000',
       soldAt: null,
     });
+    // Each pick with its match's result (owner, 2 Dec 2026): not started yet, so pending.
+    expect(BookingCodeStatusResponse.parse(before.json()).legs).toEqual([
+      expect.objectContaining({ result: 'pending', score: null, oddsMilli: 1850 }),
+    ]);
 
     const sold = await asDesk(desk, 'POST', '/shop/desk/tickets', {
       shiftId: desk.shiftId,
@@ -277,11 +281,13 @@ describe('shop tickets through the shop app', () => {
     const body: unknown = after.json();
     expect(BookingCodeStatusResponse.parse(body)).toMatchObject({ code, state: 'sold' });
     expect(BookingCodeStatusResponse.parse(body).soldAt).not.toBeNull();
-    // A slip ID can be guessed: the answer never names the ticket, its shop or its result.
+    // A slip ID can be guessed: the answer never names the ticket, its shop or what it pays (the
+    // picks' match results are public, as the slip itself is).
     expect(Object.keys(body as object).sort()).toEqual([
       'code',
       'createdAt',
       'expiresAt',
+      'legs',
       'soldAt',
       'stake',
       'state',
@@ -510,6 +516,14 @@ describe('shop tickets through the shop app', () => {
     });
     expect(publicCheck.body).not.toContain(smallCode);
     expect(publicCheck.headers['cache-control']).toBe('no-store');
+    // Each match marked (owner, 2 Dec 2026): the home win, 2-0.
+    expect(PublicTicketStatusResponse.parse(publicCheck.json()).legs).toEqual([
+      expect.objectContaining({
+        eventId: match.eventId,
+        result: 'won',
+        score: { home: 2, away: 0 },
+      }),
+    ]);
     expect((await ctx.app.inject({ method: 'GET', url: '/tickets/ZZZZ2222' })).statusCode).toBe(
       404,
     );

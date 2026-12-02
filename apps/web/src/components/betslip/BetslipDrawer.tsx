@@ -379,7 +379,15 @@ function SlipBody({ onPlaced }: { onPlaced: (placed: Placed) => void }) {
                 reason !== undefined ? 'bg-page text-muted' : ''
               }`}
             >
-              <div className="min-w-0 flex-1">
+              {/* A leg opens its match's markets (owner, 2 Dec 2026: "when the matches are
+                  tapped, they should go into their options"). */}
+              <Link
+                href={routes.event(leg.eventId)}
+                prefetch={false}
+                onClick={slip.close}
+                className="min-w-0 flex-1"
+                data-testid="slip-leg-link"
+              >
                 <p className="flex items-center gap-1 font-semibold">
                   {leg.live ? (
                     <span className="rounded-full bg-live px-1.5 text-xxs font-bold text-white">
@@ -401,7 +409,7 @@ function SlipBody({ onPlaced }: { onPlaced: (placed: Placed) => void }) {
                     {t(`sportsbook.betslip.unavailable.${reason}`)}
                   </p>
                 ) : null}
-              </div>
+              </Link>
               <div className="flex flex-none flex-col items-end">
                 <span
                   className={`font-bold tabular-nums ${

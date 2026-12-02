@@ -94,6 +94,8 @@ export interface PublicTicketStatus {
   shopName: string;
   soldAt: Date;
   paidAt: Date | null;
+  /** The ticket's legs in slip order, each with its state (Check coupon, owner 2 Dec 2026). */
+  legs: Array<{ selectionId: string; oddsMilli: number; state: 'open' | 'won' | 'lost' | 'void' }>;
 }
 
 /**
@@ -109,6 +111,15 @@ export async function publicTicketStatus(
   if (found === null) return null;
   const shop = await getShop(exec, found.ticket.shopId);
   if (shop === null) return null;
+  const legs = await exec
+    .select({
+      selectionId: betLegs.selectionId,
+      oddsMilli: betLegs.oddsMilli,
+      state: betLegs.state,
+    })
+    .from(betLegs)
+    .where(eq(betLegs.betId, found.ticket.betId))
+    .orderBy(betLegs.position);
   return {
     number: found.number,
     state: found.state,
@@ -117,6 +128,7 @@ export async function publicTicketStatus(
     shopName: shop.name,
     soldAt: found.ticket.soldAt,
     paidAt: found.ticket.paidAt,
+    legs,
   };
 }
 

@@ -157,6 +157,8 @@ describe('booking codes', () => {
       createdAt: slip.createdAt,
       expiresAt: slip.expiresAt,
       soldAt: null,
+      // Its picks, for Check coupon's per-match results (owner, 2 Dec 2026).
+      selectionIds: [a.away],
     });
     const later = new Date(now.getTime() + BOOKING_CODE_TTL_MS);
     expect(await bookingCodeStatus(handle.db, slip.code, later)).toMatchObject({

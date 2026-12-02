@@ -1,14 +1,20 @@
 'use client';
 
-import type { BookingCodeStatusResponse, PublicTicketStatusResponse } from '@vamos/contracts';
-import { formatBookingCode } from '@vamos/core';
+import type {
+  BookingCodeStatusResponse,
+  CouponLegView,
+  PublicTicketStatusResponse,
+} from '@vamos/contracts';
+import { couponResult, formatBookingCode, formatOdds } from '@vamos/core';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocale, useT } from '@/i18n/client';
 import { bettingApi } from '@/lib/api/betting';
 import { isApiClientError } from '@/lib/api/errors';
 import { ticketsApi } from '@/lib/api/tickets';
 import { parseCoupon } from '@/lib/coupon';
+import { TONE_CLASS, type Tone } from '@/components/account/bets';
 import { formatDayMonth, formatMoney, formatTime } from '@/lib/format';
+import { localName } from '@/lib/localized';
 
 type Result =
   | { kind: 'ticket'; status: PublicTicketStatusResponse }
@@ -114,9 +120,66 @@ export function TicketCheck({ initial = '' }: { initial?: string }) {
               {t('common.ticketCheck.slipStake', { amount: formatMoney(result.status.stake) })}
             </p>
           )}
+          {result.status.legs !== undefined && result.status.legs.length > 0 && (
+            <p className="font-semibold" data-testid="ticket-check-overall">
+              {t(
+                `common.ticketCheck.overall.${couponResult(result.status.legs.map((leg) => leg.result))}`,
+              )}
+            </p>
+          )}
         </section>
       )}
+      {result !== null && result.status.legs !== undefined && result.status.legs.length > 0 && (
+        <CouponLegs legs={result.status.legs} />
+      )}
     </div>
+  );
+}
+
+const RESULT_TONE: Readonly<Record<CouponLegView['result'], Tone>> = {
+  won: 'positive',
+  lost: 'negative',
+  void: 'muted',
+  live: 'neutral',
+  pending: 'pending',
+  awaiting: 'pending',
+};
+
+/** Each match of the coupon and how it stands (owner, 2 Dec 2026): marked, or pending. */
+function CouponLegs({ legs }: { legs: readonly CouponLegView[] }) {
+  const t = useT();
+  const locale = useLocale();
+  return (
+    <section className="card space-y-2" data-testid="ticket-check-legs">
+      <h2 className="font-bold">{t('common.ticketCheck.picks')}</h2>
+      <ul className="divide-y divide-line">
+        {legs.map((leg, index) => (
+          <li key={`${leg.eventId}-${index}`} className="py-2" data-testid="ticket-check-leg">
+            <div className="flex items-start justify-between gap-2">
+              <span className="font-semibold">
+                {localName(leg.homeTeam, locale)} v {localName(leg.awayTeam, locale)}
+                {leg.score === null ? '' : ` ${leg.score.home}-${leg.score.away}`}
+              </span>
+              <span
+                className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-xxs font-bold uppercase ${TONE_CLASS[RESULT_TONE[leg.result]]}`}
+                data-testid="ticket-check-leg-result"
+                data-result={leg.result}
+              >
+                {t(`common.ticketCheck.results.${leg.result}`)}
+              </span>
+            </div>
+            <p className="text-xs text-muted">
+              {localName(leg.competitionName, locale)} · {formatDayMonth(leg.startTime)}{' '}
+              {formatTime(leg.startTime, locale)}
+            </p>
+            <p className="text-sm">
+              {localName(leg.marketName, locale)}: {localName(leg.selectionName, locale)} ·{' '}
+              {formatOdds(leg.oddsMilli)}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

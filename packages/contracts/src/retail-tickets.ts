@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BetStatusSchema,
   BetView,
+  CouponLegView,
   OddsChangePolicySchema,
   PlaceBetRequest,
   QuoteRequest,
@@ -286,5 +287,7 @@ export const PublicTicketStatusResponse = z.object({
   shop: z.object({ label: z.string(), name: z.string() }),
   soldAt: IsoDateTime,
   paidAt: IsoDateTime.nullable(),
+  /** The ticket's matches, each with its result (owner, 2 Dec 2026). */
+  legs: z.array(CouponLegView).optional(),
 });
 export type PublicTicketStatusResponse = z.infer<typeof PublicTicketStatusResponse>;

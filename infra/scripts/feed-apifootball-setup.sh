@@ -4,7 +4,8 @@
 # and left the Today and Upcoming lists; docs/plans/feed-gaps-2026-11-23.md, E1 and E2):
 #   - the fixtures and results of our leagues (docs/scraper-plan/data/source-apifootball-ours.json:
 #     Premier League to Süper Lig, the Champions, Europa and Conference Leagues, Belgium, Switzerland
-#     and the rest; yesterday to 7 days ahead);
+#     and the rest; yesterday to 10 days ahead, so the next European matchday is listed a week
+#     before; owner, 2 Dec 2026);
 #   - the pre-match odds of each league (docs/scraper-plan/data/apifootball-odds/*.json, 24 files).
 # A source is saved switched off: press Enable on each in Back office → Feed, then switch on "Use
 # API-Football prices" there. Running it again only updates the sources (their switch stays).

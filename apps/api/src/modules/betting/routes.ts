@@ -17,11 +17,13 @@ import {
 } from '@vamos/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { clientAddressKey } from '../../lib/client-address';
-import { bookingCodeStatus, publicTicketStatus } from '@vamos/db';
+import { couponLegResult } from '@vamos/core';
+import { bookingCodeStatus, loadSelectionSnapshots, publicTicketStatus } from '@vamos/db';
 import { notFound, parseInput } from '../../lib/errors';
 import { IDEMPOTENT_REPLAYED_HEADER, readIdempotencyKey } from '../../lib/idempotency';
 import { requireUser } from '../../plugins/session';
 import { wire } from '../admin/common';
+import { couponLegView } from './views';
 import {
   cashOutPlayerBet,
   createSlipBookingCode,
@@ -235,6 +237,26 @@ export default async function bettingRoutes(app: FastifyInstance): Promise<void>
       const status = await publicTicketStatus(deps.db, request.params.number);
       if (status === null) throw notFound('Ticket');
       noStore(reply);
+      // Each match with its result: won, lost, void, live, pending or awaiting (owner, 2 Dec 2026).
+      const now = deps.clock();
+      const snapshots = await loadSelectionSnapshots(
+        deps.db,
+        status.legs.map((leg) => leg.selectionId),
+      );
+      const legs = status.legs.flatMap((leg) => {
+        const selection = snapshots.get(leg.selectionId.toLowerCase());
+        if (selection === undefined) return [];
+        const result = couponLegResult(
+          {
+            legState: leg.state,
+            selectionResult: selection.result,
+            eventStatus: selection.eventStatus,
+            startTime: selection.startTime,
+          },
+          now,
+        );
+        return [couponLegView(selection, leg.oddsMilli, result)];
+      });
       return wire(PublicTicketStatusResponse, {
         number: status.number,
         state: status.state,
@@ -242,6 +264,7 @@ export default async function bettingRoutes(app: FastifyInstance): Promise<void>
         shop: { label: status.shopLabel, name: status.shopName },
         soldAt: status.soldAt,
         paidAt: status.paidAt,
+        legs,
       });
     },
   );
@@ -254,9 +277,26 @@ export default async function bettingRoutes(app: FastifyInstance): Promise<void>
     '/booking-codes/:code/status',
     { config: perClient('booking-code-status', BETTING_RATE_LIMITS.bookingCodeStatus) },
     async (request, reply): Promise<BookingCodeStatusResponse> => {
-      const status = await bookingCodeStatus(deps.db, request.params.code, deps.clock());
+      const now = deps.clock();
+      const status = await bookingCodeStatus(deps.db, request.params.code, now);
       if (status === null) throw notFound('Booking code');
       noStore(reply);
+      // Each pick with its match's result (owner, 2 Dec 2026): public, like the slip itself.
+      const snapshots = await loadSelectionSnapshots(deps.db, status.selectionIds);
+      const legs = status.selectionIds.flatMap((selectionId) => {
+        const selection = snapshots.get(selectionId.toLowerCase());
+        if (selection === undefined) return [];
+        const result = couponLegResult(
+          {
+            legState: null,
+            selectionResult: selection.result,
+            eventStatus: selection.eventStatus,
+            startTime: selection.startTime,
+          },
+          now,
+        );
+        return [couponLegView(selection, selection.oddsMilli, result)];
+      });
       return wire(BookingCodeStatusResponse, {
         code: status.code,
         state: status.state,
@@ -264,6 +304,7 @@ export default async function bettingRoutes(app: FastifyInstance): Promise<void>
         createdAt: status.createdAt,
         expiresAt: status.expiresAt,
         soldAt: status.soldAt,
+        legs,
       });
     },
   );

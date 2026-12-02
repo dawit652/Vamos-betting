@@ -69,6 +69,14 @@ test('Check coupon at the top of the betslip shows the slip ID awaiting payment'
   await expect(result).toContainText(`Slip ID ${code.slice(0, 3)} ${code.slice(3)}`);
   await expect(page.getByTestId('ticket-check-state')).toContainText('Awaiting cash payment');
   await expect(result).toContainText('Stake ETB 50');
+  // Each match with its result (owner, 2 Dec 2026): not started yet, so pending.
+  const legs = page.getByTestId('ticket-check-leg');
+  await expect(legs).not.toHaveCount(0);
+  await expect(page.getByTestId('ticket-check-leg-result').first()).toHaveAttribute(
+    'data-result',
+    /^(pending|live)$/,
+  );
+  await expect(page.getByTestId('ticket-check-overall')).toHaveText('Not finished yet.');
 
   // An unknown number says so.
   await page.getByTestId('ticket-check-number').fill('ZZZZZZ');

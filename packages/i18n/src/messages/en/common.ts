@@ -70,6 +70,21 @@ export const common = {
     slipSold:
       'Sold as a shop ticket on {time}. To see whether it won, check the ticket number printed under its barcode.',
     slipExpired: 'It expired on {time} without being bought at a shop. Make the slip again to bet.',
+    picks: 'Matches',
+    results: {
+      won: 'Won',
+      lost: 'Lost',
+      void: 'Void: stake back',
+      live: 'Live',
+      pending: 'Pending: not started',
+      awaiting: 'Waiting for the result',
+    },
+    overall: {
+      won: 'Every pick won.',
+      lost: 'A pick lost.',
+      void: 'Every pick was voided.',
+      pending: 'Not finished yet.',
+    },
   },
   actions: {
     save: 'Save',

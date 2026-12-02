@@ -8,6 +8,7 @@ import type {
   SearchResponse,
   SportsResponse,
 } from '@vamos/contracts';
+import { EVENT_LIST_TOP_MAX } from '@vamos/contracts';
 import { parseGameId, SPORT_MARKETS } from '@vamos/core';
 import type { DbExecutor } from '@vamos/db';
 import { normalizeName } from '@vamos/scraper';
@@ -70,15 +71,30 @@ export function addisAbabaDay(now: Date): { start: Date; end: Date } {
   return { start: new Date(start), end: new Date(start + 24 * HOUR_MS) };
 }
 
-/** Position of an event in a list: its exact start time (microseconds) and id. */
+/**
+ * Position of an event in a list: its exact start time (microseconds) and id, and in a list with
+ * Top leagues first (EventListQuery.top) the rank of its competition (1 for the first top league,
+ * the number of top leagues + 1 for any other).
+ */
 export interface EventCursor {
+  rank?: number;
   startTime: string;
   id: string;
 }
 
-/** Opaque page cursor: base64url of `[startTime, id]`. */
+/** Opaque page cursor: base64url of `[startTime, id]`, or `[rank, startTime, id]`. */
 export function encodeEventCursor(cursor: EventCursor): string {
-  return Buffer.from(JSON.stringify([cursor.startTime, cursor.id])).toString('base64url');
+  const parts =
+    cursor.rank === undefined
+      ? [cursor.startTime, cursor.id]
+      : [cursor.rank, cursor.startTime, cursor.id];
+  return Buffer.from(JSON.stringify(parts)).toString('base64url');
+}
+
+/** The rank of a competition in a Top-leagues-first list: its place in `top`, else after them. */
+export function topRank(top: readonly string[], slug: string): number {
+  const index = top.indexOf(slug);
+  return index === -1 ? top.length + 1 : index + 1;
 }
 
 /** Decodes a page cursor; anything malformed is a 400 `invalid_cursor`. */
@@ -92,8 +108,19 @@ export function decodeEventCursor(cursor: string): EventCursor {
   } catch {
     throw invalid();
   }
-  if (!Array.isArray(parsed) || parsed.length !== 2) throw invalid();
-  const [startTime, id] = parsed as unknown[];
+  if (!Array.isArray(parsed) || (parsed.length !== 2 && parsed.length !== 3)) throw invalid();
+  const ranked = parsed.length === 3;
+  const rank: unknown = ranked ? parsed[0] : undefined;
+  const [startTime, id] = (ranked ? parsed.slice(1) : parsed) as unknown[];
+  if (
+    ranked &&
+    (typeof rank !== 'number' ||
+      !Number.isInteger(rank) ||
+      rank < 1 ||
+      rank > EVENT_LIST_TOP_MAX + 1)
+  ) {
+    throw invalid();
+  }
   if (typeof startTime !== 'string' || typeof id !== 'string') throw invalid();
   if (!CURSOR_TIME_RE.test(startTime) || !isUuid(id)) throw invalid();
   // Reject impossible dates (month 13, 30 February) before Postgres sees them,
@@ -102,7 +129,7 @@ export function decodeEventCursor(cursor: string): EventCursor {
   const date = new Date(millis);
   if (Number.isNaN(date.getTime()) || date.toISOString() !== millis) throw invalid();
   if (date.getUTCFullYear() < 1) throw invalid();
-  return { startTime, id };
+  return typeof rank === 'number' ? { rank, startTime, id } : { startTime, id };
 }
 
 /** Live and kicked off within LIVE_LISTED_FOR_MS of `now` (an older "live" match has ended). */
@@ -536,21 +563,43 @@ export async function listEvents(
       lt(events.startTime, new Date(now.getTime() + query.startsWithinHours * HOUR_MS)),
     );
   }
+  // Top leagues first (owner, 2 Dec 2026): ordered by the competition's rank in `top`, then by
+  // start time; the cursor carries the rank, so a page never repeats or skips an event.
+  const top = query.top === undefined ? [] : query.top.split(',');
+  const rank =
+    top.length === 0
+      ? null
+      : sql<number>`coalesce(array_position(array[${sql.join(
+          top.map((slug) => sql`${slug}`),
+          sql`, `,
+        )}]::text[], ${competitions.slug}), ${top.length + 1}::int)`;
   if (cursor !== undefined) {
+    if ((rank === null) !== (cursor.rank === undefined)) {
+      throw badRequest(
+        'invalid_cursor',
+        'The page cursor is not valid. Start again from the first page.',
+      );
+    }
     conditions.push(
-      sql`(${events.startTime}, ${events.id}) > (${cursor.startTime}::timestamptz, ${cursor.id}::uuid)`,
+      rank === null || cursor.rank === undefined
+        ? sql`(${events.startTime}, ${events.id}) > (${cursor.startTime}::timestamptz, ${cursor.id}::uuid)`
+        : sql`(${rank}, ${events.startTime}, ${events.id}) > (${cursor.rank}::int, ${cursor.startTime}::timestamptz, ${cursor.id}::uuid)`,
     );
   }
 
   const rows = await selectEvents(db)
     .where(and(...conditions))
-    .orderBy(asc(events.startTime), asc(events.id))
+    .orderBy(...(rank === null ? [] : [asc(rank)]), asc(events.startTime), asc(events.id))
     .limit(query.limit + 1);
   const page = rows.slice(0, query.limit);
   const last = page.at(-1);
   const nextCursor =
     rows.length > query.limit && last !== undefined
-      ? encodeEventCursor({ startTime: last.cursorTime, id: last.id })
+      ? encodeEventCursor({
+          ...(rank === null ? {} : { rank: topRank(top, last.competitionSlug) }),
+          startTime: last.cursorTime,
+          id: last.id,
+        })
       : null;
 
   const eventRows = page.map(toEventRow).filter((row): row is EventRow => row !== null);

@@ -41,7 +41,13 @@ possible:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").
-   **Newest, 1 Dec late (second account, `claude/happy-keller-i7cvrh`):** the server runs
+   **Newest, 2 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):** Today and
+   a chosen day list the top leagues first with one box per league (30 a page; API `/events?top=`),
+   Upcoming top leagues first, Conference League added to Top leagues, Check coupon marks each match
+   (won, lost, void, live, pending, awaiting; core `couponLegResult`), slip legs open their match,
+   match page Back button, API-Football fixtures 10 days ahead (rerun the league setup after the
+   deploy). No migration (next free 0089). Found with the MCP: the lists showed 12 a page by time.
+   **1 Dec late (second account):** the server runs
    `587e747e` (deployed 1 Dec; the first disk cleanup's large backlog caused about 30 page timeouts
    right after it, not repeated). Pushed after it, not deployed: "Make key" no longer sits greyed
    out (it says what is missing). League setup run (25 sources saved, to Enable in Feed).

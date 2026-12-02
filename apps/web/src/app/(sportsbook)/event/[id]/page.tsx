@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache, type ReactNode } from 'react';
+import { BackButton } from '@/components/navigation/BackButton';
 import { EventMarkets } from '@/components/sportsbook/EventMarkets';
 import { teamFlagCodes } from '@/components/sportsbook/team-marks';
 import { TeamIcon } from '@/components/sportsbook/TeamIcon';
@@ -53,6 +54,10 @@ export default async function EventPage(props: PageProps<'/event/[id]'>) {
     <>
       <header className="poster mx-3 mt-3 p-4 lg:mx-0 lg:mt-0">
         <p className="flex items-center gap-2 text-xxs text-white/70">
+          <BackButton
+            fallback={sport === null ? routes.home : routes.sport(sport)}
+            label={t('common.actions.back')}
+          />
           {sport !== null ? (
             <Link
               href={routes.competition(sport, event.competition.slug)}

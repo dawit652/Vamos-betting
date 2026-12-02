@@ -1,6 +1,17 @@
 # Remaining tasks (read this first; updated 1 Dec 2026)
 
-**Newest, 1 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):**
+**Newest, 2 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
+`587e747e`):**
+
+- **Lists:** Today and a chosen day list the top leagues first, one box per league, 30 a page.
+  Upcoming lists the top leagues first. The Conference League is added to the Top leagues.
+- **Check coupon:** every match is marked won, lost, void, live, pending or awaiting.
+- **Navigation:** slip legs open their match, and the match page has a Back button.
+- **Fixtures:** API-Football fixtures are read 10 days ahead, so the European matchday shows a week
+  before. After the deploy, run `infra/scripts/feed-apifootball-setup.sh` once.
+- **No migration.** docs/deployment.md, "Match lists, Check coupon and the match page".
+
+**1 Dec evening (second account, deployed as `587e747e`):**
 
 - **AI agent MCP server:** read only, at `https://api.nahubet.com/agent/mcp`.
   - Keys are made in Back office → AI agent access: scopes site, shop and admin; shown once,

@@ -230,6 +230,8 @@ export interface BookingCodeStatus {
   expiresAt: Date;
   /** When a shop first sold it as a ticket that is not cancelled; null otherwise. */
   soldAt: Date | null;
+  /** Its picks, in slip order (Check coupon shows each one's result, owner 2 Dec 2026). */
+  selectionIds: string[];
 }
 
 /**
@@ -253,6 +255,7 @@ export async function bookingCodeStatus(
       stake: bookingCodes.stake,
       createdAt: bookingCodes.createdAt,
       expiresAt: bookingCodes.expiresAt,
+      legs: bookingCodes.legs,
     })
     .from(bookingCodes)
     .where(eq(bookingCodes.code, code))
@@ -277,5 +280,6 @@ export async function bookingCodeStatus(
       : row.expiresAt.getTime() <= now.getTime()
         ? 'expired'
         : 'awaiting_payment';
-  return { ...row, state, soldAt };
+  const { legs, ...rest } = row;
+  return { ...rest, state, soldAt, selectionIds: legs.map((leg) => leg.selectionId) };
 }

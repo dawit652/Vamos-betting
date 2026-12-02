@@ -61,3 +61,4 @@ export * from './smsheartbeat';
 export * from './pin';
 export * from './retailtickets';
 export * from './code128';
+export * from './coupon-result';

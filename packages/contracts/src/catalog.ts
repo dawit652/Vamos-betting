@@ -127,6 +127,10 @@ const EventDay = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
   .refine(isCalendarDate, { message: 'Not a calendar date' });
 
+/** EventListQuery.top: 1 to 20 competition slugs, comma-separated. */
+export const EVENT_LIST_TOP_MAX = 20;
+const EVENT_LIST_TOP_RE = /^[a-z0-9][a-z0-9_-]{0,99}(?:,[a-z0-9][a-z0-9_-]{0,99}){0,19}$/;
+
 export const EventListQuery = z.object({
   sport: SportCodeSchema.default('football'),
   filter: EventListFilter.default('highlights'),
@@ -144,6 +148,12 @@ export const EventListQuery = z.object({
   market: EventListMarket.default('1x2'),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   cursor: z.string().optional(),
+  /**
+   * Competition slugs listed first, in this order (comma-separated, at most 20): the Top leagues
+   * (owner, 2 Dec 2026: Today and Upcoming start from the top leagues). The other competitions
+   * follow by start time. Omitted: start time only.
+   */
+  top: z.string().regex(EVENT_LIST_TOP_RE).optional(),
 });
 export type EventListQuery = z.infer<typeof EventListQuery>;
 

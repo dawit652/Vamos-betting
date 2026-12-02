@@ -732,6 +732,26 @@ amount in it. The scraper reads the subscription's end date from API-Football's 
   stops by itself. The alarm is `apifootball_renewal_due`
   (`apps/scraper/src/tasks/apifootball-subscription.ts`).
 
+## Match lists, Check coupon and the match page (owner, 2 Dec 2026)
+
+- **Today, and a day chosen on Upcoming:**
+  - The day's matches start with the top leagues, in the Top leagues order, then the other leagues
+    by their first kick-off.
+  - Each league appears once, in one box (it used to come back further down, in kick-off order).
+  - 30 matches a page; "Next page" continues the same day.
+- **Upcoming (all 30 days):** the top leagues' matches come first, page after page; within a page a
+  league's matches are together.
+- **Check coupon:**
+  - For a slip ID or a shop ticket number, every match is listed with its result: Won, Lost, Void
+    (stake back), Live, Pending (not started), or Waiting for the result.
+  - A slip also gets an overall line.
+- **Betslip:** tapping a match opens its page with all its markets.
+- **Match page:** a Back button returns to the previous screen.
+- **Europa and Conference League:** the API-Football fixtures source now reads 10 days ahead
+  instead of 7, so the next European matchday is listed about a week before. After deploying, run
+  `cd /opt/nahubet && bash infra/scripts/feed-apifootball-setup.sh` once to update the source; it
+  stays switched on.
+
 ## AI agent access: the MCP server (owner, 1 Dec 2026)
 
 AI agents such as Claude Code read live data through MCP (the Model Context Protocol) at
@@ -794,8 +814,9 @@ curl -s https://api.nahubet.com/agent/mcp -H 'content-type: application/json' -H
 - **Top leagues: a fixed list.** The desktop left column and the phone "Top leagues" panel (the
   button that used to say "Leagues") show only these football leagues, in this order, even when one
   has no match right now (its count is 0): Premier League, LaLiga, Serie A, Bundesliga, UEFA
-  Champions League, UEFA Europa League, Ligue 1, Eredivisie, Liga Portugal, Belgian Pro League,
-  Swiss Super League, Superettan (owner, 16 Nov 2026, from Hulusport's column). No other league is
+  Champions League, UEFA Europa League, UEFA Conference League (added 2 Dec 2026), Ligue 1,
+  Eredivisie, Liga Portugal, Belgian Pro League, Swiss Super League, Superettan (owner, 16 Nov 2026,
+  from Hulusport's column). No other league is
   in the column any more ("More leagues" is gone); every league is still on the Leagues tab and in
   search. A league the catalogue does not have (Superettan until the Hulusport board brings a match)
   is left out. Basketball shows NBA and Euroleague; tennis and volleyball their featured leagues

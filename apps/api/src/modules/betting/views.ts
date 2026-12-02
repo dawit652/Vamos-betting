@@ -1,5 +1,6 @@
 import type {
   BetLegView,
+  CouponLegView,
   BetView,
   BookingCodeResponse,
   LocalizedNameValue,
@@ -176,6 +177,30 @@ export function bookingCodeView(booking: BookingCode): BookingCodeResponse {
     expiresAt: booking.expiresAt.toISOString(),
     legs: booking.legs.map(bookingLegView),
     stake: booking.stake === null ? null : booking.stake.toString(),
+  };
+}
+
+/** One match of a coupon on Check coupon (owner, 2 Dec 2026), its result decided by the caller. */
+export function couponLegView(
+  selection: SelectionSnapshot,
+  oddsMilli: number,
+  result: CouponLegView['result'],
+): CouponLegView {
+  return {
+    eventId: selection.eventId,
+    gameId: formatGameId(selection.gameId),
+    homeTeam: teamName(selection.homeTeam),
+    awayTeam: teamName(selection.awayTeam),
+    competitionName: localized(selection.competitionName),
+    startTime: selection.startTime.toISOString(),
+    marketName: marketName(selection),
+    selectionName: selectionName(selection),
+    oddsMilli,
+    score:
+      selection.scoreHome === null || selection.scoreAway === null
+        ? null
+        : { home: selection.scoreHome, away: selection.scoreAway },
+    result,
   };
 }
 

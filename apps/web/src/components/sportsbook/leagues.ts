@@ -43,6 +43,11 @@ const TOP_LEAGUES: Partial<Record<Sport, readonly TopLeague[]>> = {
       slugs: ['uefa-europa-league', 'europa-league'],
       names: ['uefa europa league', 'europa league'],
     },
+    // Owner, 2 Dec 2026: the Europa and Conference League matches are wanted with the top leagues.
+    {
+      slugs: ['uefa-conference-league', 'conference-league', 'uefa-europa-conference-league'],
+      names: ['uefa conference league', 'conference league', 'uefa europa conference league'],
+    },
     { slugs: ['ligue-1', 'france-ligue-1'], names: ['ligue 1'], country: 'FR' },
     { slugs: ['eredivisie'], names: ['eredivisie'], country: 'NL' },
     {

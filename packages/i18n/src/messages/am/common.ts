@@ -66,6 +66,21 @@ export const common: Messages['common'] = {
     slipStake: 'የውርርድ መጠን {amount}',
     slipSold: 'በ{time} የሱቅ ትኬት ሆኖ ተሽጧል። ማሸነፉን ለማየት ከባርኮዱ ስር የታተመውን የትኬት ቁጥር ያረጋግጡ።',
     slipExpired: 'በሱቅ ሳይገዛ በ{time} ጊዜው አልፏል። ለመወራረድ ስሊፑን እንደገና ያዘጋጁ።',
+    picks: 'ጨዋታዎች',
+    results: {
+      won: 'አሸንፏል',
+      lost: 'ተሸንፏል',
+      void: 'ተሰርዟል፦ ገንዘቡ ይመለሳል',
+      live: 'በቀጥታ ላይ',
+      pending: 'በመጠባበቅ ላይ፦ አልተጀመረም',
+      awaiting: 'ውጤት በመጠባበቅ ላይ',
+    },
+    overall: {
+      won: 'ሁሉም ምርጫዎች አሸንፈዋል።',
+      lost: 'አንድ ምርጫ ተሸንፏል።',
+      void: 'ሁሉም ምርጫዎች ተሰርዘዋል።',
+      pending: 'ገና አልተጠናቀቀም።',
+    },
   },
   actions: {
     save: 'አስቀምጥ',

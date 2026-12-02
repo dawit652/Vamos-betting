@@ -1,15 +1,17 @@
-import type { EventSummary } from '@vamos/contracts';
+import { EVENT_LIST_TOP_MAX, type EventListQuery, type EventSummary } from '@vamos/contracts';
 import Link from 'next/link';
 import type { Locale } from '@vamos/i18n';
 import type { Translator } from '@vamos/i18n/translate';
 import { getCompetitions, getEvents } from '@/lib/api/catalog';
 import { getLocale, getT } from '@/i18n/server';
+import { isApiClientError } from '@/lib/api/errors';
 import type { LeagueMark } from '@/lib/badges';
 import { flagEmoji } from '@/lib/flag';
 import { formatChipDay, formatDayMonth, formatTime, relativeDay } from '@/lib/format';
 import { localName } from '@/lib/localized';
 import { routes, type Sport } from '@/lib/routes';
 import { dayChips } from './day-chips';
+import { orderTopLeaguesFirst } from './groups';
 import { eventRef, oddsMarket } from './events';
 import { LeagueIcon } from './LeagueIcon';
 import {
@@ -37,6 +39,8 @@ import {
   parseMarket,
   parseTab,
   parseWithin,
+  dayPageCursor,
+  dayPageIndex,
   STARTS_WITHIN_HOURS,
   type ListFilters,
   type ListMarket,
@@ -52,6 +56,32 @@ type SearchParams = Record<string, string | string[] | undefined>;
  * (e2e/tests/budget.spec.ts); "Next page" loads the rest.
  */
 const PAGE_SIZE = 12;
+
+/**
+ * Rows per page of Today, a chosen day and Upcoming (owner, 2 Dec 2026: these lists start from the
+ * top leagues and keep a league's matches together, so a page holds more of them).
+ */
+const LIST_PAGE_SIZE = 30;
+
+/** A whole day is read from the API 100 matches at a time, at most this many times (800). */
+const DAY_MAX_PAGES = 8;
+
+/** Every match of a day list (Today, or Upcoming with a day), following the API's pages. */
+async function wholeDayEvents(query: Partial<EventListQuery>): Promise<EventSummary[]> {
+  const items: EventSummary[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < DAY_MAX_PAGES; page += 1) {
+    const fetched = await getEvents({
+      ...query,
+      limit: 100,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    items.push(...fetched.items);
+    if (fetched.nextCursor === null) break;
+    cursor = fetched.nextCursor;
+  }
+  return items;
+}
 
 /**
  * A sport's home (`/` for football, `/sport/[sport]`): Highlights / Today /
@@ -259,39 +289,84 @@ async function EventsTab({
 }) {
   const within = filters.within;
   const firstPage = tab === 'highlights' && cursor === undefined && within === undefined;
-  const [t, fetched, competitions, candidates] = await Promise.all([
+  // Today, or a chosen day of Upcoming: the whole day, the top leagues first and one card per
+  // league, LIST_PAGE_SIZE matches a page (owner, 2 Dec 2026).
+  const wholeDay =
+    within === undefined && (tab === 'today' || (tab === 'upcoming' && filters.day !== undefined));
+  const [t, competitions, candidates] = await Promise.all([
     getT(),
-    getEvents({
-      sport,
+    getCompetitions(sport),
+    firstPage ? bigMatchCandidates(sport) : Promise.resolve([]),
+  ]);
+  const topSlugs = topLeagues(competitions, sport).map((c) => c.slug);
+  const topRank = new Map(topSlugs.map((slug, index) => [slug, index]));
+  const rankOf = (slug: string) => topRank.get(slug) ?? null;
+  const common: Partial<EventListQuery> = {
+    sport,
+    ...(filters.country === undefined ? {} : { country: filters.country }),
+    ...(filters.market === 'dc' ? { market: 'dc' as const } : {}),
+  };
+  let page: { items: EventSummary[]; nextCursor: string | null };
+  if (wholeDay) {
+    const day = orderTopLeaguesFirst(
+      await wholeDayEvents({
+        ...common,
+        filter: tab,
+        ...(filters.day === undefined ? {} : { day: filters.day }),
+      }),
+      rankOf,
+    );
+    const index = dayPageIndex(cursor);
+    const start = index * LIST_PAGE_SIZE;
+    page = {
+      items: day.slice(start, start + LIST_PAGE_SIZE),
+      nextCursor: start + LIST_PAGE_SIZE < day.length ? dayPageCursor(index + 1) : null,
+    };
+  } else {
+    // Upcoming: the API lists the top leagues first, page after page (EventListQuery.top).
+    const top =
+      tab === 'upcoming' && within === undefined && topSlugs.length > 0
+        ? { top: topSlugs.slice(0, EVENT_LIST_TOP_MAX).join(',') }
+        : {};
+    const query: Partial<EventListQuery> = {
+      ...common,
+      ...top,
       filter: within === undefined ? tab : 'upcoming',
-      limit: within === undefined ? PAGE_SIZE : 50,
+      limit: within !== undefined ? 50 : tab === 'upcoming' ? LIST_PAGE_SIZE : PAGE_SIZE,
       ...(within === undefined
         ? filters.day === undefined
           ? {}
           : { day: filters.day }
         : { startsWithinHours: within }),
-      ...(filters.country === undefined ? {} : { country: filters.country }),
-      ...(filters.market === 'dc' ? { market: 'dc' as const } : {}),
+    };
+    const fetched = await getEvents({
+      ...query,
       ...(cursor === undefined ? {} : { cursor }),
-    }),
-    getCompetitions(sport),
-    firstPage ? bigMatchCandidates(sport) : Promise.resolve([]),
-  ]);
-  // An older API ignores startsWithinHours: cut the window here too, and stop paging
-  // once anything was cut (later pages only start later).
-  const limit = within === undefined ? null : Date.now() + within * 3_600_000;
-  const items =
-    limit === null ? fetched.items : fetched.items.filter((e) => Date.parse(e.startTime) < limit);
-  const page = {
-    items,
-    nextCursor: items.length < fetched.items.length ? null : fetched.nextCursor,
-  };
+    }).catch((error: unknown) => {
+      // A page link from before the order changed: start again from the first page.
+      if (cursor !== undefined && isApiClientError(error) && error.code === 'invalid_cursor') {
+        return getEvents(query);
+      }
+      throw error;
+    });
+    // An older API ignores startsWithinHours: cut the window here too, and stop paging
+    // once anything was cut (later pages only start later).
+    const limit = within === undefined ? null : Date.now() + within * 3_600_000;
+    const items =
+      limit === null ? fetched.items : fetched.items.filter((e) => Date.parse(e.startTime) < limit);
+    page = {
+      // Within a page of Upcoming, a league's matches together, the top leagues first.
+      items:
+        tab === 'upcoming' && within === undefined ? orderTopLeaguesFirst(items, rankOf) : items,
+      nextCursor: items.length < fetched.items.length ? null : fetched.nextCursor,
+    };
+  }
   const hrefFor = (next?: string) => listHref(path, tab, next, filters);
   const marks = competitionMarks(competitions);
   // The featured row: big matches only (top leagues, big nations), live ones first.
-  const topSlugs = new Set(topLeagues(competitions, sport).map((c) => c.slug));
+  const topSet = new Set(topSlugs);
   const big = candidates
-    .filter((event) => event.mainMarket !== null && isBigMatch(event, topSlugs))
+    .filter((event) => event.mainMarket !== null && isBigMatch(event, topSet))
     .slice(0, FEATURED_MAX);
   const events = page.items;
   return (

@@ -15,6 +15,8 @@ import {
 } from './events';
 import { LiveStore, parseLiveFrame } from './live-store';
 import {
+  dayPageCursor,
+  dayPageIndex,
   DEFAULT_TAB,
   listHref,
   parseCountry,
@@ -149,6 +151,17 @@ describe('period labels', () => {
     expect(periodMessageKey('OT')).toBe('sportsbook.match.period.OT');
     expect(periodMessageKey('2H')).toBe('sportsbook.match.period.2H');
     expect(periodMessageKey('P7')).toBeNull();
+  });
+});
+
+describe('whole-day pages (owner, 2 Dec 2026)', () => {
+  it('numbers the pages of Today in the cursor, anything else being the first page', () => {
+    expect(dayPageCursor(1)).toBe('p2');
+    expect(dayPageIndex('p2')).toBe(1);
+    expect(dayPageIndex(dayPageCursor(41))).toBe(41);
+    for (const other of [undefined, '', 'p0', 'p', 'pX', 'eyJhIjoxfQ', 'p12345']) {
+      expect(dayPageIndex(other), String(other)).toBe(0);
+    }
   });
 });
 

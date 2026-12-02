@@ -87,3 +87,14 @@ export function listHref(
   const qs = params.toString();
   return qs === '' ? path : `${path}?${qs}`;
 }
+
+/** Page n of a whole day (Today or a chosen day) in the `cursor` query parameter: "p2", "p3"... */
+export function dayPageCursor(index: number): string {
+  return `p${index + 1}`;
+}
+
+/** The 0-based page of a whole day from `cursor`; anything else is the first page. */
+export function dayPageIndex(cursor: string | undefined): number {
+  const match = /^p([1-9]\d{0,3})$/.exec(cursor ?? '');
+  return match === null ? 0 : Number(match[1]) - 1;
+}

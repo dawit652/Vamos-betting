@@ -252,6 +252,26 @@ export type BookingCodeResponse = z.infer<typeof BookingCodeResponse>;
  * for a slip ID. A slip ID can be guessed, so this never names the ticket, the shop or the result:
  * the ticket number printed on the ticket checks those (GET /tickets/:number).
  */
+/**
+ * One match of a coupon on Check coupon (owner, 2 Dec 2026): what was picked and how it stands.
+ * `result` is core couponLegResult: won, lost or void once settled; live while it is played;
+ * pending before kick-off; awaiting once played and not settled yet.
+ */
+export const CouponLegView = z.object({
+  eventId: z.string(),
+  gameId: z.string(),
+  homeTeam: LocalizedNameSchema,
+  awayTeam: LocalizedNameSchema,
+  competitionName: LocalizedNameSchema,
+  startTime: z.string(),
+  marketName: LocalizedNameSchema,
+  selectionName: LocalizedNameSchema,
+  oddsMilli: z.number().int(),
+  score: z.object({ home: z.number().int(), away: z.number().int() }).nullable(),
+  result: z.enum(['won', 'lost', 'void', 'live', 'pending', 'awaiting']),
+});
+export type CouponLegView = z.infer<typeof CouponLegView>;
+
 export const BookingCodeStatusResponse = z.object({
   code: z.string(),
   state: z.enum(['awaiting_payment', 'sold', 'expired']),
@@ -261,5 +281,7 @@ export const BookingCodeStatusResponse = z.object({
   expiresAt: z.string(),
   /** When a shop first sold it as a ticket that is not cancelled. */
   soldAt: z.string().nullable(),
+  /** Its picks, each with its match's result (public: anyone can load the slip and see results). */
+  legs: z.array(CouponLegView).optional(),
 });
 export type BookingCodeStatusResponse = z.infer<typeof BookingCodeStatusResponse>;

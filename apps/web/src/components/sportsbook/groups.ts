@@ -46,3 +46,37 @@ export function startsNewRound(prev: EventSummary | undefined, next: EventSummar
     Date.parse(next.startTime) - Date.parse(prev.startTime) >= ROUND_BREAK_MS
   );
 }
+
+/**
+ * A list as one run per league (owner, 2 Dec 2026: "bring the day's matches of one league
+ * together" and "start from the top leagues"): the Top leagues first, in their order (`rankOf`
+ * gives a top league's place, null for any other), then the other leagues by their first kick-off
+ * (then slug); each league's matches by start time (then id). Returns the events in that order, so
+ * groupByCompetition gives exactly one card per league.
+ */
+export function orderTopLeaguesFirst(
+  events: readonly EventSummary[],
+  rankOf: (slug: string) => number | null,
+): EventSummary[] {
+  const leagues = new Map<string, EventSummary[]>();
+  for (const event of events) {
+    const list = leagues.get(event.competition.slug);
+    if (list === undefined) leagues.set(event.competition.slug, [event]);
+    else list.push(event);
+  }
+  const byStart = (a: EventSummary, b: EventSummary) =>
+    Date.parse(a.startTime) - Date.parse(b.startTime) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const runs = [...leagues.entries()].map(([slug, list]) => {
+    const sorted = [...list].sort(byStart);
+    return { slug, rank: rankOf(slug), first: Date.parse(sorted[0]!.startTime), events: sorted };
+  });
+  runs.sort((a, b) => {
+    if (a.rank !== null || b.rank !== null) {
+      if (a.rank === null) return 1;
+      if (b.rank === null) return -1;
+      if (a.rank !== b.rank) return a.rank - b.rank;
+    }
+    return a.first - b.first || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+  });
+  return runs.flatMap((run) => run.events);
+}

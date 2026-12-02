@@ -634,6 +634,29 @@ describe('GET /events', () => {
     expect(await listIds('/events?filter=upcoming&sport=basketball')).toEqual([ev.nbaSoon.id]);
   });
 
+  it('lists the Top leagues first, in their order, then the rest by start time (owner, 2 Dec 2026)', async () => {
+    expect(await listIds('/events?filter=upcoming&top=premier-league')).toEqual([
+      ev.tomorrow.id,
+      ev.soon.id,
+      ev.caf.id,
+    ]);
+    const top = 'top=caf-champions-league,premier-league';
+    expect(await listIds(`/events?filter=upcoming&${top}`)).toEqual([
+      ev.caf.id,
+      ev.tomorrow.id,
+      ev.soon.id,
+    ]);
+    // One by one, the same order: the cursor carries the rank, nothing repeats or goes missing.
+    const pages = await allPages(`/events?filter=upcoming&${top}`, 1);
+    expect(pages.flat().map((event) => event.id)).toEqual([ev.caf.id, ev.tomorrow.id, ev.soon.id]);
+    // A cursor of one order is refused by the other; a slug list must be slugs.
+    const first = await get('/events?filter=upcoming&limit=1&top=premier-league');
+    const cursor = EventListResponse.parse(first.json()).nextCursor;
+    expect(cursor).not.toBeNull();
+    expect((await get(`/events?filter=upcoming&limit=1&cursor=${cursor}`)).statusCode).toBe(400);
+    expect((await get('/events?filter=upcoming&top=Not%20A%20Slug')).statusCode).toBe(400);
+  });
+
   it('filters live', async () => {
     expect(await listIds('/events?filter=live')).toEqual([ev.live.id]);
     const response = await get('/events?filter=live&sport=basketball');

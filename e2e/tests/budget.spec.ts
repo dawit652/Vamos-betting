@@ -33,9 +33,12 @@ import { expect, test } from '@playwright/test';
  * KB in 17 requests, measured 169.2 KB = JS 133.3 + HTML 18.0 + CSS 8.5 + images 7.8. The visitor
  * slip ID (GS3) and Check coupon (GS4) load with the betslip, not with the page, and Check coupon's
  * texts are sent only on /ticket (withoutTicketCheckMessages).
+ * Raised to 178 KB on 2 Dec 2026 for the owner's Today list: up to 30 rows a page instead of 12, the
+ * top leagues first and one card per league (he could not find the Premier League on page 7):
+ * measured 173.5 KB in 18 requests.
  */
 const TARGET_BYTES = 150 * 1024;
-const BUDGET_BYTES = 171 * 1024; // measured 169.2 KB (23 Nov 2026, country flags): 1.8 KB of room
+const BUDGET_BYTES = 178 * 1024; // measured 173.5 KB (2 Dec 2026, 30 rows on Today): 4.5 KB of room
 
 interface Transfer {
   url: string;
