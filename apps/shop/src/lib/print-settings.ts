@@ -18,6 +18,12 @@ export interface PrintSettings {
   font: 'mono' | 'sans' | 'serif';
   /** The paper roll: as set for the shop (back office), or this printer's own. */
   paper: 'shop' | '58' | '80';
+  /**
+   * Where the page ends: on the driver's own paper (`paper`, from the top left, whatever length the
+   * driver offers) or exactly as long as the ticket (`ticket`, for a driver that honours the page
+   * size and cuts right after it). See lib/print.ts.
+   */
+  length: 'paper' | 'ticket';
   /** Extra white space left and right, mm (a printer that cuts the edges). */
   sideMarginMm: number;
   barcode: 'normal' | 'large';
@@ -35,6 +41,7 @@ export const DEFAULT_PRINT_SETTINGS: Readonly<PrintSettings> = {
   lineHeight: 'normal',
   font: 'mono',
   paper: 'shop',
+  length: 'paper',
   sideMarginMm: 0,
   barcode: 'normal',
 };
@@ -97,6 +104,7 @@ export function parsePrintSettings(raw: unknown): PrintSettings {
     lineHeight: oneOf(value.lineHeight, ['compact', 'normal', 'wide'], d.lineHeight),
     font: oneOf(value.font, ['mono', 'sans', 'serif'], d.font),
     paper: oneOf(value.paper, ['shop', '58', '80'], d.paper),
+    length: oneOf(value.length, ['paper', 'ticket'], d.length),
     sideMarginMm: whole(value.sideMarginMm, PRINT_SIDE_MARGIN_MM, d.sideMarginMm),
     barcode: oneOf(value.barcode, ['normal', 'large'], d.barcode),
   };
@@ -139,7 +147,7 @@ export function savePrintSettings(settings: PrintSettings): boolean {
   return saved;
 }
 
-/** Puts the settings on the page root: the variables, and the paper roll when it is overridden. */
+/** Puts the settings on the page root: the variables, the paper roll when overridden, the page length. */
 export function applyPrintSettings(settings: PrintSettings): void {
   const root = document.documentElement;
   for (const [name, value] of Object.entries(printSettingsVariables(settings))) {
@@ -147,4 +155,6 @@ export function applyPrintSettings(settings: PrintSettings): void {
   }
   if (settings.paper === 'shop') root.removeAttribute('data-print-paper');
   else root.setAttribute('data-print-paper', settings.paper);
+  if (settings.length === 'ticket') root.setAttribute('data-print-length', 'ticket');
+  else root.removeAttribute('data-print-length');
 }

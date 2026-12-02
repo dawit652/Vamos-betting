@@ -271,8 +271,10 @@ th.num {
 /*
  * Receipts print alone on thermal paper (80 or 58 mm roll), on ONE page with no margins (owner,
  * 2 Dec 2026): with no margin the browser has no room for its header and footer (the "Nahubet"
- * title, the address, the date), and lib/print.ts sets the page height to the receipt's own just
- * before it prints, so no empty paper follows the ticket. Its width comes from there too.
+ * title, the address, the date). The page size is the driver's own paper (printed from the top
+ * left), unless this device chose "the ticket's own length": then lib/print.ts sets the page
+ * height to the receipt's just before it prints. The receipt is at most the roll's width and
+ * never wider than the paper (an 80 mm driver prints 72.1 mm wide), so nothing is cut or shrunk.
  */
 @page {
   margin: 0;
@@ -285,12 +287,14 @@ th.num {
 }
 .receipt-80 {
   page: receipt80;
-  width: 76mm;
+  width: 100%;
+  max-width: 76mm;
 }
 
 .receipt-58 {
   page: receipt58;
-  width: 54mm;
+  width: 100%;
+  max-width: 54mm;
 }
 
 /* This device's print settings (Printer page, lib/print-settings.ts) set these on the root. */
@@ -322,12 +326,14 @@ th.num {
 /* A printer whose roll differs from the shop's (print settings, "Paper width"). */
 :root[data-print-paper='58'] .receipt {
   page: receipt58;
-  width: 54mm;
+  width: 100%;
+  max-width: 54mm;
 }
 
 :root[data-print-paper='80'] .receipt {
   page: receipt80;
-  width: 76mm;
+  width: 100%;
+  max-width: 76mm;
 }
 
 .receipt hr {

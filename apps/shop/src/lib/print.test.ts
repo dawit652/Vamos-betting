@@ -5,7 +5,18 @@ import {
   PAGE_SLACK_MM,
   receiptPageCss,
   receiptPageHeightMm,
+  usesTicketLength,
 } from './print';
+
+describe('usesTicketLength', () => {
+  it("is only on when the device chose the ticket's own length", () => {
+    const root = (value?: string) =>
+      ({ dataset: value === undefined ? {} : { printLength: value } }) as unknown as HTMLElement;
+    expect(usesTicketLength(root())).toBe(false);
+    expect(usesTicketLength(root('paper'))).toBe(false);
+    expect(usesTicketLength(root('ticket'))).toBe(true);
+  });
+});
 
 describe('receiptPageHeightMm', () => {
   it('is the content height in whole millimetres plus the slack', () => {

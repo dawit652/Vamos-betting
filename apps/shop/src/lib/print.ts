@@ -2,10 +2,18 @@
  * Printing a receipt on one sheet (owner, 2 Dec 2026: after the barcode and the payout code the
  * printer fed an empty sheet with the browser's "Nahubet" title at the top and the address at the
  * bottom, then cut). The print rules in globals.css give the page no margins, so the browser has no
- * room for its header and footer, and print only the receipt. This sets the page exactly as long
- * as what prints, so there is one page and no empty paper after it: the receipt is measured with
- * the print rules applied (`:root.printing` repeats them on screen for that one moment, without a
- * repaint), then `@page` gets that height and the browser prints.
+ * room for its header and footer, and print only the receipt.
+ *
+ * Two ways to end the page, chosen per device on the Printer page (`data-print-length`):
+ * - "paper" (the default): the app names no page size. The receipt prints from the top left of
+ *   whatever paper the driver offers (80 x 297, 80 x 3276, A4 ...), so it is never centred on a
+ *   taller sheet and its last lines never move to a second sheet. An `@page` size that differs from
+ *   the driver's paper made exactly that: the small page sat in the middle of the big sheet and the
+ *   payout code spilled onto a second one (owner, 2 Dec 2026, after the first one-page update).
+ * - "ticket": the page is set exactly as long as what prints, for a driver that honours the page
+ *   size and then cuts right after the ticket: the receipt is measured with the print rules
+ *   applied (`:root.printing` repeats them on screen for that one moment, without a repaint), then
+ *   `@page` gets that height and the browser prints.
  */
 
 /** Millimetres per CSS pixel (CSS pixels are 1/96 inch). */
@@ -40,25 +48,34 @@ export function receiptPaper(root: HTMLElement, doc: Document): ReceiptPaper {
 
 const STYLE_ID = 'receipt-page-size';
 
+/** Whether this device sets the page as long as the ticket (else it prints on the driver's paper). */
+export function usesTicketLength(root: HTMLElement): boolean {
+  return root.dataset.printLength === 'ticket';
+}
+
 /**
- * Prints the page's receipt on exactly one sheet as long as the receipt. Measuring is best effort:
- * if it fails the page still prints (margins 0, the driver's paper length).
+ * Prints the page's receipt on one sheet. By default on the driver's own paper from the top left;
+ * with this device's "ticket's own length" setting on a page as long as the receipt. Measuring is
+ * best effort: if it fails the page still prints (margins 0, the driver's paper length).
  */
 export function printReceipt(): void {
   try {
     const root = document.documentElement;
-    root.classList.add('printing');
-    let heightPx: number;
-    try {
-      heightPx = document.body.getBoundingClientRect().height;
-    } finally {
-      root.classList.remove('printing');
-    }
+    // A page size set by an earlier print must not outlive the setting that asked for it.
     document.getElementById(STYLE_ID)?.remove();
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = receiptPageCss(receiptPaper(root, document), heightPx);
-    document.head.appendChild(style);
+    if (usesTicketLength(root)) {
+      root.classList.add('printing');
+      let heightPx: number;
+      try {
+        heightPx = document.body.getBoundingClientRect().height;
+      } finally {
+        root.classList.remove('printing');
+      }
+      const style = document.createElement('style');
+      style.id = STYLE_ID;
+      style.textContent = receiptPageCss(receiptPaper(root, document), heightPx);
+      document.head.appendChild(style);
+    }
   } catch {
     // Print anyway.
   }

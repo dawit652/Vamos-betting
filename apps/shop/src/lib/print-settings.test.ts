@@ -23,6 +23,7 @@ describe('parsePrintSettings', () => {
         lineHeight: 'wide',
         font: 'sans',
         paper: '58',
+        length: 'ticket',
         sideMarginMm: -3,
         barcode: 'large',
       }),
@@ -32,12 +33,20 @@ describe('parsePrintSettings', () => {
       lineHeight: 'wide',
       font: 'sans',
       paper: '58',
+      length: 'ticket',
       sideMarginMm: 0,
       barcode: 'large',
     });
     expect(parsePrintSettings({ fontSize: 8.6 }).fontSize).toBe(10);
     expect(parsePrintSettings({ fontSize: 15.4 }).fontSize).toBe(15);
     expect(parsePrintSettings({ sideMarginMm: 9 }).sideMarginMm).toBe(6);
+  });
+
+  it("prints on the printer's own paper unless the ticket's own length is chosen", () => {
+    expect(DEFAULT_PRINT_SETTINGS.length).toBe('paper');
+    expect(parsePrintSettings({}).length).toBe('paper');
+    expect(parsePrintSettings({ length: 'ticket' }).length).toBe('ticket');
+    expect(parsePrintSettings({ length: 'tall' }).length).toBe('paper');
   });
 });
 

@@ -657,6 +657,15 @@ refill before it runs out, and when it is empty the shop cannot sell."
   margins), so Chrome started a default page after it: a blank sheet with the date and title line.
   On paper the body now takes the receipt's page name (`body:has(.receipt-80)`), so nothing follows.
   In the print dialog, untick "Headers and footers" (More settings) and keep margins at None.
+- **From the top of the driver's paper** (owner, 2 Dec 2026: the ticket printed in the middle of the
+  paper, then an almost empty sheet after the cut). An `@page` as tall as the ticket made Edge centre
+  that small page on the driver's taller paper (80 x 297 or 80 x 3276) and push the payout code onto
+  a second page, which the driver cut on its own. The shop app now names no page size
+  (`lib/print.ts`): the receipt prints from the top left of the driver's paper, at most 76 (54) mm
+  wide and never wider than the paper (an 80 mm driver prints 72.1 mm). The Printer page's "Page
+  length" keeps the page-as-long-as-the-ticket for printers that accept it. Blank paper before the cut
+  is the driver's own "Feed distance after print" (the generic POS-80 driver: 30 mm by default, 15 mm
+  is enough), and that driver cuts after every page, so its paper must be longer than any ticket.
 - Tests: `apps/shop/src/lib/topup.test.ts`, `print-settings.test.ts`, `tickets.test.ts`,
   `apps/api/test/shop-desk.test.ts`, `shop-owner.test.ts`, `betting.test.ts`,
   `e2e/tests/shop-tickets.spec.ts` (empty top-up, the slip ID sold in one press, no reprint on a

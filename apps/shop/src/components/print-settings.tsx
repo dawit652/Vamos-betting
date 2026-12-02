@@ -127,6 +127,21 @@ export function PrintSettingsForm({ shopWidthMm }: { shopWidthMm: 58 | 80 }) {
             <option value="80">80 mm</option>
           </select>
         </label>
+        <label htmlFor="print-length">
+          {TEXT.printLength}
+          <select
+            id="print-length"
+            data-testid="print-length"
+            value={settings.length}
+            onChange={(e) => change({ length: e.target.value as PrintSettings['length'] })}
+          >
+            {(['paper', 'ticket'] as const).map((value) => (
+              <option key={value} value={value}>
+                {TEXT.printLengths[value]}
+              </option>
+            ))}
+          </select>
+        </label>
         <label htmlFor="print-side-margin">
           {TEXT.printSideMargin}
           <select

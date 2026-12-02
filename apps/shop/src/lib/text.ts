@@ -327,7 +327,8 @@ export const TEXT = {
   printerGuide: [
     "Install the thermal printer's Windows driver and make it the default printer.",
     'In the print dialog keep Margins on Default (or None), Scale 100% and Headers and footers off.',
-    'Set the paper to the shop width shown below (58 or 80 mm roll); if the driver asks for a length, take the longest it offers (for example 80 x 3276 mm). Nahubet makes each page exactly as long as the ticket, so the printer prints one sheet and cuts right after it.',
+    'Set the paper to the 80 mm roll (or 58 mm) that fits the shop width shown below; if the driver offers a length, pick a receipt or continuous roll (for example 80 x 3276 mm). Nahubet prints the ticket from the top of that paper on one sheet, never in the middle.',
+    'Blank paper after the ticket, before the cut, is set in the printer driver: Windows Settings → Printers → the printer → Printer properties → Device Settings → "Feed distance after print" (15 mm is usually enough; less can cut through the last line). Print a test receipt after changing it.',
     'To print without the dialog, start Chrome or Edge with --kiosk-printing.',
   ],
   printerWidth: 'Paper width of this shop',
@@ -361,6 +362,11 @@ export const TEXT = {
   } as Readonly<Record<string, string>>,
   printPaper: 'Paper width',
   printPaperShop: 'As set for this shop',
+  printLength: 'Page length',
+  printLengths: {
+    paper: "The printer's paper (recommended)",
+    ticket: "The ticket's own length (only printers that accept it; Edge on Windows centres it)",
+  } as Readonly<Record<string, string>>,
   printSideMargin: 'Side margin, mm',
   printBarcode: 'Barcode size',
   printBarcodes: { normal: 'Normal', large: 'Large' } as Readonly<Record<string, string>>,
