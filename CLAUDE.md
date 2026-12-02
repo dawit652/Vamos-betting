@@ -42,12 +42,16 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 2 Dec evening, second
-   account, `claude/happy-keller-i7cvrh`: **deployed as `8634f056`** (smoke 13 passed; migrations
-   0089, 0090; next free 0091): results faster (R6a), one admin alone, MCP review tools + opt-in
-   `feed_write`, one-page shop print, Amharic name, dashboard lines, betslip bar always shown.
-   **Owner next:** league setup script; print a test ticket; a new key with "Feed review: decide"
-   if wanted. Open: fixtures 30 days ahead? History: `docs/plans/history.md`.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 2 Dec night, first
+   account, `claude/eager-cerf-ox9vkq`: **deployed as `443acd8a`** = `8634f056` (R6a faster results,
+   one admin alone, MCP review tools, betslip bar) + the printer fix (tickets print from the top of
+   the driver's paper; Printer page "Page length"; shop only; no migration, next free 0091).
+   **Second account:** `git merge --ff-only origin/claude/eager-cerf-ox9vkq` before any deploy, or the
+   old printing returns. **Not deployed yet:** `daysBack: 3` in the league source file (set by hand on
+   the server 2 Dec; the server's checkout still says 1: do not run `feed-apifootball-setup.sh` first).
+   **Owner next:** a test ticket; approve the Champions League price moves; Europa and Conference
+   open from 3 Dec. Open: 5 big-club CL matches closed (duplicate teams?); 30 days of fixtures?
+   History: `docs/plans/history.md`.
 
 ## Overview
 
