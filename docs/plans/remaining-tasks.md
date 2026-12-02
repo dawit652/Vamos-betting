@@ -1,5 +1,19 @@
 # Remaining tasks (read this first; updated 1 Dec 2026)
 
+**2 Dec afternoon (first account, a read-only check of the live site with the AI agent key; nothing
+changed):**
+
+- `apifootball_pricing` was switched on at 14:51 Addis. Before that no price source fed the cups:
+  every The Odds API source is off although its key still has 19,408 of 20,000 credits.
+- Champions League: 3 of matchday 6's 18 games listed (Villarreal, Viking, LASK); API-Football
+  prices all 18 (9 bookmakers). Europa and Conference League: none listed. The server reads
+  API-Football fixtures 7 days ahead, so their 10 Dec games are created from 3 Dec; bookmakers had
+  not priced them yet.
+- Review queue: 1,113 open (fixture_missing 346, source_broken 203, result_unverified 144,
+  odds_approval 141, ratings_uncalibrated 94). API-Football Pro ends 13 Dec 2026.
+- Waiting for the owner: the scraper's `auto open run` log line and a query of the cups' events
+  (the commands are in the conversation) if the Champions League still shows 3 after an hour.
+
 **Newest, 2 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the server runs
 `587e747e`):**
 

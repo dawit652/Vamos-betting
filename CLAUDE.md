@@ -41,6 +41,8 @@ possible:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").
+   **2 Dec afternoon (first account, read only):** live check with the AI agent key; findings at the
+   top of `docs/plans/remaining-tasks.md` (cups closed for lack of prices, fixtures 7 days ahead).
    **Newest, 2 Dec (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed):** Today and
    a chosen day list the top leagues first with one box per league (30 a page; API `/events?top=`),
    Upcoming top leagues first, Conference League added to Top leagues, Check coupon marks each match
