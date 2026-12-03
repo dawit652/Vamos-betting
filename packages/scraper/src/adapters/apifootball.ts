@@ -2,6 +2,7 @@ import type { ScrapeScoreBasis } from '@vamos/core';
 import { z } from 'zod';
 import type {
   FetchPlanItem,
+  PlanHint,
   ParseOutcome,
   RateLimitReading,
   RawDocument,
@@ -53,7 +54,10 @@ import {
  *                                              observation vocabulary has no live status)
  *     FT                                       result `finished`; `regular_time` ONLY when
  *                                              `score.fulltime` equals `goals`, else `unknown`
- *     AET, PEN                                 result `finished`, score = `goals`, basis `unknown`
+ *     AET, PEN                                 result `finished`; the 90-minute `score.fulltime`
+ *                                              with `regular_time` when `score.fulltime` +
+ *                                              `score.extratime` = `goals`, else `goals` with
+ *                                              `unknown`
  *     PST, CANC                                fixture + result `postponed` / `cancelled` (no score)
  *     ABD                                      result `abandoned` (no score)
  *     AWD, WO                                  NOTHING (a warning): not a played score, and
@@ -61,12 +65,13 @@ import {
  *     anything else                            dropped with `unknown_status`
  *   A finished match yields a result only (not also a fixture), like every other adapter: the
  *   result carries the kickoff.
- * - AET and PEN never get `regular_time`. The basis is `unknown`, the most conservative existing
- *   one (R10 treats `unknown` and `includes_extra_time` alike: never settles, opens
- *   `score_basis_unknown`), because which number is the 90-minute score of such a match is exactly
- *   what check 0.4 has to measure. The score is `goals` (the total the API documents as excluding
- *   the shootout), the one number that is known not to be 90-minute only. A later rule that wants
- *   a 90-minute score from this source uses the events (`goalsAddUp`), not this adapter.
+ * - AET and PEN (rule R5a, owner, 3 Dec 2026: results within 20 minutes): `score.fulltime` is
+ *   the score after 90 minutes and `score.extratime` the goals of extra time alone (checked
+ *   against the goal minutes, 2 Dec 2026: Bayer Leverkusen v RB Leipzig, DFB-Pokal, 3-3 after 90
+ *   minutes, 4-5 after extra time; the board results already read `score.fulltime` the same
+ *   way). Only when `fulltime` + `extratime` = `goals` is the 90-minute score reported as
+ *   `regular_time`. Otherwise the basis is `unknown` with `goals` as the score (R10: never
+ *   settles, a person decides), as before.
  * - FT with `fulltime` null: no result (warning). Half time is read from `score.halftime` only
  *   when both sides are whole numbers and not above the full-time score, else it is left out.
  *
@@ -236,10 +241,16 @@ export function createApiFootballAdapter(
     descriptor,
     allowedHosts: config.allowedHosts,
     rateLimit: { read: readApiFootballRateLimit },
-    plan(now: Date): FetchPlanItem[] {
+    fastResults: true,
+    plan(now: Date, hint?: PlanHint): FetchPlanItem[] {
       const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
       const items: FetchPlanItem[] = [];
-      for (let offset = -config.daysBack; offset <= config.daysAhead; offset += 1) {
+      // A results-only run reads yesterday and today (UTC): a match still in its result window
+      // (kickoff + 90 min to + 6 h) kicked off on one of them. Full runs read every day.
+      const resultsOnly = hint?.resultsOnly === true;
+      const first = resultsOnly ? -Math.min(1, config.daysBack) : -config.daysBack;
+      const last = resultsOnly ? 0 : config.daysAhead;
+      for (let offset = first; offset <= last; offset += 1) {
         items.push({
           url: apiFootballUrl(isoDay(today + offset * DAY_MS)),
           purpose: 'both',
@@ -449,12 +460,33 @@ export function createApiFootballAdapter(
             );
           }
         } else {
-          // AET / PEN: the shootout is never part of it, and the 90-minute score is unverified.
-          total = goals;
-          basis = 'unknown';
-          if (total === null) {
-            collector.issue('warning', 'bad_score', `a ${code} match needs goals`, named);
-            return;
+          // AET / PEN (R5a, owner, 3 Dec 2026): score.fulltime is the 90-minute score and
+          // score.extratime the goals of extra time alone; the shootout is in neither. When they
+          // add up to `goals`, the 90-minute score is reported as regular time; else the total
+          // with an unknown basis, as before, and a person decides.
+          const extratime = pairOf(scores.extratime);
+          const addsUp =
+            fulltime !== null &&
+            extratime !== null &&
+            goals !== null &&
+            fulltime.home + extratime.home === goals.home &&
+            fulltime.away + extratime.away === goals.away;
+          if (addsUp) {
+            total = fulltime;
+            basis = 'regular_time';
+          } else {
+            total = goals;
+            basis = 'unknown';
+            if (total === null) {
+              collector.issue('warning', 'bad_score', `a ${code} match needs goals`, named);
+              return;
+            }
+            collector.issue(
+              'warning',
+              'score_disagrees',
+              `score.fulltime and score.extratime do not add up to goals for a ${code} match: reported with an unknown basis`,
+              named,
+            );
           }
         }
         const halfOk =

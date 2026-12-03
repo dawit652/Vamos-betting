@@ -1,4 +1,13 @@
-# Remaining tasks (read this first; updated 2 Dec 2026)
+# Remaining tasks (read this first; updated 3 Dec 2026)
+
+**Newest, 3 Dec (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no migration).**
+
+- **Results within 20 minutes of the final whistle** (owner): API-Football read every 2 minutes after
+  a match, alone settles after 10 minutes, cups by its per-match basis (R5a), after extra time on the
+  90-minute score; R6 45 minutes, R12 3 hours; board matches the same. Rules in docs/scraper.md.
+- **Review queue:** capped price notices and `fixture_missing` outside 7 days close by themselves.
+  The owner's manual list and the permanent fixes P1 to P10: `review-queue-permanent-fixes.md`.
+- **Site:** Games and Bingo buttons after the sports, each opens a "Coming soon" page.
 
 **Newest, 2 Dec evening (second account, `claude/happy-keller-i7cvrh`, pushed, not deployed; the
 server runs `b85ea0b4`). All checks pass, including the e2e of the changed flows (21 specs).**

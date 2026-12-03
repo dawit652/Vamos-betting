@@ -29,6 +29,9 @@ export const routes = {
   search: '/search',
   myBets: '/my-bets',
   jackpot: '/jackpot',
+  /** Placeholder pages (coming soon); not sports, so no lists or API calls. */
+  games: '/games',
+  bingo: '/bingo',
   account: '/account',
   wallet: '/wallet',
   deposit: '/wallet/deposit',

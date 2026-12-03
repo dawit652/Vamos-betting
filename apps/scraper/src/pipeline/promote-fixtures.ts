@@ -1088,5 +1088,24 @@ async function flagMissing(
   for (const item of missing) {
     await ctx.db.transaction((tx) => openGateReviews(tx, [item.review], now));
   }
+  // Owner, 3 Dec 2026: an open item whose match is no longer flagged (listed again, started, or
+  // further away than MISSING_HORIZON_MS) is answered; the queue keeps what a person can act on.
+  const flagged = new Set(missing.map((item) => item.review.subjectKey));
+  const open = await ctx.db
+    .select({ subjectKey: scrapeReviewItems.subjectKey })
+    .from(scrapeReviewItems)
+    .where(
+      and(eq(scrapeReviewItems.kind, 'fixture_missing'), eq(scrapeReviewItems.status, 'open')),
+    );
+  for (const { subjectKey } of open) {
+    if (flagged.has(subjectKey)) continue;
+    await ctx.db.transaction((tx) =>
+      closeReviewItemsBySubject(tx, subjectKey, {
+        kinds: ['fixture_missing'],
+        resolution: 'listed again, started, or more than 7 days away (F5)',
+        now,
+      }),
+    );
+  }
   return missing.length;
 }

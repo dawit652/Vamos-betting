@@ -24,8 +24,8 @@ import {
   MINUTE_MS,
   matchEvent,
   reviewsOf,
+  OVERDUE_AFTER_KICKOFF_MS,
   scoreContradicts,
-  UNVERIFIED_AFTER_MS,
   type CompetitionPolicy,
   type GateReview,
   type ResolvedObservation,
@@ -234,9 +234,12 @@ const RESULT_ITEM_KINDS = [
 /** A dismissed overdue item stays quiet this long; a match still unsettled after that is raised again. */
 const OVERDUE_SNOOZE_MS = 24 * HOUR_MS;
 
-/** When a match with no score from any source needs a person: R1's shortest match plus R6's waiting time. */
+/** The items an applied result always answers. */
+const APPLIED_CLOSES = ['result_ready', 'result_unverified', 'result_overdue'] as const;
+
+/** When a match with no score from any source needs a person (R12, OVERDUE_AFTER_KICKOFF_MS). */
 const overdueAtMs = (event: ScrapedEvent): number =>
-  event.startTime.getTime() + MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS;
+  event.startTime.getTime() + OVERDUE_AFTER_KICKOFF_MS;
 
 /** The ids of the events that an open result item (of the kinds above) is about. */
 async function eventsWithOpenResultItems(ctx: ScraperContext): Promise<Set<string>> {
@@ -350,7 +353,7 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
       const reason =
         row === undefined || row.status !== 'scheduled' || row.resultedAt !== null
           ? 'the event has a result'
-          : row.startTime.getTime() + MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS > now.getTime()
+          : row.startTime.getTime() + OVERDUE_AFTER_KICKOFF_MS > now.getTime()
             ? 'the kickoff moved later'
             : asked.has(eventId)
               ? 'another item asks for the result'
@@ -478,7 +481,13 @@ export async function applyConfirmedResult(
     const hashes = await evidenceHashes(tx, input.observations, input.score);
     await markRawKeep(tx, hashes);
     await closeReviewItemsBySubject(tx, input.feedRef, {
-      kinds: ['result_ready', 'result_unverified', 'result_overdue'],
+      // The gates apply only with nothing against the score (no dissent, void status, kickoff
+      // or basis doubt left), so their older items about it are answered too (owner, 3 Dec 2026:
+      // such items stayed open for days). A person's confirmation closes only its own kinds.
+      kinds:
+        input.via === 'auto'
+          ? [...APPLIED_CLOSES, 'score_basis_unknown', 'result_conflict', 'cancellation_proposed']
+          : APPLIED_CLOSES,
       resolution: 'the result was applied',
       now,
     });

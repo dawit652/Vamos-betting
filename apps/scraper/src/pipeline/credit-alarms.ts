@@ -27,7 +27,7 @@ import {
  * | unauthorized       | an answer refused the key (401)             | a read succeeds             |
  * | unexpected_cost    | a request cost more than expected (G3)      | a person dismisses it       |
  * | market_stale       | a market-priced match within 24 h kept old prices | fresh prices arrive   |
- * | odds_out_of_line   | a selection is priced above the best book price (O7) | none is any more     |
+ * | odds_out_of_line   | a selection is priced above the best book price and not capped (O7) | none is any more, or it is capped |
  * | rate_limit_low     | a daily-limited API left under 10% of today's requests | a reading above it |
  *
  * The first five also tell the owner (plan task 1.11): when `ref.alerts` has an owner number, the
@@ -346,10 +346,14 @@ export async function syncOutOfLineAlarm(
   },
 ): Promise<void> {
   const subjectKey = outOfLineSubject(input.eventId);
-  if (input.outOfLine.length === 0) {
+  if (input.outOfLine.length === 0 || input.capped) {
+    // Owner, 3 Dec 2026: a price already capped at the best book price needs nobody (202 such
+    // notices filled the queue); only prices left above it (the cap switched off) ask a person.
     await closeReviewItemsBySubject(tx, subjectKey, {
       kinds: ['source_broken'],
-      resolution: 'no selection is priced above the best book price any more',
+      resolution: input.capped
+        ? 'capped at the best bookmaker price automatically (O7): nothing to do'
+        : 'no selection is priced above the best book price any more',
       now: input.now,
     });
     return;
@@ -361,10 +365,8 @@ export async function syncOutOfLineAlarm(
     { creditKey: '', sourceId: 'market', runId: input.eventId, now: input.now },
     subjectKey,
     'odds_out_of_line',
-    input.capped ? 'info' : 'warning',
-    input.capped
-      ? `${what} capped at the best bookmaker price (O7)`
-      : `${what} priced above the best bookmaker price, not capped (SCRAPER_CAP_AT_BEST_PRICE=off)`,
+    'warning',
+    `${what} priced above the best bookmaker price, not capped (SCRAPER_CAP_AT_BEST_PRICE=off)`,
     {
       eventId: input.eventId,
       feedRef: input.feedRef,

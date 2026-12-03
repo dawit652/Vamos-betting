@@ -1,6 +1,6 @@
 import { parseReviewPayload } from '@vamos/contracts';
 import { resolveReviewItem, setCompetitionPolicy } from '@vamos/db';
-import { MIN_MATCH_DURATION_MS, UNVERIFIED_AFTER_MS } from '@vamos/scraper';
+import { OVERDUE_AFTER_KICKOFF_MS } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { flagOverdueResults, promoteResults } from '../src/pipeline/promote-results';
@@ -29,7 +29,7 @@ import {
  */
 
 /** The moment a match with no score from any source needs a person. */
-const OVERDUE_AT = new Date(KICKOFF.getTime() + MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS);
+const OVERDUE_AT = new Date(KICKOFF.getTime() + OVERDUE_AFTER_KICKOFF_MS);
 
 let h: Harness;
 afterEach(async () => {
@@ -93,16 +93,16 @@ describe('result_overdue (F-04)', () => {
         home: 'Arsenal',
         away: 'Chelsea',
         kickoff: KICKOFF.toISOString(),
-        hoursSinceKickoff: 7,
+        hoursSinceKickoff: 3,
         exposure: { openBets: 0, totalStake: '0' },
       });
 
-      h.advance(30 * MINUTE);
+      h.advance(60 * MINUTE);
       expect(await flagOverdueResults(h.ctx)).toEqual({ opened: 0, closed: 0 });
       const open = await overdueItems('open');
       expect(open).toHaveLength(1);
       expect(open[0]!.id).toBe(item!.id);
-      expect(open[0]!.payload.hoursSinceKickoff).toBe(8);
+      expect(open[0]!.payload.hoursSinceKickoff).toBe(4);
       // Nothing about the event itself changed: no result, no cancellation.
       expect(
         await h.count(

@@ -137,12 +137,11 @@ function referenceResult(
   }
   const regular = mine.filter((o) => o.obs.scoreBasis === 'regular_time');
   if (regular.length > 0) {
-    // R6: six hours after the earliest possible end.
-    if (now >= earliestEnd + 6 * 60 * 60 * 1000)
-      return { action: 'hold', kind: 'result_unverified' };
+    // R6: 45 minutes after the earliest possible end (owner, 3 Dec 2026; it was six hours).
+    if (now >= earliestEnd + 45 * 60 * 1000) return { action: 'hold', kind: 'result_unverified' };
     return basisDoubt
       ? { action: 'hold', kind: 'score_basis_unknown' }
-      : { action: 'wait', until: earliestEnd + 6 * 60 * 60 * 1000 };
+      : { action: 'wait', until: earliestEnd + 45 * 60 * 1000 };
   }
   return { action: 'hold', kind: 'score_basis_unknown' };
 }

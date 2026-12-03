@@ -28,6 +28,10 @@ export const common = {
     responsibleGambling: 'Responsible gambling',
     main: 'Main navigation',
     sports: 'Sports',
+    games: 'Games',
+    bingo: 'Bingo',
+    comingSoon: 'Coming soon',
+    comingSoonBody: '{name} is coming soon to Nahubet. Stay tuned!',
   },
   header: {
     login: 'Log in',

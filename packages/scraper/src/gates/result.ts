@@ -3,6 +3,7 @@ import {
   KICKOFF_TOLERANCE_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_MATCH_DURATION_MS,
+  PER_MATCH_BASIS_UPSTREAMS,
   SINGLE_SOURCE_CONFIRM_MS,
   SINGLE_SOURCE_RESULT_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
@@ -72,13 +73,15 @@ import {
  * - R8 also flags a void status observed after a finished result;
  * - a result is applied without a person only when the policy has `autoResults`
  *   on AND is `enabled` (switching a competition off is the kill switch, S4) AND is
- *   not an `extraTime` competition; otherwise the agreed score goes to a person
+ *   not an `extraTime` competition, unless every finished score comes from an upstream
+ *   that reads the basis of each match (R5a, PER_MATCH_BASIS_UPSTREAMS: API-Football,
+ *   football-data.org; owner, 3 Dec 2026); otherwise the agreed score goes to a person
  *   as `result_ready`;
  * - R6a (owner's decision, 2 Dec 2026): a final score from ONE upstream is applied
  *   without a person only when that upstream may decide alone
  *   (SINGLE_SOURCE_RESULT_UPSTREAMS: API-Football), the policy is automatic as above,
  *   there is no finding at all, every finished observation is in regular time (an
- *   API-Football FT; extra time and penalties come with an unknown basis, R10), the
+ *   API-Football FT, or the 90-minute score of an AET / PEN that adds up: apifootball.ts), the
  *   half time is there when the event needs it, and every observation of the fixture
  *   has stood SINGLE_SOURCE_CONFIRM_MS (never less than the R4 wait, so one source is
  *   never quicker than two). Anything else keeps R6: the waiting time, then a person.
@@ -315,17 +318,26 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   // one of those voters must give it, and every voter that gives it agrees (R3 above). A source
   // without a half time is silence on it, as it is for dissent (scoreContradicts).
   const regular = finished.filter((o) => o.obs.scoreBasis === 'regular_time');
-  const voters = regular;
+  // R5a (owner, 3 Dec 2026): in an extra-time competition, once an upstream that reads the basis
+  // of each match (PER_MATCH_BASIS_UPSTREAMS) gave a regular-time score, only such scores vote.
+  // The others still count for dissent (R3) and their basis (R10) above, and must stand the R4
+  // wait; a source whose basis is one setting for every match never decides such a match.
+  const readsEachMatch = (o: (typeof regular)[number]): boolean =>
+    PER_MATCH_BASIS_UPSTREAMS.has(upstreamKey(o.upstream));
+  const perMatchVoting = policy.extraTime === true && regular.some(readsEachMatch);
+  const voters = perMatchVoting ? regular.filter(readsEachMatch) : regular;
   const voices = voters.map((o) => ({ sourceId: o.obs.sourceId, upstream: o.upstream }));
   const independent = countIndependent(voices);
   const agreed = agreedScore(voters, needsHalfTime);
   const halfTimeReady = !needsHalfTime || (agreed !== null && agreed.htHome !== null);
 
   // R5: automatic only with auto_results, the policy switched on (the kill switch, S4),
-  // no extra-time competition (a wrongly configured source could pass an extra-time
-  // score off as regular time) and no basis doubt (R10).
+  // no basis doubt (R10) and no extra-time competition (a wrongly configured source could
+  // pass an extra-time score off as regular time), unless only per-match bases vote (R5a).
   const automatic =
-    policy.autoResults === true && policy.enabled === true && policy.extraTime !== true;
+    policy.autoResults === true &&
+    policy.enabled === true &&
+    (policy.extraTime !== true || perMatchVoting);
 
   if (independent >= MIN_INDEPENDENT_SOURCES && agreed !== null && halfTimeReady) {
     // R4: every observation of the fixture unchanged for the delay.
@@ -376,7 +388,12 @@ export function decideResult(input: ResultGateInput): ResultDecision {
       halfTimeReady
     ) {
       const standMs = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirmMs);
-      const standsAtMs = Math.max(...mine.map(stableSinceMs)) + standMs;
+      // The deciding upstream's scores stand R6a's wait; every other observation of the match
+      // (an agreeing score that does not vote, R5a, or a source not caught up) the R4 wait.
+      const voting = new Set(voters);
+      const standsAtMs = Math.max(
+        ...mine.map((o) => stableSinceMs(o) + (voting.has(o) ? standMs : confirmMs)),
+      );
       if (standsAtMs > nowMs) {
         return { action: 'wait', until: new Date(standsAtMs), reason: 'single_source' };
       }

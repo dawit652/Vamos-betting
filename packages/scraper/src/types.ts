@@ -260,6 +260,12 @@ export interface FetchPlanItem {
   revalidate?: false;
 }
 
+/** What the scheduler asks of one run's plan. */
+export interface PlanHint {
+  /** Only the requests that can hold a match still in its result window (fastResults). */
+  readonly resultsOnly?: boolean;
+}
+
 /**
  * One source of data. Pure: no network, no clock, no randomness. `parse`
  * never throws; whatever goes wrong becomes an issue in the outcome.
@@ -268,8 +274,14 @@ export interface SourceAdapter {
   readonly descriptor: SourceDescriptor;
   /** Hosts this adapter may fetch; the fetcher refuses every other host, redirects included. */
   readonly allowedHosts: readonly string[];
-  /** The requests of one run. */
-  plan(now: Date): FetchPlanItem[];
+  /** The requests of one run; `hint.resultsOnly` asks for the result window only (fastResults). */
+  plan(now: Date, hint?: PlanHint): FetchPlanItem[];
+  /**
+   * Owner, 3 Dec 2026 (results within 20 minutes): a results-only plan (`hint.resultsOnly`) is
+   * cheap, so while a match is in its result window the scheduler runs this source every
+   * RESULTS_HOT_INTERVAL_MS and asks for the full plan once per fixtures interval.
+   */
+  readonly fastResults?: boolean;
   parse(doc: RawDocument): ParseOutcome;
   /** A metered API: what it says each response cost, and what one request should cost. */
   readonly usage?: ApiUsageReader;

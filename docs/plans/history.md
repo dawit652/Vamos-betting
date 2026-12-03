@@ -4,6 +4,19 @@ Moved out of CLAUDE.md on 2 Dec 2026 so that every session loads less (owner: "c
 mechanism not to consume too much tokens"). CLAUDE.md keeps only the short resume card; read this
 file only when a task needs an old detail (search it with grep, do not read it whole).
 
+## 2 Dec night (the resume card replaced on 3 Dec 2026, verbatim)
+
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 2 Dec night, first
+   account, `claude/eager-cerf-ox9vkq`: **deployed as `443acd8a`** = `8634f056` (R6a faster results,
+   one admin alone, MCP review tools, betslip bar) + the printer fix (tickets print from the top of
+   the driver's paper; Printer page "Page length"; shop only; no migration, next free 0091).
+   **Second account:** `git merge --ff-only origin/claude/eager-cerf-ox9vkq` before any deploy, or the
+   old printing returns. **Not deployed yet:** `daysBack: 3` in the league source file (set by hand on
+   the server 2 Dec; the server's checkout still says 1: do not run `feed-apifootball-setup.sh` first).
+   **Owner next:** a test ticket; approve the Champions League price moves; Europa and Conference
+   open from 3 Dec. Open: 5 big-club CL matches closed (duplicate teams?); 30 days of fixtures?
+   History: `docs/plans/history.md`.
+
 ## Until 2 Dec 2026 (the old "Where we are" item of CLAUDE.md, verbatim)
 
 8. **Where we are** (update this item first after every limit, cheaply; see "The token budget").

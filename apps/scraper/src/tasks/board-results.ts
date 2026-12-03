@@ -21,9 +21,12 @@ import {
   decideNarobetResult,
   MARKET_CLOSE_LEAD_MS,
   matchApiFootballFixture,
+  MIN_MATCH_DURATION_MS,
   mrzResultsPath,
   parseApiFootballFixtures,
   parseMrzResults,
+  RESULTS_WINDOW_END_MS,
+  SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
   type MrzResult,
 } from '@vamos/scraper';
@@ -51,13 +54,26 @@ import { auditScraper } from '../pipeline/common';
  * that nobody bet on is cancelled (cancelStuckBoardEvents, owner's decision O-F1 of 23 Nov 2026).
  */
 
-export const BOARD_RESULTS_INTERVAL_MS = 15 * 60_000;
-/** Do not ask before this long after kickoff (a match lasts about two hours with the break). */
-export const BOARD_RESULT_LAG_MS = 2 * 60 * 60_000;
+/**
+ * Owner, 3 Dec 2026 ("settlement should not take more than 20 minutes"): a pass every 2 minutes
+ * that asks only about the matches in their result window (kickoff + BOARD_RESULT_LAG_MS to
+ * + RESULTS_WINDOW_END_MS), and a full pass over BOARD_RESULT_WINDOW_MS every
+ * BOARD_RESULTS_FULL_PASS_MS. A pass with nothing to ask sends no request.
+ */
+export const BOARD_RESULTS_INTERVAL_MS = 2 * 60_000;
+export const BOARD_RESULTS_FULL_PASS_MS = 15 * 60_000;
+/** Do not ask before this long after kickoff: R1's shortest match (it was 2 hours). */
+export const BOARD_RESULT_LAG_MS = MIN_MATCH_DURATION_MS;
 /** Stop asking after this long: what is still open is left to a person. */
 export const BOARD_RESULT_WINDOW_MS = 3 * DAY_MS;
-/** A reported score must stand this long before it settles. */
-export const BOARD_RESULT_CONFIRM_MS = 15 * 60_000;
+/** A reported score must stand this long before it settles (R6a's wait; it was 15 minutes). */
+export const BOARD_RESULT_CONFIRM_MS = SINGLE_SOURCE_CONFIRM_MS;
+
+/** Which pending matches a pass asks about: by default all of BOARD_RESULT_WINDOW_MS. */
+export interface BoardResultsPassOptions {
+  /** Only matches that kicked off at most this long ago (the 2-minute pass: the result window). */
+  readonly maxAgeMs?: number;
+}
 /** Kickoff days asked per pass (each is one request). */
 const MAX_DAYS_PER_PASS = 4;
 
@@ -74,7 +90,10 @@ export interface BoardResultsSummary {
 
 const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
-export async function runBoardResults(ctx: ScraperContext): Promise<BoardResultsSummary> {
+export async function runBoardResults(
+  ctx: ScraperContext,
+  options: BoardResultsPassOptions = {},
+): Promise<BoardResultsSummary> {
   const now = ctx.clock();
   const summary: BoardResultsSummary = {
     pending: 0,
@@ -86,7 +105,7 @@ export async function runBoardResults(ctx: ScraperContext): Promise<BoardResults
   const pending = await boardEventsWithoutResult(ctx.db, {
     now,
     lagMs: BOARD_RESULT_LAG_MS,
-    maxAgeMs: BOARD_RESULT_WINDOW_MS,
+    maxAgeMs: options.maxAgeMs ?? BOARD_RESULT_WINDOW_MS,
     limit: 500,
   });
   summary.pending = pending.length;
@@ -259,6 +278,7 @@ export async function runNarobetResults(
   ctx: ScraperContext,
   fetchMrzResults: (since: Date) => Promise<Map<number, MrzResult> | null> = (since) =>
     readMrzResults(ctx, since),
+  options: BoardResultsPassOptions = {},
 ): Promise<NarobetResultsSummary> {
   const now = ctx.clock();
   const summary: NarobetResultsSummary = {
@@ -272,7 +292,7 @@ export async function runNarobetResults(
   const pending = await narobetEventsWithoutResult(ctx.db, {
     now,
     lagMs: BOARD_RESULT_LAG_MS,
-    maxAgeMs: BOARD_RESULT_WINDOW_MS,
+    maxAgeMs: options.maxAgeMs ?? BOARD_RESULT_WINDOW_MS,
     limit: 500,
   });
   summary.pending = pending.length;
@@ -409,12 +429,18 @@ export function stuckBoardEventsTask(ctx: ScraperContext): IntervalTask {
 
 export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
   if ((process.env[API_FOOTBALL_SECRET] ?? '').trim() === '') return null;
+  /** When the last full pass started (per process: a restart begins with one). */
+  let lastFullAt: number | null = null;
   return intervalTask({
     name: 'hulusport-results',
     intervalMs: BOARD_RESULTS_INTERVAL_MS,
     run: async () => {
-      const hulusport = await runBoardResults(ctx);
-      const narobet = await runNarobetResults(ctx);
+      const nowMs = ctx.clock().getTime();
+      const full = lastFullAt === null || nowMs - lastFullAt >= BOARD_RESULTS_FULL_PASS_MS;
+      if (full) lastFullAt = nowMs;
+      const pass: BoardResultsPassOptions = full ? {} : { maxAgeMs: RESULTS_WINDOW_END_MS };
+      const hulusport = await runBoardResults(ctx, pass);
+      const narobet = await runNarobetResults(ctx, undefined, pass);
       // API-Football's health (service-health task, G7): failed requests, or a pass that asked.
       const failed = hulusport.failedRequests + narobet.failedRequests;
       if (failed > 0) {

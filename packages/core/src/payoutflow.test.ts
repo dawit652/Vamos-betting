@@ -222,7 +222,7 @@ describe('assessManualPayout: auto_settle and the human settle', () => {
             approvedBy !== null &&
             approvedBy !== AUTO_SETTLE_ACTOR &&
             payingBy !== null &&
-            payingBy !== approvedBy &&
+            // Owner, 2 Dec 2026: the approver may claim and pay, so may be the claimer here.
             !payingBy.startsWith('system:');
           expect(verdict.ok).toBe(allowed);
         },

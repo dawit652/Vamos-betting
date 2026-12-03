@@ -7,6 +7,12 @@ export const common: DeepPartial<Messages['common']> = {
     name: 'Nahubet',
     tagline: 'Qabsiisa ispoortii salphaa',
   },
+  nav: {
+    games: 'Taphoota',
+    bingo: 'Biingoo',
+    comingSoon: 'Dhiyootti ni dhufa',
+    comingSoonBody: '{name} dhiyootti Nahubet irratti ni dhufa.',
+  },
   demo: {
     banner: 'Haala yaalii – maallaqa dhugaa hin fayyadamu.',
   },

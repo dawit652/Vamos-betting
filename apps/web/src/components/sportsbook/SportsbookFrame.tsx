@@ -163,6 +163,19 @@ export async function SportsbookFrame({
                 </Link>
               );
             })}
+            {/* Not sports: placeholder pages that say "Coming soon". */}
+            <Link href={routes.games} className="chip" prefetch={false}>
+              <span aria-hidden="true" className="text-xl leading-none">
+                🎮
+              </span>
+              <span className="lg:min-w-0 lg:flex-1 lg:truncate">{t('common.nav.games')}</span>
+            </Link>
+            <Link href={routes.bingo} className="chip" prefetch={false}>
+              <span aria-hidden="true" className="text-xl leading-none">
+                🎱
+              </span>
+              <span className="lg:min-w-0 lg:flex-1 lg:truncate">{t('common.nav.bingo')}</span>
+            </Link>
           </nav>
         </div>
         {featured.length > 0 ? (

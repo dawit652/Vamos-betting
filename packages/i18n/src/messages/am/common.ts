@@ -26,6 +26,10 @@ export const common: Messages['common'] = {
     responsibleGambling: 'ኃላፊነት የተሞላበት ውርርድ',
     main: 'ዋና ማውጫ',
     sports: 'ስፖርቶች',
+    games: 'ጨዋታዎች',
+    bingo: 'ቢንጎ',
+    comingSoon: 'በቅርቡ ይመጣል',
+    comingSoonBody: '{name} በቅርቡ ወደ ናሁቤት ይመጣል።',
   },
   header: {
     login: 'ግባ',

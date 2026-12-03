@@ -7,6 +7,7 @@ import {
   MIN_MATCH_DURATION_MS,
   MIN_RESULT_CONFIRM_MS,
   MINUTE_MS,
+  PER_MATCH_BASIS_UPSTREAMS,
   SINGLE_SOURCE_CONFIRM_MS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
@@ -20,7 +21,8 @@ import { decideResult, type ResultDecision, type ResultExposure } from './result
 import { reviewsOf } from './review';
 import { END, FEED_REF, KICKOFF, makeEvent, makePolicy, NAMES, resultObs, score } from './testkit';
 
-const NOW = END + HOUR_MS;
+// Past the R4 and R6a waits, before R6 asks a person (45 minutes since 3 Dec 2026).
+const NOW = END + 30 * MINUTE_MS;
 const EXPOSURE: ResultExposure = { openBets: 3, totalStake: 12_345n };
 
 interface Opts {
@@ -436,8 +438,40 @@ describe('R6a one source that may decide alone (owner, 2 Dec 2026)', () => {
     expect(kinds(decide([fd], { now: END + UNVERIFIED_AFTER_MS }))).toEqual(['result_unverified']);
   });
 
-  it('a competition not on automatic results, switched off or with extra time keeps R6', () => {
-    for (const policy of [{ autoResults: false }, { enabled: false }, { extraTime: true }]) {
+  it('with extra time on, API-Football alone still decides (R5a: its basis is read per match)', () => {
+    const policy = { extraTime: true };
+    expect(decide([apiFootball()], { now: standsAt - 1, policy }).action).toBe('wait');
+    expect(decide([apiFootball()], { now: standsAt, policy }).action).toBe('apply');
+  });
+
+  it('with extra time on, scores from configured-basis sources never decide (R5a)', () => {
+    const policy = { extraTime: true };
+    // Two such sources agreeing: a person confirms, as before.
+    const two = [
+      resultObs({ source: 's1', upstream: 'u1' }),
+      resultObs({ source: 's2', upstream: 'u2' }),
+    ];
+    expect(kinds(decide(two, { now: standsAt, policy }))).toEqual(['result_ready']);
+    // An agreeing one beside API-Football does not vote, and only has to stand the R4 wait.
+    const beside = resultObs({
+      source: 's1',
+      upstream: 'u1',
+      changedAt: standsAt - MIN_RESULT_CONFIRM_MS,
+    });
+    expect(decide([apiFootball(), beside], { now: standsAt - 1, policy }).action).toBe('wait');
+    expect(decide([apiFootball(), beside], { now: standsAt, policy })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports'],
+    });
+    // One that disagrees still stops it (R3).
+    const against = resultObs({ source: 's1', upstream: 'u1', score: score(0, 0) });
+    expect(kinds(decide([apiFootball(), against], { now: standsAt, policy }))).toContain(
+      'result_conflict',
+    );
+  });
+
+  it('a competition not on automatic results or switched off keeps R6', () => {
+    for (const policy of [{ autoResults: false }, { enabled: false }]) {
       expect(decide([apiFootball()], { now: standsAt, policy })).toMatchObject({
         action: 'wait',
         until: new Date(END + UNVERIFIED_AFTER_MS),
@@ -1008,19 +1042,26 @@ describe('properties', () => {
         applies++;
         const nowMs = END + s.nowOff;
         expect(KICKOFF + MIN_MATCH_DURATION_MS).toBeLessThanOrEqual(nowMs);
-        expect([s.autoResults, s.enabled, s.extraTime]).toEqual([true, true, false]);
+        expect([s.autoResults, s.enabled]).toEqual([true, true]);
         const mine = observations.filter(belongs);
-        // R2: the full time has two upstreams among all finished scores; a needed half time
-        // comes from at least one of them (checked below against every score that gives one).
-        // R6a: or API-Football alone, every observation unchanged for 20 minutes (or the R4 wait).
-        const voters = mine;
-        const upstreams = new Set(voters.map((o) => o.upstream.trim().toLowerCase()));
+        // R5a: with extra time on, only upstreams that read each match's basis vote.
+        const key = (o: (typeof mine)[number]): string => o.upstream.trim().toLowerCase();
+        const voters = s.extraTime
+          ? mine.filter((o) => PER_MATCH_BASIS_UPSTREAMS.has(key(o)))
+          : mine;
+        if (s.extraTime) expect(voters.length).toBeGreaterThan(0);
+        // R2: the full time has two upstreams among the voters; a needed half time comes from at
+        // least one of them (checked below against every score that gives one). R6a: or
+        // API-Football alone, its scores unchanged for R6a's wait, every other observation for R4's.
+        const upstreams = new Set(voters.map(key));
+        const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
         if (upstreams.size === 1) {
           expect([...upstreams]).toEqual(['api-sports']);
-          const stand = Math.max(SINGLE_SOURCE_CONFIRM_MS, s.confirmMs, MIN_RESULT_CONFIRM_MS);
+          const stand = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirm);
           for (const o of mine) {
             expect(
-              Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + stand,
+              Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) +
+                (voters.includes(o) ? stand : confirm),
             ).toBeLessThanOrEqual(nowMs);
           }
         } else {

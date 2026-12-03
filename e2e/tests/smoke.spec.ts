@@ -25,3 +25,16 @@ test('odds buttons name the selection, market and match for screen readers', asy
   // e.g. "Chelsea, Match Result, Chelsea v Manchester United: odds 1.68" (or ": suspended").
   await expect(button).toHaveAccessibleName(/^.+, .+, .+ v .+: (odds \d+\.\d{2,3}|suspended)$/);
 });
+
+test('Games and Bingo buttons open their coming-soon pages', async ({ page, context }) => {
+  await context.addCookies([{ name: 'vamos_locale', value: 'en', url: WEB_URL }]);
+  for (const [name, path] of [
+    ['Games', '/games'],
+    ['Bingo', '/bingo'],
+  ] as const) {
+    await page.goto('/');
+    await page.getByRole('link', { name }).first().click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByTestId('coming-soon')).toContainText('coming soon');
+  }
+});

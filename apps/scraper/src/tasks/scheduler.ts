@@ -7,9 +7,12 @@ import {
   creditStatus,
   DAY_MS,
   fixturesPollIntervalMs,
+  FIXTURES_POLL_INTERVAL_MS,
   marketOddsPollIntervalMs,
   meteredResultsPollIntervalMs,
   MIN_LEAD_MS,
+  RESULTS_HOT_INTERVAL_MS,
+  resultsOnlyRun,
   resultsPollIntervalMs,
   utcMonthStart,
   type CreditGuardMode,
@@ -161,7 +164,11 @@ function pollIntervalMs(
     purposes.some((purpose) => purpose === kind || purpose === 'both');
   const intervals: number[] = [];
   if (wants('fixtures')) intervals.push(fixturesPollIntervalMs());
-  if (wants('results')) intervals.push(resultsPollIntervalMs(now, pending));
+  if (wants('results')) {
+    // A cheap results-only plan (fastResults, owner 3 Dec 2026: results within 20 minutes).
+    const fastMs = adapter?.fastResults === true ? RESULTS_HOT_INTERVAL_MS : undefined;
+    intervals.push(resultsPollIntervalMs(now, pending, fastMs));
+  }
   return Math.min(...(intervals.length > 0 ? intervals : [fixturesPollIntervalMs()]));
 }
 
@@ -233,6 +240,8 @@ export async function runDueSources(
   });
 
   const due: ScrapeSource[] = [];
+  /** Due sources whose run asks for the result window only (fastResults). */
+  const resultsOnly = new Set<string>();
   for (const source of sources) {
     const h = health.get(source.id);
     const failures = h?.consecutiveFailures ?? 0;
@@ -275,6 +284,15 @@ export async function runDueSources(
       if (retryAt !== null) continue;
     }
     due.push(source);
+    // In the results window a fastResults source reads only the result days between its full
+    // runs (one per fixtures interval): cheaper than its full plan every time.
+    if (
+      adapter?.fastResults === true &&
+      intervalMs < FIXTURES_POLL_INTERVAL_MS &&
+      resultsOnlyRun(now, lastRunAt)
+    ) {
+      resultsOnly.add(source.id);
+    }
   }
   summary.due = due.length;
 
@@ -288,7 +306,10 @@ export async function runDueSources(
     for (let group = queue.shift(); group !== undefined; group = queue.shift()) {
       for (const source of group) {
         try {
-          const result = await runSource(ctx, source, { trigger: 'schedule' });
+          const result = await runSource(ctx, source, {
+            trigger: 'schedule',
+            resultsOnly: resultsOnly.has(source.id),
+          });
           if (result.status === 'locked') summary.locked += 1;
           else summary.ran += 1;
         } catch (error) {

@@ -174,9 +174,12 @@ same migration (`packages/db/test/app-role.test.ts` checks it).
   writes an audit record (`actor` = `SCRAPER_ACTOR`). After commit it publishes
   the live deltas the services return (as the worker does).
 - Everything is idempotent: re-running any step changes nothing.
-- Cadence (proposed, tune in shadow mode): fixtures every 15 min; results
-  every 5 min from kickoff + 90 min until the event is resulted, otherwise
-  every 60 min.
+- Cadence: fixtures every 15 min; results every 5 min from kickoff + 90 min until the event is
+  resulted (up to 6 h), otherwise every 60 min. A source whose adapter has `fastResults`
+  (API-Football by date) polls every 2 min (`RESULTS_HOT_INTERVAL_MS`) in that window; only one run
+  per 15-minute slot is a full run, the others read yesterday and today only (`PlanHint.resultsOnly`,
+  `resultsOnlyRun`). That costs fewer requests than the old 5-minute full runs (owner, 3 Dec 2026:
+  results settled within 20 minutes of the final whistle).
 - Not in version 1: live scores, headless-browser fetching.
 
 ## 6. Rules (normative)
@@ -245,7 +248,10 @@ Every rule has an id; tests cite the id in their names. Constants are in
 - **F5 Absence never cancels.** A fixture missing from a source changes
   nothing. An event no enabled source has listed in a successful run for
   `MISSING_AFTER_MS` opens `fixture_missing`. Nothing is cancelled because a
-  page did not contain it.
+  page did not contain it. Only a match still to come within `MISSING_HORIZON_MS` (7 days) is
+  flagged: a match further away is simply not on the sources' pages yet, and one that started is
+  `result_overdue`'s (R12). Open items about any other match close by themselves (owner, 3 Dec
+  2026).
 - **F6 Postponed / cancelled** statuses are never applied automatically: they
   void bets. They open `cancellation_proposed` with the sources that said so.
 - **F6c Fixture conflicts close when the sources agree again.** A `fixture_conflict` raised only
@@ -442,20 +448,31 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   (`DEFAULT_RESULT_CONFIRM_MS`, never below `MIN_RESULT_CONFIRM_MS`) and no
   observation changed to a conflicting state in that time.
 - **R5 Apply.** With the competition's `auto_results` on, the policy `enabled`
-  and `extra_time` off, apply with `resultEvent(status 'finished')`; otherwise
+  and `extra_time` off (or on, under R5a), apply with `resultEvent(status 'finished')`; otherwise
   open `result_ready` (with the exposure, R9) and a trader confirms. A policy
-  that is switched off (S4) or has `extra_time` (a source wrongly configured as
-  regular time could pass a longer-play score off) never applies by itself.
-  Same service either way.
+  that is switched off (S4) never applies by itself. Same service either way. An automatic result
+  also closes the event's open `score_basis_unknown`, `result_conflict` and `cancellation_proposed`
+  items: the gate applied it only with nothing against it (owner, 3 Dec 2026).
+- **R5a Cups: only per-match scores vote** (owner, 3 Dec 2026). In a competition with `extra_time`
+  on, a source configured as regular time for the whole competition could pass a longer-play score
+  off, so it never decides there. When an upstream that reads each match's basis
+  (`PER_MATCH_BASIS_UPSTREAMS`: API-Football, football-data.org) gives a regular-time score, only
+  those upstreams vote (R2, R6a); the other scores still count for dissent (R3) and basis (R10) and
+  must stand R4's wait. Without such a score the cup match goes to a person (`result_ready`), as
+  before.
 - **R6 Single source.** A final score from only one upstream, still alone
-  `UNVERIFIED_AFTER_MS` after the earliest possible end, opens
+  `UNVERIFIED_AFTER_MS` (45 minutes; owner, 3 Dec 2026, it was 6 hours) after the earliest
+  possible end, opens
   `result_unverified`. A trader can apply it, audited as an override.
-- **R6a One source that may decide alone** (owner's decision, 2 Dec 2026: "auto after 20 min").
+- **R6a One source that may decide alone** (owner's decision, 2 Dec 2026: "auto after 20 min";
+  3 Dec 2026: settled within 20 minutes of the final whistle, so the wait is now 10 minutes).
   A final score that only API-Football reports (`SINGLE_SOURCE_RESULT_UPSTREAMS`, upstream
   `api-sports`) is applied without a person once every observation of the match has stood
-  `SINGLE_SOURCE_CONFIRM_MS` (20 minutes, never less than the R4 wait), with nothing against it:
-  no finding at all (kickoff, score basis, dispute), a regular-time score (an FT: after extra time
-  or penalties API-Football's score has an unknown basis and goes to a person, R10), the half time
+  `SINGLE_SOURCE_CONFIRM_MS` (10 minutes, never less than the R4 wait), with nothing against it:
+  no finding at all (kickoff, score basis, dispute), a regular-time score (after extra time or
+  penalties, AET or PEN, API-Football's `score.fulltime` is the 90-minute score when it and
+  `score.extratime` add up to the goals; otherwise the basis is unknown and a person decides, R10),
+  the half time
   when the event needs it, and the competition automatic as in R5. Any other lone upstream, or any
   doubt, keeps R6. Two agreeing sources wait the R4 time, 5 minutes since the same decision (it was
   15), so one source is never quicker than two.
@@ -497,7 +514,7 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     source to `unknown` for the play-off weeks, or switch the competition's **extra time** on.
 - **R11 Idempotent.** Applying a result again changes nothing.
 - **R12 Overdue.** An event of an enabled competition that is still scheduled and unresulted
-  `MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS` after kickoff (7 h 45 min), with no open result item about
+  `OVERDUE_AFTER_KICKOFF_MS` after kickoff (3 hours; owner, 3 Dec 2026, it was 7 h 45 min), with no open result item about
   it (`result_ready`, `result_unverified`, `result_conflict`, `result_correction`, `score_basis_unknown`,
   `cancellation_proposed`), opens `result_overdue` with the event's exposure (R9). The gates only speak about
   a score they have seen, so without this a match no source has a score for was silent forever. A person
@@ -836,7 +853,7 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   `docs/feed-quality-plan.md`).** A half-time market (`ht_1x2`, the only market type with
   `period: 'half_time'`) settles on the half-time score, so an event that has one waits for a half
   time before R2 applies its result. Where no source gives half time, every such result waited for
-  R6 (7 h 45 min after kickoff) and a person. With `SCRAPER_HALF_TIME_MARKETS=covered`:
+  R6 (2 h 30 min after kickoff) and a person. With `SCRAPER_HALF_TIME_MARKETS=covered`:
   - A competition is **covered** when at least one ENABLED source gives a full-time score with a
     half time (`sourceCapabilities`: `fullTime && halfTime`, the "HT" column of `sources coverage`)
     and one of its configured competition labels resolves to the competition (N2, through the
@@ -872,7 +889,8 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   1.01 to 1000 ignored). Markets the books do not quote (handicaps, both teams to score, half time,
   correct score, lines no book lists) are never touched.
   - **Always (measurement):** the selections priced above it are listed (`outOfLine`, ours and the
-    best book's price and name). The re-pricing pass raises a `source_broken` item with reason
+    best book's price and name). While they are not capped, the re-pricing pass raises a warning
+    `source_broken` item with reason
     `odds_out_of_line`, subject `odds_out_of_line|<eventId>`, payload `selections` (each with
     `ourOddsMilli`, `bestOddsMilli`, `bestBookmaker`), `capped`, `eventId`, `feedRef`, `kickoff`. It
     is refreshed every pass while it holds and resolved when no selection is out of line any more,
@@ -887,8 +905,9 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
     cap pushes outside the overround bounds, or a cap larger than O3's bound, is held for a person
     like any re-price. The pricing key gets the capped selections appended
     (`<key>|cap:1x2|1=2000,…`, `cappedPricingKey`), so a move of the best book price alone re-prices
-    the event (and when the books lengthen again, the cap lifts and our own price comes back). The
-    item is info ("capped"). A trader's `apply_reprice` of a capped model proposal compares the
+    the event (and when the books lengthen again, the cap lifts and our own price comes back). A
+    capped event needs nothing from a person, so no item stays open: it closes as "capped at the best
+    bookmaker price automatically" (owner, 3 Dec 2026: 202 such notices filled the queue). A trader's `apply_reprice` of a capped model proposal compares the
     ratings without the cap part (`uncappedPricingKey`).
   - A new event (no id yet) has no book prices: the first re-pricing pass applies O7.
   - Switch it on after the shadow measurement (the open and resolved `odds_out_of_line` items, and

@@ -42,16 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 2 Dec night, first
-   account, `claude/eager-cerf-ox9vkq`: **deployed as `443acd8a`** = `8634f056` (R6a faster results,
-   one admin alone, MCP review tools, betslip bar) + the printer fix (tickets print from the top of
-   the driver's paper; Printer page "Page length"; shop only; no migration, next free 0091).
-   **Second account:** `git merge --ff-only origin/claude/eager-cerf-ox9vkq` before any deploy, or the
-   old printing returns. **Not deployed yet:** `daysBack: 3` in the league source file (set by hand on
-   the server 2 Dec; the server's checkout still says 1: do not run `feed-apifootball-setup.sh` first).
-   **Owner next:** a test ticket; approve the Champions League price moves; Europa and Conference
-   open from 3 Dec. Open: 5 big-club CL matches closed (duplicate teams?); 30 days of fixtures?
-   History: `docs/plans/history.md`.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 3 Dec, first
+   account, `claude/eager-cerf-ox9vkq`: **deployed `443acd8a`**; **pushed, not deployed:** results
+   within 20 min (API-Football every 2 min, alone after 10, cups R5a, R6 45 min, R12 3 h), queue
+   noise closed, Games/Bingo "Coming soon", `daysBack: 3` in git; no migration, next free 0091.
+   **Owner next:** deploy (second account: `git merge --ff-only origin/claude/eager-cerf-ox9vkq`
+   first), then the hand list and P1-P10: `docs/plans/review-queue-permanent-fixes.md`. History: `docs/plans/history.md`.
 
 ## Overview
 
@@ -100,7 +96,7 @@ Node 22 and pnpm 10. Run these from the repository root.
 - Domain math lives in `packages/core` (pure, no I/O) and must have unit + property tests.
 - API input is validated with zod contracts from `packages/contracts` via `parseInput`.
 - Integration tests use a real Postgres (`createTestDatabase` from `@vamos/db/testing`).
-- **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured. Results (owner, 2 Dec 2026; docs/scraper.md R6a): two agreeing sources settle after 5 minutes unchanged; API-Football alone after 20 minutes unchanged with nothing against it (never after extra time or penalties); any other lone source waits 6 hours, then a person.
+- **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured. Results (owner, 3 Dec 2026: settled within 20 minutes of the final whistle; docs/scraper.md R5a, R6a): API-Football is read every 2 minutes after a match; two agreeing sources settle after 5 minutes unchanged; API-Football alone after 10 minutes unchanged with nothing against it (after extra time or penalties on its 90-minute score); in cups only per-match scores vote; any other lone source waits 45 minutes, then a person; no score 3 hours after kickoff asks a person.
 - **Hulusport prices** (owner's decision, 14 Nov 2026; `docs/plans/hulusport-feed.md`): the scraper reads Hulusport's board from the owner's mr-x service (`SCRAPER_HULUSPORT_URL`). Only while the back office switch `hulusport_pricing` is on (off by default) do markets we already price take Hulusport's fresh prices, with its margin replaced by ours. Stale prices or the switch off bring our own prices back. Hulusport matches in leagues we do not list become events of their own (feed_provider `hulusport`, priced from the board alone, suspended when stale; results from API-Football when SCRAPER_SECRET_API_FOOTBALL is set, else by hand), never in a league or with a team of our own catalogue.
 - **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Hulusport's, Narobet's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
 - **AI agent MCP** (owner, 1 and 2 Dec 2026; docs/deployment.md, "AI agent access"): `/agent/mcp`

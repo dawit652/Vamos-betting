@@ -184,11 +184,13 @@ about an hour (mr-z re-reads the far days hourly).
   - Narobet events carry the fixture id, so the lookup is exact: `/fixtures?ids=` takes 20 ids
     per request, with no name matching.
   - The task runs every 15 minutes, for events that kicked off 2 hours to 3 days ago and have no
-    result. That is about 15 requests a day for 300 matches.
+    result. That is about 15 requests a day for 300 matches. Since 3 Dec 2026 (owner: results
+    within 20 minutes) a short pass every 2 minutes reads the matches that kicked off 105 minutes
+    to 6 hours ago; the full pass still runs every 15 minutes.
   - It runs only when `SCRAPER_SECRET_API_FOOTBALL` is set.
 - **Settling** uses Hulusport's rule (`resultEvent`): FT, AET and PEN give the 90-minute and
-  half-time scores. They settle once the same score has stood for 15 minutes
-  (`BOARD_RESULT_CONFIRM_MS`). Each applied result is audited as `scrape.board.result_applied`.
+  half-time scores. They settle once the same score has stood for 10 minutes
+  (`BOARD_RESULT_CONFIRM_MS`, the same as R6a; it was 15). Each applied result is audited as `scrape.board.result_applied`.
 - **mr-z cross-checks.** Read mr-z's stored results in one local request per pass:
   `/api/matches?sport=football&status=FINISHED&changed_since=<last pass>&markets=none`. That gives
   the status, the score and `result_confirmed`. `/api/matches/:id` also takes API-Football's

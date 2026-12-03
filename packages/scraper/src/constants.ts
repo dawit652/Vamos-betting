@@ -24,6 +24,12 @@ export const MATCH_WINDOW_MS = 45 * DAY_MS;
 export const SMALL_SHIFT_MS = 2 * HOUR_MS;
 /** An event no source has listed for this long is flagged (never cancelled). */
 export const MISSING_AFTER_MS = 48 * HOUR_MS;
+/**
+ * F5 looks only at matches still to come within this (owner, 3 Dec 2026): a past match leaves a
+ * by-date source's window by design (its result, and R12 when there is none, take over), and a
+ * match further away is not yet in every source's window (API-Football reads 10 days ahead).
+ */
+export const MISSING_HORIZON_MS = 7 * DAY_MS;
 
 // --- Results ----------------------------------------------------------------
 
@@ -38,16 +44,38 @@ export const MIN_INDEPENDENT_SOURCES = 2;
 export const DEFAULT_RESULT_CONFIRM_MS = 5 * MINUTE_MS;
 /** The configured wait can never be shorter than this. */
 export const MIN_RESULT_CONFIRM_MS = 5 * MINUTE_MS;
-/** A lone final score older than this (after the earliest possible end) goes to a person. */
-export const UNVERIFIED_AFTER_MS = 6 * HOUR_MS;
+/**
+ * A lone final score older than this (after the earliest possible end) goes to a person (R6).
+ * Owner, 3 Dec 2026 ("settlement should not take more than 20 minutes"): 45 minutes (it was 6
+ * hours), so a score that no source may settle alone reaches a person while the match is fresh.
+ */
+export const UNVERIFIED_AFTER_MS = 45 * MINUTE_MS;
+/**
+ * R12: a match of an enabled competition still without a score this long after kickoff needs a
+ * person (owner, 3 Dec 2026; it was kickoff + 105 min + 6 h). Three hours leave room for extra
+ * time and penalties.
+ */
+export const OVERDUE_AFTER_KICKOFF_MS = 3 * HOUR_MS;
 /**
  * R6a (owner's decision, 2 Dec 2026: "auto after 20 min"): a final score that only an upstream of
  * SINGLE_SOURCE_RESULT_UPSTREAMS reports is applied without a person once every observation of the
- * match has stood this long (or the R4 wait, if that is longer), with nothing against it.
+ * match has stood this long (or the R4 wait, if that is longer), with nothing against it. Owner, 3
+ * Dec 2026: "settlement should not take more than 20 minutes" from the final whistle, so 10
+ * minutes: with the 2-minute result polling (RESULTS_HOT_INTERVAL_MS) a match settles in about 15.
  */
-export const SINGLE_SOURCE_CONFIRM_MS = 20 * MINUTE_MS;
+export const SINGLE_SOURCE_CONFIRM_MS = 10 * MINUTE_MS;
 /** The upstreams that may decide a result alone (R6a), normalised (upstreamKey): API-Football. */
 export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set(['api-sports']);
+/**
+ * R5a (owner, 3 Dec 2026): upstreams that read the basis of each match, not one setting for every
+ * match: API-Football (status FT, or AET / PEN with score.fulltime: apifootball.ts) and
+ * football-data.org (score.duration). In a competition with "Extra time" on, finished scores from
+ * these alone may still be applied without a person (normalised, upstreamKey).
+ */
+export const PER_MATCH_BASIS_UPSTREAMS: ReadonlySet<string> = new Set([
+  'api-sports',
+  'football-data.org',
+]);
 
 // --- Source health ----------------------------------------------------------
 
