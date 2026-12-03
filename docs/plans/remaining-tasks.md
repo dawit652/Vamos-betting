@@ -2,7 +2,7 @@
 
 **Newest, 3 Dec (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no migration).**
 
-- **Results within 20 minutes of the final whistle** (owner): API-Football read every 2 minutes after
+- **Results within 20 minutes of the final whistle** (owner): API-Football read every 3 minutes after
   a match, alone settles after 10 minutes, cups by its per-match basis (R5a), after extra time on the
   90-minute score; R6 45 minutes, R12 3 hours; board matches the same. Rules in docs/scraper.md.
 - **Review queue:** capped price notices and `fixture_missing` outside 7 days close by themselves.

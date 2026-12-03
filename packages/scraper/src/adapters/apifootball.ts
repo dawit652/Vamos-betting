@@ -2,7 +2,6 @@ import type { ScrapeScoreBasis } from '@vamos/core';
 import { z } from 'zod';
 import type {
   FetchPlanItem,
-  PlanHint,
   ParseOutcome,
   RateLimitReading,
   RawDocument,
@@ -242,15 +241,10 @@ export function createApiFootballAdapter(
     allowedHosts: config.allowedHosts,
     rateLimit: { read: readApiFootballRateLimit },
     fastResults: true,
-    plan(now: Date, hint?: PlanHint): FetchPlanItem[] {
+    plan(now: Date): FetchPlanItem[] {
       const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
       const items: FetchPlanItem[] = [];
-      // A results-only run reads yesterday and today (UTC): a match still in its result window
-      // (kickoff + 90 min to + 6 h) kicked off on one of them. Full runs read every day.
-      const resultsOnly = hint?.resultsOnly === true;
-      const first = resultsOnly ? -Math.min(1, config.daysBack) : -config.daysBack;
-      const last = resultsOnly ? 0 : config.daysAhead;
-      for (let offset = first; offset <= last; offset += 1) {
+      for (let offset = -config.daysBack; offset <= config.daysAhead; offset += 1) {
         items.push({
           url: apiFootballUrl(isoDay(today + offset * DAY_MS)),
           purpose: 'both',

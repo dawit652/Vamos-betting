@@ -32,9 +32,11 @@ than the real one, so every bet was placed before the match started.
 
 Results within 20 minutes of the final whistle:
 
-- API-Football by date is read every 2 minutes from kickoff + 90 minutes until the result (up to
-  6 hours). One run in each 15 minutes reads every day of the source; the others read yesterday and
-  today only, so the requests fall from about 168 to about 108 an hour while matches are waiting.
+- API-Football by date is read every 3 minutes from kickoff + 90 minutes until the result (up to
+  6 hours), each time in full: about 280 requests an hour while matches wait, against 168 before,
+  well inside the 7,500 a day. (A cheaper run of yesterday and today only was tried and dropped:
+  kickoff confirmation reads only what the latest run listed, so future matches would have dropped
+  out of it.)
 - R6a: API-Football alone settles after its score stood 10 minutes with nothing against it (it was 20).
   Two agreeing sources still wait 5 minutes.
 - After extra time or penalties API-Football's `score.fulltime` is the 90-minute score when it plus
@@ -46,9 +48,9 @@ Results within 20 minutes of the final whistle:
 - Hulusport and Narobet matches: the API-Football pass runs every 2 minutes for matches that kicked
   off 105 minutes to 6 hours ago (a full pass every 15 minutes) and settles after 10 minutes.
 
-From the final whistle: API-Football shows FT, the next 2-minute read sees it, 10 minutes of
+From the final whistle: API-Football shows FT, the next 3-minute read sees it, 10 minutes of
 standing, the promotion pass (every minute) applies it and the worker's settlement sweep (every
-30 seconds) pays. About 13 to 15 minutes; two agreeing sources about 8.
+30 seconds) pays. About 13 to 16 minutes; two agreeing sources about 8.
 
 Less noise: capped price notices are no longer opened (and close), `fixture_missing` covers only
 matches still to come within 7 days (others close), and an automatic result also closes the
@@ -103,3 +105,18 @@ Rules: `docs/scraper.md` (cadence, F5, R5, R5a, R6, R6a, R12, O7).
   settle alone like API-Football (R6a) would clear its items (6 today).
 - **P10 Old cup scores.** A back-office "read again by fixture id" for a match older than the
   look-back, so a score basis fixed in the adapter can settle it without a person.
+
+## 5. Europa and Conference League matches missing (3 Dec evening)
+
+The 36 matches of 10 Dec exist, priced from 5 to 7 bookmakers through API-Football, but betting is
+closed until a trader approves them (`odds_approval`, reason `market_priced`), so the lists hide them.
+F7b should open them once the kickoff is confirmed (K2), but it has not. Every league that only
+API-Football lists (Belgium, Switzerland, Scotland, League One and Two) has no open match either,
+so the cause is probably the same: the kickoff of a single-source match is never confirmed (C2), or
+`auto_open` is off for those competitions. Six of the 36 also have a second event because a team
+exists twice ("Brann" and "SK Brann", "Celje" and "NK SAMPION CELJE", ...): P3.
+
+- **Now (owner):** Review queue → Odds approval → open betting on each match (confirm the kickoff
+  when asked).
+- **P11:** read the scraper's `auto open run` log line (its `held` counts name the F7b condition that
+  failed) and fix that condition, so single-source leagues open by themselves again.

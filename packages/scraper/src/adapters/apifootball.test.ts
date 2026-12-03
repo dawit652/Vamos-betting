@@ -85,14 +85,8 @@ describe('apifootball config', () => {
     expect(bad({ ...config, apiKey: 'x' }).ok).toBe(false);
     expect(bad({ ...config, daysAhead: 40 }).ok).toBe(false);
   });
-  it('a results-only run plans yesterday and today alone (fastResults, owner 3 Dec 2026)', () => {
-    const adapter = build();
-    expect(adapter.fastResults).toBe(true);
-    const plan = adapter.plan(new Date('2026-11-13T05:00:00Z'), { resultsOnly: true });
-    expect(plan.map((p) => p.url)).toEqual([
-      'https://v3.football.api-sports.io/fixtures?date=2026-11-12&timezone=UTC',
-      'https://v3.football.api-sports.io/fixtures?date=2026-11-13&timezone=UTC',
-    ]);
+  it('is a fastResults source (owner, 3 Dec 2026: results within 20 minutes)', () => {
+    expect(build().fastResults).toBe(true);
   });
   it('plans one by-date request per day with the key as a header reference only', () => {
     const plan = build().plan(new Date('2026-11-13T05:00:00Z'));

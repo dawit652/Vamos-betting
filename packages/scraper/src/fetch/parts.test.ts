@@ -15,7 +15,6 @@ import {
   isDue,
   meteredResultsPollIntervalMs,
   RESULTS_HOT_INTERVAL_MS,
-  resultsOnlyRun,
   resultsPollIntervalMs,
 } from './cadence';
 import { CircuitBreaker } from './circuit-breaker';
@@ -313,22 +312,11 @@ describe('cadence', () => {
     expect(resultsPollIntervalMs(at(100), [new Date('x'), kickoff])).toBe(5 * MINUTE_MS);
     expect(resultsPollIntervalMs(new Date('x'), [kickoff])).toBe(60 * MINUTE_MS);
   });
-  it('results of a fastResults source: 2 minutes in the window (owner, 3 Dec 2026)', () => {
+  it('results of a fastResults source: 3 minutes in the window (owner, 3 Dec 2026)', () => {
     const at = (offsetMin: number) => new Date(START + offsetMin * MINUTE_MS);
-    expect(RESULTS_HOT_INTERVAL_MS).toBe(2 * MINUTE_MS);
-    expect(resultsPollIntervalMs(at(90), [kickoff], RESULTS_HOT_INTERVAL_MS)).toBe(2 * MINUTE_MS);
+    expect(RESULTS_HOT_INTERVAL_MS).toBe(3 * MINUTE_MS);
+    expect(resultsPollIntervalMs(at(90), [kickoff], RESULTS_HOT_INTERVAL_MS)).toBe(3 * MINUTE_MS);
     expect(resultsPollIntervalMs(at(89), [kickoff], RESULTS_HOT_INTERVAL_MS)).toBe(60 * MINUTE_MS);
-  });
-  it('a results-only run until a new 15-minute slot starts; a first run is full', () => {
-    const slot = Date.parse('2026-12-03T19:00:00Z');
-    const t = (min: number) => new Date(slot + min * MINUTE_MS);
-    expect(resultsOnlyRun(t(2), null)).toBe(false);
-    expect(resultsOnlyRun(t(2), t(0))).toBe(true);
-    expect(resultsOnlyRun(t(14.9), t(0))).toBe(true);
-    expect(resultsOnlyRun(t(15), t(14))).toBe(false);
-    expect(resultsOnlyRun(t(16), t(15))).toBe(true);
-    expect(resultsOnlyRun(t(2), t(3))).toBe(false);
-    expect(resultsOnlyRun(new Date('x'), t(0))).toBe(false);
   });
   it('isDue', () => {
     const now = new Date(START + 10 * MINUTE_MS);

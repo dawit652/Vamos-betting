@@ -387,11 +387,7 @@ export async function openUnknownNameItems(
 export async function runSource(
   ctx: ScraperContext,
   source: ScrapeSource,
-  options: {
-    trigger: ScrapeRunTrigger;
-    /** Ask the adapter for the result window only (SourceAdapter.fastResults); default false. */
-    resultsOnly?: boolean;
-  },
+  options: { trigger: ScrapeRunTrigger },
 ): Promise<RunSourceResult> {
   const lock = await tryLock(ctx.redis, sourceLockKey(source.id), SOURCE_LOCK_TTL_MS);
   if (lock === null) {
@@ -399,7 +395,7 @@ export async function runSource(
     return { status: 'locked', runId: null, requests: 0, fixtures: 0, results: 0 };
   }
   try {
-    return await execute(ctx, source, options.trigger, options.resultsOnly === true);
+    return await execute(ctx, source, options.trigger);
   } finally {
     await lock.release().catch(() => false);
   }
@@ -409,7 +405,6 @@ async function execute(
   ctx: ScraperContext,
   source: ScrapeSource,
   trigger: ScrapeRunTrigger,
-  resultsOnly: boolean,
 ): Promise<RunSourceResult> {
   const run = await startRun(ctx.db, { sourceId: source.id, trigger, startedAt: ctx.clock() });
   const subjectKey = `source|${source.id}`;
@@ -484,7 +479,7 @@ async function execute(
           remaining: null as number | null,
         };
 
-  const plan = adapter.plan(ctx.clock(), { resultsOnly });
+  const plan = adapter.plan(ctx.clock());
   /** The key whose guard and alarms this source shares (rule G1); only for metered APIs. */
   const creditKey = adapter.usage === undefined ? null : creditKeyOf(source.id, plan);
   /**

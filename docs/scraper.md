@@ -176,10 +176,11 @@ same migration (`packages/db/test/app-role.test.ts` checks it).
 - Everything is idempotent: re-running any step changes nothing.
 - Cadence: fixtures every 15 min; results every 5 min from kickoff + 90 min until the event is
   resulted (up to 6 h), otherwise every 60 min. A source whose adapter has `fastResults`
-  (API-Football by date) polls every 2 min (`RESULTS_HOT_INTERVAL_MS`) in that window; only one run
-  per 15-minute slot is a full run, the others read yesterday and today only (`PlanHint.resultsOnly`,
-  `resultsOnlyRun`). That costs fewer requests than the old 5-minute full runs (owner, 3 Dec 2026:
-  results settled within 20 minutes of the final whistle).
+  (API-Football by date) is read every 3 min (`RESULTS_HOT_INTERVAL_MS`) in that window (owner,
+  3 Dec 2026: results settled within 20 minutes of the final whistle; about 280 requests an hour
+  while a match waits, against 168 at 5 minutes). Every run reads all its days: kickoff evidence
+  (K2) and a source's freshness count only what the source listed in its latest ok run, so a run
+  that skipped days would hide the matches on them.
 - Not in version 1: live scores, headless-browser fetching.
 
 ## 6. Rules (normative)
