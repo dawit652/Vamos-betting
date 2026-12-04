@@ -43,11 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec pm, first account,
-   `claude/eager-cerf-ox9vkq`: server runs `3935a7a9`; pushed, not deployed: review-queue fixes (API-Football
-   credit guard, stale notices close, ratings items parked, F4e midnight kickoffs; no migration, next free
-   0092). Queue down to about 120 via MCP. **Owner:** deploy; Monza 3-0 and Rayo v Athletic in the back
-   office; Saudi source decision. **Next:** fix 1 twin events / merge teams (own deploy), fix 5 old results
-   by fixture id, the `out_of_tolerance` deadlock (remaining-tasks).
+   `claude/eager-cerf-ox9vkq`: server runs `3935a7a9` (deploy of `f35b1ab` started, unverified); pushed, not
+   deployed: review-queue fixes (credit guard, stale notices, parked ratings items, F4e; no migration, next
+   free 0092) and Postgres sized for the upgraded VPS (12 vCPU / 47 GiB; restarts postgres). **Owner:**
+   deploy at a quiet time; grow `/` to 400G (growpart); Monza 3-0, Rayo v Athletic; Saudi source decision.
+   **Next:** fix 1 twin events / merge teams (own deploy), fix 5 old results by fixture id, `out_of_tolerance`.
 
 ## Overview
 

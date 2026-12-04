@@ -250,7 +250,9 @@ with `journalctl -u vamos-worker-watchdog`. The alert that tells a person is the
   published: `docker compose run --rm --no-deps scraper node dist/cli.js sources list` (files are mounted with
   `-v "$PWD/source.json:/in/source.json:ro"`; see [scraper.md](scraper.md#production)).
 - `postgres`: a single primary. Size `max_connections` (set to 200 in the compose file) against
-  api replicas x pool + worker pool (10). Read replicas are not used. Move to a managed or HA Postgres
+  api replicas x pool + worker pool (10). Its memory settings (`shared_buffers` 8GB, `work_mem` 32MB
+  and the others in the compose file's `command:` list) are sized for the 12 vCPU / 47 GiB server;
+  resize them with the server (changing one restarts postgres on the next deploy). Read replicas are not used. Move to a managed or HA Postgres
   (streaming replication + failover) when the licence requires higher availability.
 - Redis holds queues (BullMQ), pub/sub and rate-limit counters. Losing it loses queued jobs, not money:
   jobs are recreated from the outbox by sweeps. Use AOF (default here) anyway.

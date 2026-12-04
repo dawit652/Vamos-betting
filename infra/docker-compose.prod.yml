@@ -152,6 +152,8 @@ services:
     # The image starts as root, chowns its data directory and drops to the postgres user.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     stop_grace_period: 60s
+    # Parallel queries use /dev/shm; Docker's default of 64 MB is too small for them.
+    shm_size: 2gb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-vamos}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -173,6 +175,25 @@ services:
       - max_connections=200
       - -c
       - log_min_duration_statement=1000
+      # Sized for the 12 vCPU / 47 GiB server (Dec 2026), leaving most of the RAM to the other
+      # services and the page cache; resize these with the server. Changing one restarts postgres
+      # on the next deploy (a few seconds without a database: deploy at a quiet time).
+      - -c
+      - shared_buffers=8GB
+      - -c
+      - effective_cache_size=24GB
+      - -c
+      - work_mem=32MB
+      - -c
+      - maintenance_work_mem=1GB
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - min_wal_size=1GB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
     volumes:
       - pgdata:/var/lib/postgresql/data
       - pgwal:/backups/wal
