@@ -1,6 +1,6 @@
 # Remaining tasks (read this first; updated 4 Dec 2026)
 
-**Newest, 4 Dec (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no migration).**
+**Newest, 4 Dec (first account, `claude/eager-cerf-ox9vkq`, deployed as `3935a7a9`; no migration).**
 
 - **Agent key fixes any review issue** (owner): new MCP tools `admin_kickoff_confirm` (C3 with
   evidence, no statement of ours against the start), `admin_team_ratings_set` (as the Ratings page,
@@ -10,12 +10,21 @@
 - **Done live through the MCP (4 Dec):** the API-Football cups FA Cup [45], Copa del Rey [143], Coppa
   Italia [137], DFB Pokal [81] linked to ours; 16 team names mapped; 8 duplicate matches (Swiss and
   Europa/Conference, the same match under API-Football's team names) dismissed.
-- **Found:** Europa/Conference (10 Dec) and Belgian (11-13 Dec) wait for bookmaker prices (API-Football
-  has none yet; The Odds API sources are all off); even Premier League teams have 2-3 of 8 rated
-  matches, so the model cannot price beyond the bookmakers' horizon; K2 says `source_not_fresh` for
-  API-Football-only leagues (diagnose with `admin_kickoff_evidence` after the deploy). Duplicate
-  teams (Brann / SK Brann, FC Basel / FC Basel 1893 ...) need a team merge feature (none exists).
-  Superettan: season over (last match 28 Nov).
+- **Live through the MCP after the deploy (4 Dec):** the six Swiss 5-6 Dec kickoffs confirmed (C3:
+  API-Football, and The Odds API's rows until 1 Dec); St. Gallen - Grasshoppers and Lausanne - Sion
+  opened; 22 held price moves approved (15 bookmaker proposals; 7 ratings proposals within 3% of the
+  API-Football bookmaker median). Left: Estoril - Vitoria (6% off), six without bookmaker odds yet.
+- **K2 `source_not_fresh` for API-Football-only leagues (found 4 Dec):** the server's
+  `apifootball-bydate` reads 1 day back (the 2 Dec hand edit to 3 is gone), so no listed row ended 50 h
+  ago and the source is never `known`. Fix: `cd /opt/nahubet && bash infra/scripts/feed-apifootball-setup.sh`
+  (git says `daysBack: 3`; upsert keeps on/off). Check: `admin_kickoff_evidence` shows
+  `apifootball-bydate` `known: true`; then 12 weekend matches (League One/Two, Super Lig) pass.
+- **Open:** 9 matches `out_of_tolerance`: their kept bookmaker prices drift from today's 1X2 consensus
+  and no re-price comes (likely the re-price needs a full fit and keeps the old prices while the open
+  check reads 1X2 only): a code fix. 53 matches `teams_uncalibrated` without a 3-book consensus (even
+  Premier League teams have 2-3 of 8 rated matches). Europa/Conference (10 Dec, 36 matches): API-Football
+  has had 8-9 bookmakers per match since 4 Dec, Pinnacle and Betfair among them (O1m passes once our
+  odds sources read them, `pages: 4`), then K2 after the setup script. Belgian: waits for prices. Duplicate teams (Brann / SK Brann ...) need a merge feature. Superettan: season over.
 
 **Newest, 3 Dec (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no migration).**
 

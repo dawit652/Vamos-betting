@@ -43,11 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: server runs `a7e9789`; pushed after it (no migration, next free 0092): MCP
-   kickoff confirm / team ratings / kickoff evidence tools, UUID-safe answers, board names out of the back
-   office. **Next:** owner deploys; then with `admin_kickoff_evidence` find why K2 says source_not_fresh
-   for API-Football-only leagues, confirm checked kickoffs, open the Swiss 5-6 Dec matches, work the rest
-   of the queue (`docs/plans/remaining-tasks.md`, 4 Dec). Open: a team merge feature for duplicates.
+   `claude/eager-cerf-ox9vkq`: server runs `3935a7a9` (no migration, next free 0092). Live via MCP: Swiss
+   5-6 Dec kickoffs confirmed, 2 Swiss games opened, 22 held price moves approved. **Owner next:** on the
+   server `bash infra/scripts/feed-apifootball-setup.sh` (daysBack 3, so API-Football-only kickoffs are
+   fresh). **Next:** open what then passes (12 weekend matches; Europa/Conference 10 Dec once our odds
+   sources read API-Football's new prices); fix the `out_of_tolerance` deadlock; queue (remaining-tasks).
 
 ## Overview
 
