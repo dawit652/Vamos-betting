@@ -97,6 +97,42 @@ describe('F2 create', () => {
     expect(reasons(d)).toEqual(['kickoff_disagreement']);
   });
 
+  describe('F2m a majority of independent upstreams answers a disagreement (G3, 4 Dec 2026)', () => {
+    const LATER = 2 * HOUR_MS + 30 * MINUTE_MS;
+
+    it('creates at the majority kickoff when the lone dissent is later', () => {
+      const d = decide([at('af', 0), at('fd', 0), at('of', LATER)]);
+      expect(d).toMatchObject({ action: 'create', kickoff: new Date(KICKOFF), feedRef: FEED_REF });
+      expect(d.action === 'create' && d.sources).toEqual(['af', 'fd', 'of']);
+    });
+
+    it('creates at the earliest kickoff when the lone dissent is earlier (D3: closes early)', () => {
+      const d = decide([at('af', LATER), at('fd', LATER), at('of', 0)]);
+      expect(d).toMatchObject({ action: 'create', kickoff: new Date(KICKOFF) });
+    });
+
+    it('one against one, or two of one upstream against one, is still a conflict', () => {
+      expect(reasons(decide([at('fd', 0), at('of', LATER)]))).toEqual(['kickoff_disagreement']);
+      expect(reasons(decide([at('a1', 0, 'up-a'), at('a2', 0, 'up-a'), at('of', LATER)]))).toEqual([
+        'kickoff_disagreement',
+      ]);
+    });
+
+    it('two against two, or an upstream on both sides, is still a conflict', () => {
+      const tie = [at('af', 0), at('fd', 0), at('of', LATER), at('xx', LATER)];
+      expect(reasons(decide(tie))).toEqual(['kickoff_disagreement']);
+      const split = [at('af', 0), at('fd', 0, 'up-x'), at('of', LATER, 'up-x')];
+      expect(reasons(decide(split))).toEqual(['kickoff_disagreement']);
+    });
+
+    it('the majority must agree within KICKOFF_TOLERANCE_MS among themselves', () => {
+      const spread = [at('af', 0), at('fd', KICKOFF_TOLERANCE_MS + 1), at('of', LATER)];
+      expect(reasons(decide(spread))).toEqual(['kickoff_disagreement']);
+      const close = [at('af', 0), at('fd', KICKOFF_TOLERANCE_MS), at('of', LATER)];
+      expect(decide(close)).toMatchObject({ action: 'create', kickoff: new Date(KICKOFF) });
+    });
+  });
+
   it('needs a scheduled observation; a postponement next to it is a conflict', () => {
     const postponed = fixtureObs({ source: 's2', status: 'postponed' });
     expect(decide([postponed])).toEqual({ action: 'none', reason: 'not_scheduled' });

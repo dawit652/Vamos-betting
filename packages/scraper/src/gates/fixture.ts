@@ -342,7 +342,10 @@ function decideNew(
       },
     ]);
   }
-  if (latest - earliest > KICKOFF_TOLERANCE_MS) {
+  // F2m (G3): a disagreement that a majority of independent upstreams answers needs no person; the
+  // fixture is created at the earliest kickoff given all the same (D3: a wrong source can only
+  // close betting early, and F4d would move a later start there on the next pass).
+  if (latest - earliest > KICKOFF_TOLERANCE_MS && !majorityAgrees(observations)) {
     return conflict(subjectKey, [
       {
         kind: 'fixture_conflict',
@@ -542,6 +545,30 @@ function dateOnlyMove(
   if (Math.abs(target - startMs) > DATE_ONLY_SHIFT_MAX_MS) return null;
   if (target <= nowMs + MIN_LEAD_MS) return null;
   return target;
+}
+
+/**
+ * Rule F2m (G3, owner, 4 Dec 2026): the kickoffs of a new fixture disagree, but one kickoff (the
+ * observations within KICKOFF_TOLERANCE_MS after it) is given by at least MIN_INDEPENDENT_SOURCES
+ * independent upstreams, more than the others give together, and no source or upstream is on both
+ * sides. Typically the static openfootball file that missed a TV move while API-Football and
+ * football-data.org agree. The caller still creates at the earliest kickoff given (D3).
+ */
+function majorityAgrees(observations: readonly FixtureObs[]): boolean {
+  const all = countIndependent(observations.map(voiceOf));
+  for (const anchor of observations) {
+    const from = anchor.obs.kickoff.getTime();
+    const inGroup = (o: FixtureObs): boolean => {
+      const ms = o.obs.kickoff.getTime();
+      return ms >= from && ms - from <= KICKOFF_TOLERANCE_MS;
+    };
+    const agreeing = countIndependent(observations.filter(inGroup).map(voiceOf));
+    const others = countIndependent(observations.filter((o) => !inGroup(o)).map(voiceOf));
+    // A voice on both sides joins them in `all` (union-find), so the sum exceeds it.
+    if (agreeing + others !== all) continue;
+    if (agreeing >= MIN_INDEPENDENT_SOURCES && agreeing > others) return true;
+  }
+  return false;
 }
 
 function voiceOf(o: FixtureObs): { sourceId: string; upstream: string } {

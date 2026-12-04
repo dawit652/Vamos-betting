@@ -279,6 +279,8 @@ export async function promoteFixtures(
       let messages: LiveMessage[] = [];
       /** The create found the feed_ref taken and raised `feed_ref_exists` (F3) instead. */
       let feedRefTaken = false;
+      /** F4d answered the disagreement: for F6c that is agreement (G3, 4 Dec 2026). */
+      let answered = false;
       switch (decision.action) {
         case 'create': {
           const created = await applyCreate(ctx, decision, pricing, now, kickoff);
@@ -317,6 +319,7 @@ export async function promoteFixtures(
               : null;
           if (target !== undefined && answer !== null) {
             messages = await recordAnswer(target.feedRef, answer);
+            answered = true;
             break;
           }
           noteRaised(decision);
@@ -333,7 +336,7 @@ export async function promoteFixtures(
           break;
       }
       // F6c: recorded only once the decision was applied (a failed cluster agrees with nothing).
-      if (sourcesAgree(decision) && !feedRefTaken) {
+      if ((sourcesAgree(decision) || answered) && !feedRefTaken) {
         agreements.push(agreementOf(cluster, decision, match));
       }
       summary.published += await publishAfterCommit(ctx.redis, messages, ctx.channel, ctx.logger);

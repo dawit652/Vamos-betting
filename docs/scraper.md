@@ -200,7 +200,13 @@ Every rule has an id; tests cite the id in their names. Constants are in
   `enabled`; at least one observation says `scheduled`; the kickoff is within
   `(now + MIN_LEAD_MS, now + FIXTURE_HORIZON_MS]`; and the sources that saw it
   agree on the kickoff within `KICKOFF_TOLERANCE_MS`. Otherwise `fixture_conflict`
-  (or nothing, when the fixture is simply outside the window).
+  (or nothing, when the fixture is simply outside the window). **F2m** (G3, 4 Dec
+  2026): sources that disagree still create the event when one kickoff is given by
+  at least `MIN_INDEPENDENT_SOURCES` independent upstreams, more than all the others
+  together, with no source or upstream on both sides (typically the static openfootball
+  file missing a TV move); the event takes the earliest kickoff given (D3, as F4d
+  would), and an F4d answer on later passes counts as agreement for F6c, so the old
+  conflict closes.
 - **F3 Match an existing event.** Among scraped events with the same
   competition, home and away whose start is within `MATCH_WINDOW_MS` of the
   cluster: exactly one → that event (a reschedule keeps its `feed_ref`); none →

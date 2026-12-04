@@ -1,4 +1,4 @@
-import { openReviewItem, setCompetitionPolicy } from '@vamos/db';
+import { openReviewItem, setCompetitionPolicy, setSourceEnabled, upsertSource } from '@vamos/db';
 import { buildReviews } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
@@ -252,6 +252,106 @@ describe('F6c: a fixture_conflict closes once the sources agree for two passes',
       });
       expect(item!.payload.agreedPasses).toBeUndefined();
       expect(await audits('scrape.review.agreed')).toEqual([]);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe('G3: a majority of independent upstreams answers a kickoff disagreement (F2m, F4d)', () => {
+  const URL_C = 'https://api.example.com/c';
+  /** A finished match in every source, so each is known and fresh (docs/scraper.md 6.1a). */
+  const OLD_OF: OfMatch = {
+    date: '2026-10-25',
+    time: '15:00',
+    team1: 'Liverpool FC',
+    team2: 'Everton FC',
+    score: { ht: [0, 0], ft: [1, 0] },
+  };
+  const OLD_JSON: JsonEvent = {
+    id: 3,
+    kick: '2026-10-25T15:00:00Z',
+    h: 'Liverpool',
+    a: 'Everton',
+    st: 'FT',
+    hs: '1',
+    as: '0',
+    hth: '0',
+    hta: '0',
+  };
+  /** A third, independent JSON source (its own upstream) serving `json`. */
+  async function addSourceC(json: JsonEvent): Promise<void> {
+    await h.ctx.db.transaction(async (tx) => {
+      await upsertSource(
+        tx,
+        {
+          id: 'src-c',
+          name: 'src-c',
+          adapter: 'generic-json',
+          upstream: 'src-c-upstream',
+          config: {
+            allowedHosts: ['api.example.com'],
+            requests: [{ url: URL_C, purpose: 'both' }],
+            sport: 'football',
+            recordsPath: 'data.events[*]',
+            fields: {
+              home: 'h',
+              away: 'a',
+              competition: { path: 'league' },
+              kickoff: { path: 'kick', format: 'iso' },
+              externalRef: 'id',
+              status: { path: 'st', map: { FT: 'finished', NS: 'scheduled', PST: 'postponed' } },
+            },
+          },
+        },
+        { system: 'test' },
+      );
+      await setSourceEnabled(tx, 'src-c', true, { system: 'test' });
+    });
+    h.serve(URL_C, jsonDoc([json, OLD_JSON]));
+  }
+  async function passOfThree(of: OfMatch, json: JsonEvent) {
+    h.advance(MINUTE);
+    h.serve(URL_A, ofDoc([of, OLD_OF]));
+    h.serve(URL_B, jsonDoc([json, OLD_JSON]));
+    h.serve(URL_C, jsonDoc([json, OLD_JSON]));
+    for (const id of ['src-a', 'src-b', 'src-c']) await h.run(id);
+    return promoteFixtures(h.ctx);
+  }
+
+  it(
+    'two upstreams against the openfootball file: created at the earliest, kept there, the conflict closes',
+    async () => {
+      h = await createHarness();
+      // One against one: a person is asked, nothing is created.
+      await pass(ARSENAL_CHELSEA_OF, LATER_B);
+      const [raised] = await conflictItems();
+      expect(raised).toMatchObject({
+        status: 'open',
+        payload: { reasons: ['kickoff_disagreement'] },
+      });
+
+      // A second independent upstream agrees with src-b: two against one, the fixture is created at
+      // the earliest kickoff given (openfootball's), as F4d would keep it.
+      await addSourceC(LATER_B);
+      let summary = await passOfThree(ARSENAL_CHELSEA_OF, LATER_B);
+      expect(summary).toMatchObject({ created: 1, failed: 0 });
+      const [event] = await scrapedEvents();
+      expect(event!.feed_ref).toBe(raised!.subject_key);
+      expect(event!.start_time.toISOString()).toBe('2026-11-02T15:00:00.000Z');
+
+      // Next pass: the disagreement is answered by F4d (keep), no kickoff_change item, and the old
+      // conflict counts it as agreement: closed on this second agreeing pass.
+      summary = await passOfThree(ARSENAL_CHELSEA_OF, LATER_B);
+      expect(summary).toMatchObject({ kickoffMoved: 0, conflictItemsClosed: 1, failed: 0 });
+      expect(await conflictItems()).toMatchObject([
+        { id: raised!.id, status: 'resolved', resolution: RESOLUTION },
+      ]);
+      expect(
+        await h.count(
+          `SELECT count(*) AS n FROM scrape_review_items WHERE status = 'open' AND kind = 'kickoff_change'`,
+        ),
+      ).toBe(0);
+      expect(await scrapedEvents()).toEqual([event]);
     },
     TEST_TIMEOUT,
   );
