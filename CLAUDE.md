@@ -43,11 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: **deployed `443acd8a`**; **pushed, not deployed:** results within 20 min,
-   queue noise closed, Games/Bingo, and the MCP writing scopes (trading_write, results_write,
-   settings_write; migration 0091, next free 0092). **Owner next:** deploy; make a new key with Back office
-   plus the writing boxes and save it as the session's network secret; then Claude fixes the queue (36
-   Europa/Conference matches first) and P11 (`docs/plans/review-queue-permanent-fixes.md`).
+   `claude/eager-cerf-ox9vkq`: **deployed `a7e9789`** (results within 20 min, queue noise closed, Games/Bingo,
+   MCP writing scopes; migration 0091, next free 0092). **Next:** with the writing key saved as the
+   api.nahubet.com network secret, fix the review queue through the MCP: first the 36 Europa/Conference
+   matches (their auto open is on, so `admin_betting_open`'s dry run names the blocker: P11), then the
+   rest, checking sources (`docs/plans/review-queue-permanent-fixes.md`, docs/deployment.md "AI agent access").
 
 ## Overview
 
