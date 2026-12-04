@@ -1,7 +1,7 @@
 # Remaining tasks (read this first; updated 4 Dec 2026)
 
-**Newest, 4 Dec night (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no
-migration, next free 0092).** The queue of 93 was read via the agent key (14 fixed by the key) and
+**Newest, 4 Dec night (first account, `claude/eager-cerf-ox9vkq`, deployed: the server runs
+`98fe5f0`; no migration, next free 0092).** The queue of 93 was read via the agent key (14 fixed by the key) and
 its code fixes are done, rules in `docs/scraper.md`: **G2** (Q2d, Q2e, F5r) leftovers of The Odds
 API sources switched off 1 Dec close and are not raised again, and a match no running source ever
 listed is cancelled 24 h before kickoff when nobody bet on it; **G3** (F2m) a majority of

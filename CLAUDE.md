@@ -42,11 +42,10 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec night, first account,
-   `claude/eager-cerf-ox9vkq`: server runs `8fc55606`; pushed, not deployed: `a2ff7b4` and review-queue code
-   fixes G2-G6 (`docs/scraper.md` F1p, F2m, F5r, R1b, Q2d, Q2e). Next: Fix E (twin events, duplicate teams).
-   D1/D2 decided (R13: no result question about a match nobody bet on; D3 kept). **Owner:** deploy;
-   cancel Rayo v Athletic; Saudi decision. No migration, next free 0092.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec evening, first account,
+   `claude/eager-cerf-ox9vkq`: the server runs `98fe5f0` (deployed 17:56 UTC: a2ff7b4, G2-G6, D1 R13). Nothing
+   pushed is waiting. Next: Fix E (twin events, duplicate teams). **Owner:** cancel Rayo v Athletic; Saudi
+   decision (add API-Football league 307 or switch it off). No migration, next free 0092.
 
 ## Overview
 
