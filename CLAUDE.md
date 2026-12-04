@@ -43,9 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec evening, first account,
-   `claude/eager-cerf-ox9vkq`: the server runs `98fe5f0` (deployed 17:56 UTC: a2ff7b4, G2-G6, D1 R13). Nothing
-   pushed is waiting. Next: Fix E (twin events, duplicate teams). **Owner:** cancel Rayo v Athletic; Saudi
-   decision (add API-Football league 307 or switch it off). No migration, next free 0092.
+   `claude/eager-cerf-ox9vkq`: the server runs `98fe5f0`; nothing pushed is waiting; no migration, next free 0092.
+   Queue (remaining-tasks, top): football-data en2/es1 return about midnight UTC, then open Birmingham v Watford
+   (8 Dec 20:00) and Lincoln v Norwich (13 Dec 14:00). Next: Fix E (twin events, duplicate teams), then the
+   past-start kickoff loop. **Owner:** cancel Rayo v Athletic (betting open); Saudi decision (add API-Football
+   league 307 or switch it off).
 
 ## Overview
 

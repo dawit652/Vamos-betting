@@ -1,5 +1,19 @@
 # Remaining tasks (read this first; updated 4 Dec 2026)
 
+**Newest, 4 Dec evening (agent key on the queue of 33; no code).** The key approved Millwall v
+Sheffield United's market price and moved Tranmere v Salford to Sat 5 Dec 15:00 (API-Football
+1563897). Its stored 1 Dec start had passed, so F4 raised `event_about_to_start` on every pass and the
+sweep closed it as `event_started`: **code fix candidate**, a scheduled event whose start passed never
+takes a fresh source's future time. football-data en2 and es1 broke at 11:20 UTC (fixed by `a2ff7b4`,
+deployed 17:56) and back off up to 6 h after six failures, so their next runs are about 23:00-24:00
+UTC. After that, Birmingham v Watford (Tue 8 Dec 20:00: bcfc.com, Sky) and Lincoln v Norwich (Sun 13
+Dec 14:00: canaries.co.uk, Sky) need their kickoff and opening. Our 19:45 and Sat 15:00 come from
+openfootball, and `apply_kickoff` takes the earliest proposal, so the key cannot set the later time; a
+person confirms in the back office if K2 still refuses. Clear by themselves: 8 odds-feed-only matches
+(F5r), 3 LaLiga kickoffs (API-Football's 16:00 placeholder), the 29 Dec conflict. Left closed: 6 model
+prices far from the market or with none, and Man City v Bradford (ours 20:00, API-Football 19:45).
+Owner: cancel Rayo v Athletic (betting open, football-data says cancelled).
+
 **Newest, 4 Dec night (first account, `claude/eager-cerf-ox9vkq`, deployed: the server runs
 `98fe5f0`; no migration, next free 0092).** The queue of 93 was read via the agent key (14 fixed by the key) and
 its code fixes are done, rules in `docs/scraper.md`: **G2** (Q2d, Q2e, F5r) leftovers of The Odds
