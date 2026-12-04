@@ -1,5 +1,18 @@
 # Remaining tasks (read this first; updated 4 Dec 2026)
 
+**Newest, 4 Dec evening (queue of 93 read via the agent key).** Fixed by the key: 5 Championship
+price moves (match API-Football's bookmakers), 7 LaLiga kickoff items (API-Football's whole-round
+13 Dec 16:00 placeholder), 2 Copa del Rey clubs added. Pushed `a2ff7b4` (deploy): football-data
+pages with unscheduled matches were dropped as `low_yield` since the morning deploy. Code fixes, in
+order: **G2** leftovers of The Odds API sources switched off 1 Dec (~46 items: results without
+half-time, overdue, never-listed events without markets, unknown names; they reopen a minute after
+a dismissal): close items whose only evidence is a disabled source, retire its no-bet events
+(fix 1); **G3** a new fixture whose kickoff only openfootball disputes is created on the majority
+(5 Championship matches missing); **G4** API-Football's whole-round 16:00 placeholder; **G5** cup
+results: API-Football's 90-minute score (score basis) and results by fixture id, not kickoff (Monza,
+3 Coupe de France; the `out_of_tolerance` deadlock); **G6** stale-price notices off the queue.
+Owner: Monza 3-0 by hand, cancel Rayo v Athletic (no bets), Saudi decision (only The Odds API had it).
+
 **Newest, 4 Dec afternoon (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no
 migration).** Review queue code fixes (`review-queue-permanent-fixes.md`, section 6):
 
