@@ -42,12 +42,11 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec pm, first account,
-   `claude/eager-cerf-ox9vkq`: server runs `8fc55606`, everything pushed is deployed (review-queue fixes:
-   credit guard, stale notices, parked ratings items, F4e; Postgres sized for the 12 vCPU / 47 GiB VPS, 8GB
-   verified; `/` grown to 387G; no migration, next free 0092). **Owner:** Monza 3-0, Rayo v Athletic; Saudi
-   source decision. **Next:** fix 1 twin events / merge teams (own deploy), fix 5 old results by fixture id,
-   the `out_of_tolerance` deadlock (remaining-tasks).
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec eve, first account,
+   `claude/eager-cerf-ox9vkq`: server runs `8fc55606`; pushed, not deployed: `a2ff7b4` (football-data pages
+   dropped as low_yield since the morning deploy: deploy soon). Queue analysed (93): key fixed 14; code
+   fixes G2-G6 listed in remaining-tasks (G2 Odds API leftovers first). **Owner:** deploy; Monza 3-0 by
+   hand; cancel Rayo v Athletic; Saudi decision. No migration, next free 0092.
 
 ## Overview
 
