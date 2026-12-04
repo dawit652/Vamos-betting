@@ -250,7 +250,9 @@ Every rule has an id; tests cite the id in their names. Constants are in
   (`sources_disagree`) or `fixture_conflict` is opened and nothing is moved or
   created. A cluster decided alone would flip the kickoff on every pass or
   create the fixture twice.
-- **F4d The earliest fresh kickoff** (the owner's decision D3, 23 Nov 2026;
+- **F4d The earliest fresh kickoff** (the owner's decision D3, 23 Nov 2026; kept on 4 Dec 2026, D2:
+  a lone earlier openfootball time still wins over later live sources, as closing betting early costs
+  little and a past-posted bet can cost much;
   `earliestFreshKickoff`, applied in `promote-fixtures.ts`). When F4 or F4c would ask a person
   only because the sources disagree (`sources_disagree` about one scheduled event) and the
   competition is enabled, the statements of K2 (rows each source listed at its latest successful
@@ -570,6 +572,15 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   looks the score up on an official site and enters it in Trading. Dismissing the item silences it for
   24 hours. It closes by itself when the event has a result, its kickoff moved later or another result item
   opens. It applies, cancels and voids nothing.
+- **R13 Nobody bet, nobody asked** (owner's decision D1, 4 Dec 2026). About a match nobody bet on
+  (`nobodyBetOn`: no bet leg of any status, online or shop ticket, and no jackpot game) no result
+  question goes to a person: the result pass opens no `result_ready`, `result_unverified`,
+  `result_conflict`, `score_basis_unknown` (`NOBODY_BET_QUIET_KINDS`) and R12 no `result_overdue`, as
+  no money depends on its result. The gates still apply a result by themselves when the sources
+  agree (R2 to R6a, R1b), so team ratings keep learning; a disagreement, a lone source, an unknown
+  basis or no score at all leaves the match without a result, and a person may still enter one in
+  Trading. Scraped events take no bet after their start, so "nobody bet" is final once the match
+  kicked off. `cancellation_proposed` (R7) and `result_correction` (R8) still ask.
 
 #### Trust and the result ladder in shadow
 
@@ -1081,13 +1092,11 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   fixture never created `FIXTURE_DAY_PAST_MS` (2 days) after the day in its feed_ref. Reasons
   `event_resulted`, `event_cancelled`, `event_started`, `fixture_past`. Results are never swept,
   except under Q2d.
-  **Q2d (G2, 4 Dec 2026)**, a result question only a switched-off source raised:
+  **Q2d (owner's decision D1, 4 Dec 2026; R13)**, result questions nobody needs to answer:
   `result_ready`, `result_unverified`, `result_conflict`, `score_basis_unknown` and `result_overdue`
-  about a match that has started, that nobody bet on (no bet leg), and whose every result
-  observation (same competition and teams, within a day of the start) comes from a source with
-  `enabled = false` (`resultOnlyFromSwitchedOff`): reason `switched_off_source`. R12 does not open
-  `result_overdue` for such a match either. A match with a bet, or with a result from a running
-  source, keeps its items.
+  about a match that has started and that nobody bet on (no bet leg of any status, no jackpot
+  game): reason `nobody_bet`. It closes the items opened before R13; a match with a bet or a
+  jackpot game keeps its items.
   **Q2e (G2, 4 Dec 2026)**, names from a switched-off source: `unknown_team` and
   `unknown_competition` items whose `payload.sourceId` has no enabled `scrape_sources` row close at
   once (reason `source_disabled`, same resolution as `name_not_seen`). The alias re-resolution after

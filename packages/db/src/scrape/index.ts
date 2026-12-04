@@ -230,6 +230,7 @@ export {
   getEventExposure,
   eventInJackpot,
   nothingAtStakeLocked,
+  nobodyBetOn,
   listScrapedEvents,
   type EventExposure,
   type ListScrapedEventsQuery,

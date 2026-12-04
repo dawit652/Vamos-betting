@@ -147,6 +147,17 @@ export async function eventInJackpot(exec: DbExecutor, eventId: string): Promise
 }
 
 /**
+ * Nobody bet on the event: no bet leg of any status (online or shop ticket) and no jackpot game.
+ * Owner's decision D1 (4 Dec 2026): no result question about such a match goes to a person.
+ */
+export async function nobodyBetOn(exec: DbExecutor, eventId: string): Promise<boolean> {
+  const result = await exec.execute<{ nobody: boolean }>(sql`
+    SELECT NOT EXISTS (SELECT 1 FROM bet_legs WHERE event_id = ${eventId})
+       AND NOT EXISTS (SELECT 1 FROM jackpot_games WHERE event_id = ${eventId}) AS nobody`);
+  return result.rows[0]?.nobody === true;
+}
+
+/**
  * R1b (G5): nothing is at stake on the event (no open bet, no jackpot game), read with the event's
  * markets and selections locked FOR UPDATE in resultEvent's order (call it with the event row
  * locked). A bet being placed holds its selections FOR SHARE until it commits, so once these locks

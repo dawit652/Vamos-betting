@@ -23,6 +23,7 @@ import {
   URL_B,
   type Harness,
   type HarnessOptions,
+  placeBet,
 } from './helpers';
 
 let h: Harness;
@@ -62,6 +63,10 @@ async function withEvent(options?: HarnessOptions): Promise<void> {
   await h.run('src-a');
   await h.run('src-b');
   expect((await promoteFixtures(h.ctx)).created).toBe(1);
+  // D1: a person is asked about a result only when someone bet on the match.
+  for (const { id } of (await h.pool.query<{ id: string }>(`SELECT id FROM events`)).rows) {
+    await placeBet(h, id);
+  }
 }
 
 /** Both sources show a final score `ft`, two hours after kickoff. */

@@ -12,7 +12,10 @@ safe (a later one with two upstreams, or no open bet: Monza should settle by its
 deploy); G5a needed no code (the remaining `score_basis_unknown` items are API-Football gaps);
 **G6** stale prices are a log line, not a queue item. Also pushed earlier: `a2ff7b4` (football-data
 pages dropped as `low_yield`). Owner: deploy; cancel Rayo v Athletic (no bets); Saudi decision (add
-API-Football league 307 or switch it off). Next: Fix E (twin events, duplicate teams).
+API-Football league 307 or switch it off). Decided for the owner (4 Dec, at their request): **D1**
+a match nobody bet on (no bet, no jackpot game) never asks a person about its result (R13, Q2d);
+**D2** a lone earlier openfootball time keeps closing betting early (D3 kept: a past-posted bet costs
+more than a day of lost betting). Next: Fix E (twin events, duplicate teams).
 
 **Newest, 4 Dec afternoon (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no
 migration).** Review queue code fixes (`review-queue-permanent-fixes.md`, section 6):
@@ -445,10 +448,6 @@ cashier with 0060, every shop on one day with CSV, `--shop`); the second-model r
 
 ## Owner decisions still open
 
-- Results of a match nobody bet on: a person is still asked when no score arrives 3 h after kickoff
-  (3 Dec rule); it could close without a person (G2 does that only for switched-off sources).
-- A lone earlier openfootball kickoff still wins (D3: betting closes early, once about a day);
-  letting two live sources outvote it would change D3, K1, K2 and F4d.
 - PIN rule: keep refusing 1111-style, 1234-style and the phone's last 4 (31 of 10,000), or allow all.
 - A real SMS gateway (`SMS_PROVIDER=http`) before real players; until then PIN resets go by Telegram.
 - In @BotFather `/setcommands`: add `reset - Forgot PIN` and `share - Share with friends`.

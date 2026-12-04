@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eventInJackpot, type DbExecutor } from '@vamos/db';
+import { eventInJackpot, nobodyBetOn, type DbExecutor } from '@vamos/db';
 import { betLegs, bets, jackpotGames, jackpotRounds, users } from '@vamos/db/schema';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -149,6 +149,7 @@ describe('R1b: nothing at stake is re-checked under the lock (G5)', () => {
     async () => {
       const { eventId, feedRef } = await createdEvent();
       expect(await eventInJackpot(h.ctx.db, eventId)).toBe(false);
+      expect(await nobodyBetOn(h.ctx.db, eventId)).toBe(true);
       expect((await apply(eventId, feedRef)).applied).toBe(true);
       expect(await resultedAt(eventId)).not.toBeNull();
     },
@@ -160,6 +161,7 @@ describe('R1b: nothing at stake is re-checked under the lock (G5)', () => {
     async () => {
       const { eventId, feedRef } = await createdEvent();
       await openBet(eventId);
+      expect(await nobodyBetOn(h.ctx.db, eventId)).toBe(false);
       expect((await apply(eventId, feedRef)).applied).toBe(false);
       expect(await resultedAt(eventId)).toBeNull();
     },
@@ -171,6 +173,7 @@ describe('R1b: nothing at stake is re-checked under the lock (G5)', () => {
     async () => {
       const { eventId, feedRef } = await createdEvent();
       await jackpotGame(eventId);
+      expect(await nobodyBetOn(h.ctx.db, eventId)).toBe(false);
       expect(await eventInJackpot(h.ctx.db, eventId)).toBe(true);
       expect((await apply(eventId, feedRef)).applied).toBe(false);
       expect(await resultedAt(eventId)).toBeNull();

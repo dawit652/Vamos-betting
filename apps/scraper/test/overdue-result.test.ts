@@ -20,6 +20,7 @@ import {
   URL_A,
   URL_B,
   type Harness,
+  placeBet,
 } from './helpers';
 
 /**
@@ -65,6 +66,8 @@ async function createdEvent(options: { autoResults?: boolean } = {}) {
   const { rows } = await h.pool.query<{ id: string; feed_ref: string }>(
     `SELECT id, feed_ref FROM events`,
   );
+  // D1: a person is asked about a result only when someone bet on the match.
+  await placeBet(h, rows[0]!.id);
   return { eventId: rows[0]!.id, feedRef: rows[0]!.feed_ref };
 }
 
@@ -94,7 +97,7 @@ describe('result_overdue (F-04)', () => {
         away: 'Chelsea',
         kickoff: KICKOFF.toISOString(),
         hoursSinceKickoff: 3,
-        exposure: { openBets: 0, totalStake: '0' },
+        exposure: { openBets: 1, totalStake: '10000' },
       });
 
       h.advance(60 * MINUTE);

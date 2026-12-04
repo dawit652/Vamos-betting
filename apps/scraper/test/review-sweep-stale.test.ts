@@ -289,8 +289,8 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
     ).toBeNull();
   });
 
-  it('Q2d (G2): a result only switched-off sources gave, for a match nobody bet on, is not asked', () => {
-    const off = (over = {}) => facts({ resultOnlyFromSwitchedOff: true, ...over });
+  it('Q2d (D1): a result question about a match nobody bet on is not asked once it kicked off', () => {
+    const off = (over = {}) => facts({ nobodyBet: true, ...over });
     for (const kind of [
       'result_ready',
       'result_unverified',
@@ -298,7 +298,7 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
       'score_basis_unknown',
       'result_overdue',
     ] as const) {
-      expect(matchItemReason(kind, off(), ref, after)).toBe('switched_off_source');
+      expect(matchItemReason(kind, off(), ref, after)).toBe('nobody_bet');
       expect(matchItemReason(kind, off(), ref, before)).toBeNull();
       expect(matchItemReason(kind, off({ hasBets: true }), ref, after)).toBeNull();
       expect(matchItemReason(kind, facts(), ref, after)).toBeNull();
@@ -395,38 +395,37 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
 
       h.advance(start.getTime() - h.now().getTime() + HOUR);
       const summary = await sweepStaleReviewItems(h.ctx);
-      expect(summary).toMatchObject({ closed: 2, failed: 0 });
+      expect(summary).toMatchObject({ closed: 3, failed: 0 });
       await expectSwept('kickoff_change', feedRef, 'event_started');
       await expectSwept('kickoff_change', `${feedRef}|earlier`, 'event_started');
-      // A missing fixture waits for its result; a result question stays while no switched-off
-      // source alone has the result (Q2d).
+      // Nobody bet on it: its result question is not asked (Q2d, D1). A missing fixture waits.
+      await expectSwept('result_ready', feedRef, 'nobody_bet');
       expect(await statuses('fixture_missing', feedRef)).toEqual(['open']);
-      expect(await statuses('result_ready', feedRef)).toEqual(['open']);
-      expect((await audits()).at(-1)!.metadata).toMatchObject({
-        rule: 'Q2',
-        reason: 'event_started',
-      });
+      expect((await audits()).map((a) => a.metadata)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ rule: 'Q2', reason: 'event_started' }),
+          expect.objectContaining({ rule: 'Q2', reason: 'nobody_bet' }),
+        ]),
+      );
     },
     TEST_TIMEOUT,
   );
 
   it(
-    'Q2d (G2): closes the result question of a no-bet match whose only result source was switched off',
+    'Q2d (D1): a match nobody bet on asks nobody about its result; with a bet it does',
     async () => {
       h = await createHarness();
       const { id, feedRef } = await createdEvent();
       h.advance(start.getTime() - h.now().getTime() + 3 * HOUR);
+      await open('result_unverified', feedRef);
+      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(1);
+      await expectSwept('result_unverified', feedRef, 'nobody_bet');
+      // The result pass asks nothing either: a lone score, then no score past the overdue time.
       h.serve(URL_B, jsonDoc([{ ...ARSENAL_CHELSEA_JSON, st: 'FT', hs: '2', as: '1' }]));
       await h.run('src-b');
-      await open('result_unverified', feedRef);
-      // The source still runs: the question stays.
-      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(0);
-      await h.ctx.db.transaction((tx) => setSourceEnabled(tx, 'src-b', false, { system: 'test' }));
-      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(1);
-      await expectSwept('result_unverified', feedRef, 'switched_off_source');
-      // And no overdue item follows for it, past the overdue time (kickoff + 7 h 45 min).
       h.advance(6 * HOUR);
       await runPromotion(h.ctx);
+      expect(await statuses('result_unverified', feedRef)).toEqual(['resolved']);
       expect(await statuses('result_overdue', feedRef)).toEqual([]);
       // With a bet on it, it would stay (the sweep reads bets first).
       await placeBet(id);

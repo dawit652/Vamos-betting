@@ -1,11 +1,11 @@
 import { SCRAPED_FEED_PROVIDER } from '@vamos/core';
-import { closeReviewItemsBySubject } from '@vamos/db';
+import { closeReviewItemsBySubject, nobodyBetOn } from '@vamos/db';
 import { betLegs, events as eventsTable, scrapeReviewItems, scrapeSources } from '@vamos/db/schema';
 import { and, asc, eq, inArray, like, lt, sql } from 'drizzle-orm';
 import type { ScraperContext } from '../context';
 import { auditScraper } from './common';
 import { EARLIER_SUBJECT_SUFFIX } from './kickoff-safety';
-import { resultOnlyFromSwitchedOff, SWITCHED_OFF_QUIET_KINDS } from './promote-results';
+import { NOBODY_BET_QUIET_KINDS } from './promote-results';
 import type { ReviewSweepSummary } from './review-sweep';
 
 /** An `unknown_team` / `unknown_competition` item nobody saw for this long is closed (rule Q2b). */
@@ -20,8 +20,8 @@ const NAME_KINDS = ['unknown_team', 'unknown_competition'] as const;
 const CHUNK = 200;
 
 /**
- * Q2c: questions about a match that the match itself has answered; Q2d (G2): result questions about
- * a match nobody bet on whose result only switched-off sources gave (`SWITCHED_OFF_QUIET_KINDS`).
+ * Q2c: questions about a match that the match itself has answered; Q2d (owner's decision D1, 4 Dec
+ * 2026): result questions about a match nobody bet on that kicked off (`NOBODY_BET_QUIET_KINDS`).
  */
 const MATCH_KINDS = [
   'kickoff_change',
@@ -38,7 +38,7 @@ type MatchKind = (typeof MATCH_KINDS)[number];
 export const FIXTURE_DAY_PAST_MS = 2 * 24 * 3_600_000;
 
 export type MatchSweepReason =
-  'event_resulted' | 'event_cancelled' | 'event_started' | 'fixture_past' | 'switched_off_source';
+  'event_resulted' | 'event_cancelled' | 'event_started' | 'fixture_past' | 'nobody_bet';
 
 export interface MatchFacts {
   status: string;
@@ -46,8 +46,8 @@ export interface MatchFacts {
   startTime: Date;
   /** At least one bet (any status) has a leg on the match. */
   hasBets: boolean;
-  /** Q2d: only disabled sources have a result for the match (`resultOnlyFromSwitchedOff`). */
-  resultOnlyFromSwitchedOff?: boolean;
+  /** Q2d: no bet leg of any status and no jackpot game on the match (`nobodyBetOn`). */
+  nobodyBet?: boolean;
 }
 
 /** The end of the UTC day a feed_ref names (`fx|comp|home|away|YYYY-MM-DD`), or null. */
@@ -77,12 +77,12 @@ export function matchItemReason(
   feedRef: string,
   now: Date,
 ): MatchSweepReason | null {
-  if (SWITCHED_OFF_QUIET_KINDS.has(kind)) {
+  if (NOBODY_BET_QUIET_KINDS.has(kind)) {
     return event !== undefined &&
       !event.hasBets &&
-      event.resultOnlyFromSwitchedOff === true &&
+      event.nobodyBet === true &&
       event.startTime.getTime() <= now.getTime()
-      ? 'switched_off_source'
+      ? 'nobody_bet'
       : null;
   }
   if (event === undefined) {
@@ -117,10 +117,10 @@ export function matchItemReason(
  * - Q2c (owner, 23 Nov 2026): `kickoff_change`, `fixture_missing` and `fixture_conflict` items the
  *   match has answered (`matchItemReason`): it has a result, was cancelled or kicked off; a
  *   kickoff question with bets on the match, and a missing fixture without a result, stay.
- * - Q2d (G2, 4 Dec 2026): `result_ready`, `result_unverified`, `result_conflict`,
- *   `score_basis_unknown` and `result_overdue` items about a match that kicked off with no bet on
- *   it and whose result only switched-off sources gave: nothing that runs can settle it, and its
- *   result settles nothing. The gates read enabled sources only, and `result_overdue` skips it.
+ * - Q2d (owner's decision D1, 4 Dec 2026): `result_ready`, `result_unverified`, `result_conflict`,
+ *   `score_basis_unknown` and `result_overdue` items about a match that kicked off with nobody
+ *   betting on it (no bet leg of any status, no jackpot game): its result settles nothing. The
+ *   result pass no longer opens them for such a match; this closes those opened before.
  *
  * Each item (Q2b) or source subject (Q2a) gets its own transaction that locks the row(s) first and
  * reads the condition again with the same `now`. Resolved by the scraper with `auto: <reason>` and
@@ -381,10 +381,10 @@ async function sweepMatchItem(ctx: ScraperContext, itemId: string, now: Date): P
       facts = {
         ...event,
         hasBets: leg !== undefined,
-        resultOnlyFromSwitchedOff:
-          SWITCHED_OFF_QUIET_KINDS.has(kind) &&
+        nobodyBet:
+          NOBODY_BET_QUIET_KINDS.has(kind) &&
           leg === undefined &&
-          (await resultOnlyFromSwitchedOff(tx, event)),
+          (await nobodyBetOn(tx, event.id)),
       };
     }
     const reason = matchItemReason(kind, facts, feedRef, now);

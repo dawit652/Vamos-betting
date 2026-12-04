@@ -25,6 +25,7 @@ import {
   TEST_TIMEOUT,
   URL_B,
   type Harness,
+  placeBet,
 } from './helpers';
 
 /**
@@ -216,6 +217,10 @@ beforeAll(async () => {
   h.serve(CUP_URL, '[]');
   await runAll();
   expect((await promoteFixtures(h.ctx)).created).toBe(3);
+  // D1: a person is asked about a result only when someone bet on the match.
+  for (const { id } of (await h.pool.query<{ id: string }>(`SELECT id FROM events`)).rows) {
+    await placeBet(h, id);
+  }
   expect((await eventOf(...CUP1.short)).competition_id).toBe(fa);
 }, SETUP_TIMEOUT);
 afterAll(async () => {

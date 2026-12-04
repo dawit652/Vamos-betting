@@ -8,11 +8,11 @@ import {
   listScrapedEvents,
   lockEvent,
   markRawKeep,
+  nobodyBetOn,
   nothingAtStakeLocked,
   openReviewItem,
   closeReviewItemsBySubject,
   resultEvent,
-  type DbExecutor,
   type DbTransaction,
   type ScrapedEvent,
   type ScrapeReviewItem,
@@ -42,9 +42,8 @@ import {
   scrapeObservations,
   scrapeRaw,
   scrapeReviewItems,
-  scrapeSources,
 } from '@vamos/db/schema';
-import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { ScraperContext } from '../context';
 import { publishAfterCommit } from '../lib/publish';
 import {
@@ -215,9 +214,16 @@ export async function promoteResults(
         if (done.applied) summary.applied += 1;
         summary.published += done.published;
       } else if (decision.action === 'hold') {
-        await ctx.db.transaction((tx) =>
-          openResultReviews(tx, reviewsOf(decision), observations, now, event),
+        // D1 (owner, 4 Dec 2026): a match nobody bet on asks nobody about its result.
+        const quiet = !event.hasBets && (await nobodyBetOn(ctx.db, event.eventId));
+        const reviews = reviewsOf(decision).filter(
+          (review) => !(quiet && NOBODY_BET_QUIET_KINDS.has(review.kind)),
         );
+        if (reviews.length > 0) {
+          await ctx.db.transaction((tx) =>
+            openResultReviews(tx, reviews, observations, now, event),
+          );
+        }
         summary.held += 1;
       }
       // After everything the gate does, and only for what the gate did not apply.
@@ -235,43 +241,19 @@ export async function promoteResults(
 }
 
 /**
- * Rule Q2d (G2, 4 Dec 2026): the result questions that are never asked about a scraped match that
- * kicked off with no bet on it (any status) and whose result only switched-off sources gave (The
- * Odds API's scores, off since 1 Dec 2026): no source that still runs can settle it, and its result
- * settles nothing. `resultOnlyFromSwitchedOff` reads the second condition.
+ * Owner's decision D1 (4 Dec 2026): the result questions never asked about a match nobody bet on
+ * (`nobodyBetOn`: no bet leg of any status, online or shop ticket, and no jackpot game), as no money
+ * depends on its result. The gates still apply a result by themselves when the sources agree, so
+ * team ratings keep learning; a disagreement, a lone source, an unknown score basis or no score at
+ * all is left alone (Q2d closes the items opened before). A cancellation proposal still asks (R7).
  */
-export const SWITCHED_OFF_QUIET_KINDS: ReadonlySet<string> = new Set([
+export const NOBODY_BET_QUIET_KINDS: ReadonlySet<string> = new Set([
   'result_ready',
   'result_unverified',
   'result_conflict',
   'score_basis_unknown',
   'result_overdue',
 ]);
-
-/**
- * Q2d: the match has result observations within a day of its kickoff, and every one of them is from
- * a disabled source.
- */
-export async function resultOnlyFromSwitchedOff(
-  exec: DbExecutor,
-  event: { competitionId: string; homeTeamId: string; awayTeamId: string; startTime: Date },
-): Promise<boolean> {
-  const rows = await exec
-    .select({ enabled: scrapeSources.enabled })
-    .from(scrapeObservations)
-    .innerJoin(scrapeSources, eq(scrapeSources.id, scrapeObservations.sourceId))
-    .where(
-      and(
-        eq(scrapeObservations.kind, 'result'),
-        eq(scrapeObservations.competitionId, event.competitionId),
-        eq(scrapeObservations.homeTeamId, event.homeTeamId),
-        eq(scrapeObservations.awayTeamId, event.awayTeamId),
-        gte(scrapeObservations.kickoff, new Date(event.startTime.getTime() - DAY_MS)),
-        lt(scrapeObservations.kickoff, new Date(event.startTime.getTime() + DAY_MS)),
-      ),
-    );
-  return rows.length > 0 && rows.every((row) => row.enabled === false);
-}
 
 /** Open items that already ask a person to act on an event's result: nothing is overdue while one exists. */
 const RESULT_ITEM_KINDS = [
@@ -356,7 +338,8 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
   for (const event of overdue) {
     try {
       // Q2d (G2): nobody bet on it and only a switched-off source has its result.
-      if (!event.hasBets && (await resultOnlyFromSwitchedOff(ctx.db, event))) continue;
+      // D1 (owner, 4 Dec 2026): nobody bet on it, so nobody is asked for its score.
+      if (!event.hasBets && (await nobodyBetOn(ctx.db, event.eventId))) continue;
       await ctx.db.transaction(async (tx) => {
         const names = await teamNames(tx, [event.homeTeamId, event.awayTeamId]);
         const home = names.get(event.homeTeamId) ?? event.homeTeamId;
