@@ -10,6 +10,7 @@ export * from './confirmation';
 export * from './result';
 export * from './ladder';
 export * from './fixture';
+export * from './placeholder';
 export * from './conflict-close';
 export * from './kickoff';
 export * from './missing';

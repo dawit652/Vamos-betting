@@ -130,6 +130,7 @@ export {
   type NarobetEventPendingResult,
   boardEventsWithoutResult,
   cancelStuckBoardEvent,
+  retireUnlistedScrapedEvent,
   stuckBoardEventsWithoutBets,
   type StuckBoardEvent,
   markBoardResultApplied,
@@ -227,6 +228,8 @@ export {
 export {
   DEFAULT_LISTED_WINDOW_MS,
   getEventExposure,
+  eventInJackpot,
+  nothingAtStakeLocked,
   listScrapedEvents,
   type EventExposure,
   type ListScrapedEventsQuery,

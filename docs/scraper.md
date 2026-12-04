@@ -125,7 +125,7 @@ they are read by the next kickoff in the source's own price rows (every 10 min w
 key's runs this month). A key with a daily request limit (API-Football's odds, fix 4 Dec 2026) is
 guarded by today's limit alone (reset 00:00 UTC; under 20% left economy, 10% minimal, 1% stop),
 never by the monthly pace, and has no budget alarms (its own alarm is `rate_limit_low`). Its alarms are `source_broken` items with the reasons `budget_low`,
-`budget_exhausted`, `unauthorized`, `unexpected_cost` and `market_stale` (runbook
+`budget_exhausted`, `unauthorized` and `unexpected_cost` (runbook
 `docs/runbooks/odds-credits-low.md`); the back-office `/feed` page shows each key's credits
 and mode. The licensed-mode switch it once had (rule L3) was removed on the owner's decision.
 
@@ -196,6 +196,15 @@ Every rule has an id; tests cite the id in their names. Constants are in
   `(competitionId, homeTeamId, awayTeamId)` and kickoff proximity: after sorting
   by kickoff, an observation joins the previous cluster if it is within
   `CLUSTER_WINDOW_MS` of it. Home and away are never swapped to make a match.
+  **F1p** (G4, 4 Dec 2026; `placeholderKickoffs`): a source that lists a whole round of one
+  competition at one instant has no times for it (API-Football listed LaLiga's round 16 at Sunday
+  16:00 UTC while football-data.org gave Friday to Monday). A group of at least 5 scheduled fixtures
+  of one source at one instant is a placeholder when another upstream lists at least 3 of its
+  pairings within `KICKOFF_EVIDENCE_WINDOW_MS` and fewer than half of them at that instant; fixture
+  promotion then ignores those observations (they neither create, move nor hold a kickoff) and logs
+  `fixture kickoffs read as time unknown (F1p)`. A real common kickoff (the EFL's Saturday 15:00) has
+  the other upstream agreeing and is never one. The kickoff evidence of K1, K2 and F4d, read from the
+  database, still sees them.
 - **F2 Create.** A cluster creates an event only if: the competition policy is
   `enabled`; at least one observation says `scheduled`; the kickoff is within
   `(now + MIN_LEAD_MS, now + FIXTURE_HORIZON_MS]`; and the sources that saw it
@@ -270,7 +279,12 @@ Every rule has an id; tests cite the id in their names. Constants are in
   page did not contain it. Only a match still to come within `MISSING_HORIZON_MS` (7 days) is
   flagged: a match further away is simply not on the sources' pages yet, and one that started is
   `result_overdue`'s (R12). Open items about any other match close by themselves (owner, 3 Dec
-  2026).
+  2026). **F5r** (G2, 4 Dec 2026): a match no running source ever listed (`never_listed`, typically
+  one only a switched-off source gave) that nobody bet on is retired instead, once it is within
+  `RETIRE_UNLISTED_LEAD_MS` (24 hours) of kickoff: `retireUnlistedScrapedEvent` cancels it (every
+  market void, no money moves; re-checked under a row lock: scraped, scheduled, unresulted, not
+  started, no bet leg and no jackpot game), audit `scrape.fixture.retired`, and its
+  `fixture_missing` item is resolved. A match with a bet keeps the item for a person.
 - **F6 Postponed / cancelled** statuses are never applied automatically: they
   void bets. They open `cancellation_proposed` with the sources that said so.
 - **F6c Fixture conflicts close when the sources agree again.** A `fixture_conflict` raised only
@@ -444,7 +458,23 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   person (S-5): a `finished` result of a scraped event entered in Trading
   (`POST /admin/trading/events/:id/result`) before `kickoff + MIN_MATCH_DURATION_MS` is refused with
   409 `match_not_over` (the details give the earliest moment); cancelling or postponing is never
-  delayed.
+  delayed. A result observation whose kickoff is more than `KICKOFF_TOLERANCE_MS` from the event's
+  start may be another match: `result_conflict` (`kickoff_mismatch`), for the gate and for a
+  trader's confirmation alike, except under R1b.
+- **R1b Another kickoff, safe to settle** (G5, 4 Dec 2026; `resultKickoffMove`). When every result
+  observation of the match agrees (within `KICKOFF_TOLERANCE_MS`) on one kickoff other than the
+  event's start, at most `RESULT_KICKOFF_SHIFT_MAX_MS` (48 hours) away, the mismatch is no finding
+  and the match is resulted as played then (R1's floor counts from the later of the two). Betting
+  on a scraped event closes at its start, so a LATER real kickoff is safe when
+  `MIN_INDEPENDENT_SOURCES` independent upstreams give it (it is the same match), or with nothing
+  at stake; an EARLIER one only with nothing at stake (bets taken after the real kickoff would
+  settle). Nothing at stake means no open bet (online or shop ticket) and no jackpot game
+  (`eventInJackpot`; a jackpot settles from the result too); `nothingAtStakeLocked` checks it again
+  when the result is applied, with the event, its markets and its selections locked in
+  `resultEvent`'s order (a bet being placed holds its selections until it commits), so a bet taken
+  meanwhile holds the result. A lone source with open bets, sources split, or a larger move stays a
+  question for a person. The event's start is not changed here (K1 to K6 and their
+  `kickoff_change` items do that).
 - **R2 Agreement.** A result is confirmed only if at least
   `MIN_INDEPENDENT_SOURCES` distinct **upstreams** each have a current
   `finished` observation for the fixture, with `scoreBasis = regular_time`, and
@@ -669,7 +699,7 @@ Nothing the alarming code does changes; the alert is added in the same transacti
 | `market_family_moved` (6.5a)                                                                                                                 | the weekly family job suspends, returns or ends a family   | `market_family_moved\|<family>\|<week>`      |
 | `sms_receipt_rejected`, `sms_balance_drift`, `sms_gateway_silent`, `sms_review_backlog`, `manual_payout_waiting`, `manual_payout_claim_idle` | the check finds it, at most once per interval and key      | `<alarm>` (plus the SMS, or the institution) |
 
-`market_stale` and `odds_out_of_line` are per match and do not alert. Deduplication: the worker texts one
+`odds_out_of_line` is per match and does not alert (`market_stale` is a log line, G6). Deduplication: the worker texts one
 key at most once per `OWNER_ALERT_MIN_INTERVAL_MINUTES` (default 30), counted from the time the alarm was
 raised, with one Redis key per alert key (`vamos:owner-alert:sent:<key>`); an alert inside the window is
 dropped and logged. If every number fails the window is given back and BullMQ retries the job. The SMS rail
@@ -856,9 +886,9 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   - A market-priced event whose market is no longer usable **keeps its prices**: it does not fall
     back to the model by itself (a person switches the competition back to `model` if wanted).
     Within `MARKET_LAPSE_LEAD_MS` of kickoff its markets are suspended until a fresh market prices
-    it again (A2); a `market_stale` alarm opens within 24 h, whatever the reason (P-7), and closes
-    once fresh prices arrive or the match leaves the re-pricing pass (kickoff near, a result, its
-    competition off market prices: fix 4 Dec 2026).
+    it again (A2); within 24 h of kickoff each pass logs a warning `alarm: market_stale`, whatever
+    the reason (P-7). It is no review item (owner, 4 Dec 2026, G6: nobody can act on it and the kept
+    prices expire by themselves); an item opened before closes on the next pass.
   - An event priced from the market whose teams are not calibrated is handed to a trader's "Open
     betting" item only when O1m holds (3 distinct books, one sharp); with auto_open on, F7b then
     opens it once the kickoff is confirmed (K2). Re-pricing itself never opens betting. While such
@@ -919,7 +949,7 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
     `ourOddsMilli`, `bestOddsMilli`, `bestBookmaker`), `capped`, `eventId`, `feedRef`, `kickoff`. It
     is refreshed every pass while it holds and resolved when no selection is out of line any more,
     or when the event leaves the pass (kickoff within `MIN_LEAD_MS`, a result, policy removed). It is
-    not looked at while a market-priced event keeps old prices (market_stale speaks then) and is
+    not looked at while a market-priced event keeps old prices (the market_stale warning speaks then) and is
     closed for teams that are not calibrated (they are not priced from). The audit of
     `scrape.fixture.repriced` (and of the hand-over) carries `outOfLine` and `capped`.
   - **`SCRAPER_CAP_AT_BEST_PRICE=off` (default):** the prices stay as they are; the item is a
@@ -1049,7 +1079,20 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   `fixture_missing` once it has a result or was cancelled (a match past its start without a result
   stays, `result_overdue` follows it); `fixture_conflict` once it kicked off or ended, and for a
   fixture never created `FIXTURE_DAY_PAST_MS` (2 days) after the day in its feed_ref. Reasons
-  `event_resulted`, `event_cancelled`, `event_started`, `fixture_past`. Results are never swept.
+  `event_resulted`, `event_cancelled`, `event_started`, `fixture_past`. Results are never swept,
+  except under Q2d.
+  **Q2d (G2, 4 Dec 2026)**, a result question only a switched-off source raised:
+  `result_ready`, `result_unverified`, `result_conflict`, `score_basis_unknown` and `result_overdue`
+  about a match that has started, that nobody bet on (no bet leg), and whose every result
+  observation (same competition and teams, within a day of the start) comes from a source with
+  `enabled = false` (`resultOnlyFromSwitchedOff`): reason `switched_off_source`. R12 does not open
+  `result_overdue` for such a match either. A match with a bet, or with a result from a running
+  source, keeps its items.
+  **Q2e (G2, 4 Dec 2026)**, names from a switched-off source: `unknown_team` and
+  `unknown_competition` items whose `payload.sourceId` has no enabled `scrape_sources` row close at
+  once (reason `source_disabled`, same resolution as `name_not_seen`). The alias re-resolution after
+  a mapping change (`reresolveChangedAliases`) no longer re-raises the unknown names of a
+  switched-off source.
 - **M1 Prices at betting close (2026-11, M-1 of `docs/feed-quality-plan.md`; measurement only).** The
   promotion pass (`captureClosePrices`, after F7b) records once, for every scraped, scheduled,
   unresulted event with betting open whose betting closes within `CLOSE_CAPTURE_WINDOW_MS` (10 min;

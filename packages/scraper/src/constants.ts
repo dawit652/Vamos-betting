@@ -40,6 +40,11 @@ export const MISSING_HORIZON_MS = 7 * DAY_MS;
 
 /** No football result is accepted before kickoff plus this. */
 export const MIN_MATCH_DURATION_MS = 105 * MINUTE_MS;
+/**
+ * Rule R1b (G5, 4 Dec 2026): the furthest the kickoff every result source agrees on may lie from
+ * the event's start and still settle the event (`resultKickoffMove`).
+ */
+export const RESULT_KICKOFF_SHIFT_MAX_MS = 48 * HOUR_MS;
 /** Independent upstreams that must agree before a result can be applied. A floor, not a setting. */
 export const MIN_INDEPENDENT_SOURCES = 2;
 /**

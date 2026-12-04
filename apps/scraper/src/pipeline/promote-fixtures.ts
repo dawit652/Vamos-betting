@@ -9,6 +9,7 @@ import {
   loadKickoffEvidence,
   lockEvent,
   recordEventPriced,
+  retireUnlistedScrapedEvent,
   setEventBettingOpen,
   upsertFixture,
   type LiveMessage,
@@ -27,6 +28,7 @@ import {
   FIXTURE_HORIZON_MS,
   fixtureFeedRef,
   holdSeveralClusters,
+  placeholderKickoffs,
   isCalibrated,
   KICKOFF_EVIDENCE_WINDOW_MS,
   matchEvent,
@@ -192,7 +194,20 @@ export async function promoteFixtures(
     }
   };
 
-  const clusters = clusterObservations(observations).filter((c) => policies.has(c.competitionId));
+  // F1p (G4): a whole round one source lists at one instant has no times: it neither creates,
+  // moves nor holds a kickoff.
+  const placeholders = placeholderKickoffs(observations);
+  if (placeholders.size > 0) {
+    ctx.logger.info(
+      {
+        placeholders: placeholders.size,
+        sources: [...new Set([...placeholders].map((o) => o.obs.sourceId))],
+      },
+      'fixture kickoffs read as time unknown (F1p)',
+    );
+  }
+  const timed = observations.filter((o) => !placeholders.has(o));
+  const clusters = clusterObservations(timed).filter((c) => policies.has(c.competitionId));
   // O6: which competitions' new events get the half-time markets (read once, when first needed).
   let halfTime: Promise<HalfTimeCheck> | undefined;
   const halfTimeOf = async (competitionId: string): Promise<boolean> =>
@@ -1079,6 +1094,17 @@ export async function applyKickoff(
   });
 }
 
+/**
+ * G2 (4 Dec 2026): how long before kickoff a match no running source ever listed (F5
+ * `never_listed`) and nobody bet on is retired (cancelled, every market void, no money moves). By
+ * then a source that reads by date lists the next day's matches, so a real match under these team
+ * ids would have been listed.
+ */
+export const RETIRE_UNLISTED_LEAD_MS = 24 * 3_600_000;
+
+const neverListed = (reasons: unknown): boolean =>
+  Array.isArray(reasons) && reasons.includes('never_listed');
+
 async function flagMissing(
   ctx: ScraperContext,
   events: readonly ScrapedEvent[],
@@ -1089,6 +1115,43 @@ async function flagMissing(
     now,
   );
   for (const item of missing) {
+    // G2: a match no running source ever listed, with no bet, is retired a day before kickoff.
+    const event = events.find((e) => e.eventId === item.eventId);
+    if (
+      event !== undefined &&
+      !event.hasBets &&
+      neverListed(item.review.payload.reasons) &&
+      event.startTime.getTime() - now.getTime() <= RETIRE_UNLISTED_LEAD_MS
+    ) {
+      const retired = await ctx.db.transaction(async (tx) => {
+        const outcome = await retireUnlistedScrapedEvent(tx, item.eventId, {
+          now,
+          leadMs: RETIRE_UNLISTED_LEAD_MS,
+        });
+        if (outcome === null) return null;
+        await auditScraper(tx, {
+          action: 'scrape.fixture.retired',
+          targetType: 'event',
+          targetId: item.eventId,
+          metadata: {
+            feedRef: item.feedRef,
+            kickoff: event.startTime.toISOString(),
+            rule: 'G2: no running source ever listed it, no bets',
+            marketsVoided: outcome.marketsVoided,
+          },
+        });
+        await closeReviewItemsBySubject(tx, item.feedRef, {
+          kinds: ['fixture_missing'],
+          resolution: 'auto: retired, no running source lists it and nobody bet on it (G2)',
+          now,
+        });
+        return outcome;
+      });
+      if (retired !== null) {
+        await publishAfterCommit(ctx.redis, retired.messages, ctx.channel, ctx.logger);
+        continue;
+      }
+    }
     await ctx.db.transaction((tx) => openGateReviews(tx, [item.review], now));
   }
   // Owner, 3 Dec 2026: an open item whose match is no longer flagged (listed again, started, or

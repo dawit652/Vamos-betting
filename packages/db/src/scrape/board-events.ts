@@ -495,6 +495,37 @@ export async function cancelStuckBoardEvent(
   return resultEvent(tx, eventId, { status: 'cancelled' });
 }
 
+/**
+ * G2 (4 Dec 2026): cancels one scraped event (feed_provider `scraped`) that no running source ever
+ * listed (the caller's F5 `never_listed`: typically created by a source switched off since, or a twin
+ * whose names now resolve elsewhere), kicking off in the next `leadMs`, that nobody bet on
+ * (resultEvent `cancelled`: every market void, no money moves). The rest is checked again under
+ * the event's lock. Null when it no longer qualifies (left as it is).
+ */
+export async function retireUnlistedScrapedEvent(
+  tx: DbTransaction,
+  eventId: string,
+  options: { now: Date; leadMs: number },
+): Promise<ResultEventOutcome | null> {
+  const [still] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.id, eventId),
+        eq(events.feedProvider, 'scraped'),
+        eq(events.status, 'scheduled'),
+        isNull(events.resultedAt),
+        gt(events.startTime, options.now),
+        lte(events.startTime, new Date(options.now.getTime() + options.leadMs)),
+        NOBODY_BET,
+      ),
+    )
+    .for('update');
+  if (still === undefined) return null;
+  return resultEvent(tx, eventId, { status: 'cancelled' });
+}
+
 export interface NarobetEventPendingResult {
   eventId: string;
   kickoff: Date;

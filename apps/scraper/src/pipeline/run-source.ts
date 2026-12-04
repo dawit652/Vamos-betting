@@ -57,7 +57,8 @@ import {
   resolveUnauthorized,
   syncRateLimitAlarm,
 } from './credit-alarms';
-import { scrapeObservations } from '@vamos/db/schema';
+import { scrapeObservations, scrapeSources } from '@vamos/db/schema';
+import { eq } from 'drizzle-orm';
 import { tryLock } from '../lib/lock';
 import { secretProblemMessage } from '../lib/secrets';
 import type { ScraperContext } from '../context';
@@ -1135,6 +1136,14 @@ async function reresolveUnresolvedObservations(ctx: ScraperContext): Promise<num
   return updated;
 }
 
+async function enabledSourceIds(ctx: ScraperContext): Promise<Set<string>> {
+  const rows = await ctx.db
+    .select({ id: scrapeSources.id })
+    .from(scrapeSources)
+    .where(eq(scrapeSources.enabled, true));
+  return new Set(rows.map((row) => row.id));
+}
+
 /** Resolved observations are re-resolved for kickoffs in this window around now. */
 const RERESOLVE_BACK_MS = 14 * 24 * 3_600_000;
 const RERESOLVE_AHEAD_MS = 150 * 24 * 3_600_000;
@@ -1178,6 +1187,8 @@ export async function reresolveChangedAliases(ctx: ScraperContext): Promise<numb
       ctx.logger.warn({ sport }, 'alias re-resolution reached its row limit');
     }
     const unknown: UnknownName[] = [];
+    // G2: the rows of a switched-off source are kept consistent but never raise a name again.
+    const running = await enabledSourceIds(ctx);
     for (const row of rows) {
       if (row.sport !== sport) continue;
       const ids = resolveNames(
@@ -1190,7 +1201,7 @@ export async function reresolveChangedAliases(ctx: ScraperContext): Promise<numb
           away: row.awayRaw,
           kickoff: row.kickoff,
         },
-        unknown,
+        running.has(row.sourceId) ? unknown : [],
       );
       if (
         ids.competitionId === row.competitionId &&

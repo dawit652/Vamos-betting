@@ -1,10 +1,11 @@
 import { SCRAPED_FEED_PROVIDER } from '@vamos/core';
 import { closeReviewItemsBySubject } from '@vamos/db';
 import { betLegs, events as eventsTable, scrapeReviewItems, scrapeSources } from '@vamos/db/schema';
-import { and, asc, eq, inArray, like, lt } from 'drizzle-orm';
+import { and, asc, eq, inArray, like, lt, sql } from 'drizzle-orm';
 import type { ScraperContext } from '../context';
 import { auditScraper } from './common';
 import { EARLIER_SUBJECT_SUFFIX } from './kickoff-safety';
+import { resultOnlyFromSwitchedOff, SWITCHED_OFF_QUIET_KINDS } from './promote-results';
 import type { ReviewSweepSummary } from './review-sweep';
 
 /** An `unknown_team` / `unknown_competition` item nobody saw for this long is closed (rule Q2b). */
@@ -18,14 +19,26 @@ const NAME_KINDS = ['unknown_team', 'unknown_competition'] as const;
 /** Sources are read this many per query (one SQL parameter each). */
 const CHUNK = 200;
 
-/** Q2c: questions about a match that the match itself has answered. */
-const MATCH_KINDS = ['kickoff_change', 'fixture_missing', 'fixture_conflict'] as const;
+/**
+ * Q2c: questions about a match that the match itself has answered; Q2d (G2): result questions about
+ * a match nobody bet on whose result only switched-off sources gave (`SWITCHED_OFF_QUIET_KINDS`).
+ */
+const MATCH_KINDS = [
+  'kickoff_change',
+  'fixture_missing',
+  'fixture_conflict',
+  'result_ready',
+  'result_unverified',
+  'result_conflict',
+  'score_basis_unknown',
+  'result_overdue',
+] as const;
 type MatchKind = (typeof MATCH_KINDS)[number];
 /** A fixture never created is closed this long after the end of its day (its feed_ref's date). */
 export const FIXTURE_DAY_PAST_MS = 2 * 24 * 3_600_000;
 
 export type MatchSweepReason =
-  'event_resulted' | 'event_cancelled' | 'event_started' | 'fixture_past';
+  'event_resulted' | 'event_cancelled' | 'event_started' | 'fixture_past' | 'switched_off_source';
 
 export interface MatchFacts {
   status: string;
@@ -33,6 +46,8 @@ export interface MatchFacts {
   startTime: Date;
   /** At least one bet (any status) has a leg on the match. */
   hasBets: boolean;
+  /** Q2d: only disabled sources have a result for the match (`resultOnlyFromSwitchedOff`). */
+  resultOnlyFromSwitchedOff?: boolean;
 }
 
 /** The end of the UTC day a feed_ref names (`fx|comp|home|away|YYYY-MM-DD`), or null. */
@@ -62,6 +77,14 @@ export function matchItemReason(
   feedRef: string,
   now: Date,
 ): MatchSweepReason | null {
+  if (SWITCHED_OFF_QUIET_KINDS.has(kind)) {
+    return event !== undefined &&
+      !event.hasBets &&
+      event.resultOnlyFromSwitchedOff === true &&
+      event.startTime.getTime() <= now.getTime()
+      ? 'switched_off_source'
+      : null;
+  }
   if (event === undefined) {
     const dayEnd = fixtureDayEnd(feedRef);
     return dayEnd !== null && now.getTime() >= dayEnd.getTime() + FIXTURE_DAY_PAST_MS
@@ -88,9 +111,16 @@ export function matchItemReason(
  * - Q2b `name_not_seen`: `unknown_team` and `unknown_competition` items with
  *   `updated_at < now - NAME_NOT_SEEN_MS`. `openReviewItem` moves `updated_at` on every sighting, so
  *   this means no source showed the name for a week.
+ * - Q2e `source_disabled` (G2, 4 Dec 2026): such an item whose last reporting source
+ *   (`payload.sourceId`) no longer runs; re-resolving stored rows of a switched-off source never
+ *   raises a name again (`reresolveChangedAliases`).
  * - Q2c (owner, 23 Nov 2026): `kickoff_change`, `fixture_missing` and `fixture_conflict` items the
  *   match has answered (`matchItemReason`): it has a result, was cancelled or kicked off; a
  *   kickoff question with bets on the match, and a missing fixture without a result, stay.
+ * - Q2d (G2, 4 Dec 2026): `result_ready`, `result_unverified`, `result_conflict`,
+ *   `score_basis_unknown` and `result_overdue` items about a match that kicked off with no bet on
+ *   it and whose result only switched-off sources gave: nothing that runs can settle it, and its
+ *   result settles nothing. The gates read enabled sources only, and `result_overdue` skips it.
  *
  * Each item (Q2b) or source subject (Q2a) gets its own transaction that locks the row(s) first and
  * reads the condition again with the same `now`. Resolved by the scraper with `auto: <reason>` and
@@ -131,6 +161,22 @@ export async function sweepStaleReviewItems(ctx: ScraperContext): Promise<Review
     await guard({ itemId: item.id }, () => sweepName(ctx, item.id, cutoff, now));
   }
 
+  // Q2e (G2): a name only a switched-off source reported.
+  const offNames = await ctx.db
+    .select({ id: scrapeReviewItems.id })
+    .from(scrapeReviewItems)
+    .where(
+      and(
+        eq(scrapeReviewItems.status, 'open'),
+        inArray(scrapeReviewItems.kind, [...NAME_KINDS]),
+        switchedOffSourceOf(scrapeReviewItems.payload),
+      ),
+    )
+    .orderBy(asc(scrapeReviewItems.id));
+  for (const item of offNames) {
+    await guard({ itemId: item.id }, () => sweepName(ctx, item.id, cutoff, now, 'source_disabled'));
+  }
+
   const matchItems = await ctx.db
     .select({ id: scrapeReviewItems.id })
     .from(scrapeReviewItems)
@@ -150,6 +196,17 @@ export async function sweepStaleReviewItems(ctx: ScraperContext): Promise<Review
 }
 
 const sourceIdOf = (subjectKey: string) => subjectKey.slice(SOURCE_SUBJECT_PREFIX.length);
+
+/**
+ * Q2e (G2, 4 Dec 2026): the item's payload names the source that last reported the name
+ * (`sourceId`), and that source no longer runs (missing, or `enabled = false`). A source that runs
+ * and reports the name again opens a new item.
+ */
+function switchedOffSourceOf(payload: typeof scrapeReviewItems.payload) {
+  return sql`(${payload} ->> 'sourceId') IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM ${scrapeSources} WHERE ${scrapeSources.id} = ${payload} ->> 'sourceId'
+      AND ${scrapeSources.enabled})`;
+}
 
 /** Subjects `source|<id>` with an open item (Q2a kinds) whose source is missing or disabled. */
 async function deadSourceSubjects(ctx: ScraperContext): Promise<string[]> {
@@ -231,6 +288,7 @@ async function sweepName(
   itemId: string,
   cutoff: Date,
   now: Date,
+  reason: 'name_not_seen' | 'source_disabled' = 'name_not_seen',
 ): Promise<number> {
   return ctx.db.transaction(async (tx) => {
     const [item] = await tx
@@ -244,7 +302,9 @@ async function sweepName(
         and(
           eq(scrapeReviewItems.id, itemId),
           eq(scrapeReviewItems.status, 'open'),
-          lt(scrapeReviewItems.updatedAt, cutoff),
+          reason === 'name_not_seen'
+            ? lt(scrapeReviewItems.updatedAt, cutoff)
+            : switchedOffSourceOf(scrapeReviewItems.payload),
         ),
       )
       .for('update');
@@ -253,7 +313,7 @@ async function sweepName(
 
     const closed = await closeReviewItemsBySubject(tx, item.subjectKey, {
       kinds: [item.kind as (typeof NAME_KINDS)[number]],
-      resolution: 'auto: name_not_seen',
+      resolution: `auto: ${reason}`,
       now,
     });
     for (const row of closed) {
@@ -265,7 +325,7 @@ async function sweepName(
           rule: 'Q2',
           kind: row.kind,
           subjectKey: item.subjectKey,
-          reason: 'name_not_seen',
+          reason,
         },
       });
     }
@@ -293,6 +353,9 @@ async function sweepMatchItem(ctx: ScraperContext, itemId: string, now: Date): P
         status: eventsTable.status,
         resultedAt: eventsTable.resultedAt,
         startTime: eventsTable.startTime,
+        competitionId: eventsTable.competitionId,
+        homeTeamId: eventsTable.homeTeamId,
+        awayTeamId: eventsTable.awayTeamId,
       })
       .from(eventsTable)
       .where(
@@ -315,7 +378,14 @@ async function sweepMatchItem(ctx: ScraperContext, itemId: string, now: Date): P
         .from(betLegs)
         .where(eq(betLegs.eventId, event.id))
         .limit(1);
-      facts = { ...event, hasBets: leg !== undefined };
+      facts = {
+        ...event,
+        hasBets: leg !== undefined,
+        resultOnlyFromSwitchedOff:
+          SWITCHED_OFF_QUIET_KINDS.has(kind) &&
+          leg === undefined &&
+          (await resultOnlyFromSwitchedOff(tx, event)),
+      };
     }
     const reason = matchItemReason(kind, facts, feedRef, now);
     if (reason === null) return 0;

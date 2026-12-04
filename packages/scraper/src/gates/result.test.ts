@@ -17,7 +17,12 @@ import type {
   ResolvedObservation,
   ResultObservation,
 } from '../types';
-import { decideResult, type ResultDecision, type ResultExposure } from './result';
+import {
+  decideResult,
+  resultKickoffMove,
+  type ResultDecision,
+  type ResultExposure,
+} from './result';
 import { reviewsOf } from './review';
 import { END, FEED_REF, KICKOFF, makeEvent, makePolicy, NAMES, resultObs, score } from './testkit';
 
@@ -241,6 +246,67 @@ describe('R3 dissent blocks', () => {
     const d = decide([A, at(KICKOFF_TOLERANCE_MS + 1)]);
     expect(reasons(d)).toEqual(['kickoff_mismatch']);
     expect(decide([A, at(-KICKOFF_TOLERANCE_MS - 1)]).action).toBe('hold');
+  });
+
+  describe('R1b: every source agrees on another kickoff (G5, 4 Dec 2026)', () => {
+    const moved = (ms: number) => [
+      resultObs({ source: 's1', kickoff: KICKOFF + ms }),
+      resultObs({ source: 's2', kickoff: KICKOFF + ms }),
+    ];
+    const LATER = 2 * HOUR_MS + 15 * MINUTE_MS;
+
+    it('a later real kickoff settles: every bet was placed before it', () => {
+      expect(decide(moved(LATER), { now: NOW + LATER })).toMatchObject({ action: 'apply' });
+      // The match cannot be over before its real kickoff + the shortest match.
+      expect(decide(moved(LATER), { now: NOW })).toMatchObject({
+        action: 'wait',
+        reason: 'match_not_over',
+      });
+    });
+
+    it('an earlier real kickoff settles only with nothing at stake', () => {
+      expect(decide(moved(-3 * HOUR_MS)).action).toBe('hold');
+      const none = { openBets: 0, totalStake: 0n, inJackpot: false };
+      expect(decide(moved(-3 * HOUR_MS), { exposure: none })).toMatchObject({
+        action: 'apply',
+        kickoffMovedTo: new Date(KICKOFF - 3 * HOUR_MS),
+      });
+      expect(reasons(decide(moved(-3 * HOUR_MS), { exposure: null }))).toEqual([
+        'kickoff_mismatch',
+      ]);
+      // A jackpot settles from the result too; not knowing is not "no".
+      for (const exposure of [
+        { ...none, inJackpot: true },
+        { openBets: 0, totalStake: 0n },
+      ]) {
+        expect(reasons(decide(moved(-3 * HOUR_MS), { exposure }))).toEqual(['kickoff_mismatch']);
+      }
+    });
+
+    it('a lone source moves the kickoff only with nothing at stake; no move, no field', () => {
+      const lone = [resultObs({ source: 's1', kickoff: KICKOFF + LATER })];
+      const none = { openBets: 0, totalStake: 0n, inJackpot: false };
+      expect(resultKickoffMove(lone, new Date(KICKOFF), none)).toBe(KICKOFF + LATER);
+      expect(resultKickoffMove(lone, new Date(KICKOFF), { ...none, inJackpot: true })).toBeNull();
+      expect(resultKickoffMove(lone, new Date(KICKOFF), { ...none, openBets: 1 })).toBeNull();
+      expect(decide(moved(LATER), { now: NOW + LATER })).toMatchObject({
+        kickoffMovedTo: new Date(KICKOFF + LATER),
+      });
+      expect(decide([A, resultObs({ source: 's2' })])).not.toHaveProperty('kickoffMovedTo');
+    });
+
+    it('sources that disagree with each other, or a move beyond 48 hours, still ask a person', () => {
+      const split = [
+        resultObs({ source: 's1', kickoff: KICKOFF + LATER }),
+        resultObs({ source: 's2', kickoff: KICKOFF }),
+      ];
+      expect(reasons(decide(split, { now: NOW + LATER }))).toEqual(['kickoff_mismatch']);
+      const far = 48 * HOUR_MS + MINUTE_MS;
+      expect(reasons(decide(moved(far), { now: NOW + far }))).toEqual(['kickoff_mismatch']);
+      expect(resultKickoffMove(moved(48 * HOUR_MS), new Date(KICKOFF), null)).toBe(
+        KICKOFF + 48 * HOUR_MS,
+      );
+    });
   });
 
   it('nothing is judged before the match can be over', () => {
@@ -950,7 +1016,12 @@ function agreeingSources(
       o.obs.status === 'finished' &&
       sc !== null &&
       o.obs.scoreBasis === 'regular_time' &&
-      Math.abs(o.obs.kickoff.getTime() - KICKOFF) <= KICKOFF_TOLERANCE_MS &&
+      // R1b (G5): agreeing on the kickoff means with every other observation of the match, which
+      // may all give another kickoff than the event's.
+      mine.every(
+        (other) =>
+          Math.abs(other.obs.kickoff.getTime() - o.obs.kickoff.getTime()) <= KICKOFF_TOLERANCE_MS,
+      ) &&
       Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + stand(o) <= nowMs &&
       (!s.needsHalfTime || sc.htHome !== null) &&
       finished.every((other) => {
@@ -1083,9 +1154,17 @@ describe('properties', () => {
           }
           const since = Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime());
           expect(since + Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS)).toBeLessThanOrEqual(nowMs);
-          expect(Math.abs(o.obs.kickoff.getTime() - KICKOFF)).toBeLessThanOrEqual(
-            KICKOFF_TOLERANCE_MS,
-          );
+          // R1 at the event's start, or R1b: one other, later kickoff that two upstreams give
+          // (the scenarios carry open bets).
+          const moved = resultKickoffMove(mine, new Date(KICKOFF), EXPOSURE);
+          if (moved === null) {
+            expect(Math.abs(o.obs.kickoff.getTime() - KICKOFF)).toBeLessThanOrEqual(
+              KICKOFF_TOLERANCE_MS,
+            );
+          } else {
+            expect(moved).toBeGreaterThan(KICKOFF);
+            expect(upstreams.size).toBeGreaterThanOrEqual(2);
+          }
         }
       }),
       { numRuns: 1000 },

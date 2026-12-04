@@ -8,12 +8,16 @@ import {
   NAME_NOT_SEEN_MS,
   sweepStaleReviewItems,
 } from '../src/pipeline/review-sweep-stale';
+import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { runPromotion } from '../src/tasks/promote';
 import { randomUUID } from 'node:crypto';
 import { betLegs, bets, users } from '@vamos/db/schema';
 import {
+  ARSENAL_CHELSEA_JSON,
   ARSENAL_CHELSEA_OF,
   createHarness,
+  jsonDoc,
+  URL_B,
   HOUR,
   KICKOFF,
   ofDoc,
@@ -208,6 +212,34 @@ describe('Q2: stale review items', () => {
   );
 
   it(
+    'Q2e (G2): a name last reported by a switched-off source closes; one from a running source stays',
+    async () => {
+      h = await createHarness();
+      const named = (subjectKey: string, sourceId: string) =>
+        h.ctx.db.transaction((tx) =>
+          openReviewItem(tx, {
+            kind: 'unknown_team',
+            subjectKey,
+            severity: 'info',
+            title: 'test item',
+            payload: { sourceId },
+            now: h.now(),
+          }),
+        );
+      await named('team|off', 'src-b');
+      await named('team|on', 'src-a');
+      await named('team|gone', 'no-such-source');
+      expect(await sweepStaleReviewItems(h.ctx)).toMatchObject({ closed: 1 });
+      await h.ctx.db.transaction((tx) => setSourceEnabled(tx, 'src-b', false, { system: 'test' }));
+      expect(await sweepStaleReviewItems(h.ctx)).toMatchObject({ closed: 1 });
+      await expectSwept('unknown_team', 'team|gone', 'source_disabled');
+      await expectSwept('unknown_team', 'team|off', 'source_disabled');
+      expect(await statuses('unknown_team', 'team|on')).toEqual(['open']);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'Q2: runPromotion runs the step',
     async () => {
       h = await createHarness();
@@ -233,6 +265,7 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
   const before = new Date(start.getTime() - HOUR);
   const after = new Date(start.getTime() + HOUR);
   const ref = 'fx|c|h|a|2026-11-02';
+  const at10Days = () => new Date(start.getTime() + 10 * 24 * HOUR);
 
   it('decides per kind, and never with bets for a kickoff question', () => {
     expect(matchItemReason('kickoff_change', facts(), ref, before)).toBeNull();
@@ -254,6 +287,23 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
     expect(
       matchItemReason('fixture_conflict', facts({ status: 'postponed' }), ref, after),
     ).toBeNull();
+  });
+
+  it('Q2d (G2): a result only switched-off sources gave, for a match nobody bet on, is not asked', () => {
+    const off = (over = {}) => facts({ resultOnlyFromSwitchedOff: true, ...over });
+    for (const kind of [
+      'result_ready',
+      'result_unverified',
+      'result_conflict',
+      'score_basis_unknown',
+      'result_overdue',
+    ] as const) {
+      expect(matchItemReason(kind, off(), ref, after)).toBe('switched_off_source');
+      expect(matchItemReason(kind, off(), ref, before)).toBeNull();
+      expect(matchItemReason(kind, off({ hasBets: true }), ref, after)).toBeNull();
+      expect(matchItemReason(kind, facts(), ref, after)).toBeNull();
+      expect(matchItemReason(kind, undefined, ref, at10Days())).toBeNull();
+    }
   });
 
   it('closes a never-created fixture two days after its day, not before; a bad key stays', () => {
@@ -348,13 +398,85 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
       expect(summary).toMatchObject({ closed: 2, failed: 0 });
       await expectSwept('kickoff_change', feedRef, 'event_started');
       await expectSwept('kickoff_change', `${feedRef}|earlier`, 'event_started');
-      // A missing fixture waits for its result; results are never swept.
+      // A missing fixture waits for its result; a result question stays while no switched-off
+      // source alone has the result (Q2d).
       expect(await statuses('fixture_missing', feedRef)).toEqual(['open']);
       expect(await statuses('result_ready', feedRef)).toEqual(['open']);
       expect((await audits()).at(-1)!.metadata).toMatchObject({
         rule: 'Q2',
         reason: 'event_started',
       });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'Q2d (G2): closes the result question of a no-bet match whose only result source was switched off',
+    async () => {
+      h = await createHarness();
+      const { id, feedRef } = await createdEvent();
+      h.advance(start.getTime() - h.now().getTime() + 3 * HOUR);
+      h.serve(URL_B, jsonDoc([{ ...ARSENAL_CHELSEA_JSON, st: 'FT', hs: '2', as: '1' }]));
+      await h.run('src-b');
+      await open('result_unverified', feedRef);
+      // The source still runs: the question stays.
+      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(0);
+      await h.ctx.db.transaction((tx) => setSourceEnabled(tx, 'src-b', false, { system: 'test' }));
+      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(1);
+      await expectSwept('result_unverified', feedRef, 'switched_off_source');
+      // And no overdue item follows for it, past the overdue time (kickoff + 7 h 45 min).
+      h.advance(6 * HOUR);
+      await runPromotion(h.ctx);
+      expect(await statuses('result_overdue', feedRef)).toEqual([]);
+      // With a bet on it, it would stay (the sweep reads bets first).
+      await placeBet(id);
+      await open('result_unverified', feedRef);
+      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(0);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'G2: a match no running source ever listed, with no bet, is retired a day before kickoff',
+    async () => {
+      h = await createHarness();
+      const { id, feedRef } = await createdEvent();
+      // Its only source is switched off: no running source ever listed it (F5 never_listed).
+      await h.ctx.db.transaction((tx) => setSourceEnabled(tx, 'src-a', false, { system: 'test' }));
+      await promoteFixtures(h.ctx);
+      expect(await statuses('fixture_missing', feedRef)).toEqual(['open']);
+      const status = async () =>
+        (await rows<{ status: string }>(`SELECT status FROM events WHERE id = $1`, [id]))[0]!
+          .status;
+      expect(await status()).toBe('scheduled');
+
+      h.advance(start.getTime() - h.now().getTime() - 12 * HOUR);
+      await promoteFixtures(h.ctx);
+      expect(await status()).toBe('cancelled');
+      expect(await statuses('fixture_missing', feedRef)).toEqual(['resolved']);
+      expect(
+        await h.count(
+          `SELECT count(*) AS n FROM audit_log WHERE action = 'scrape.fixture.retired'`,
+        ),
+      ).toBe(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'G2: a never-listed match with a bet stays with a person',
+    async () => {
+      h = await createHarness();
+      const { id, feedRef } = await createdEvent();
+      await placeBet(id);
+      await h.ctx.db.transaction((tx) => setSourceEnabled(tx, 'src-a', false, { system: 'test' }));
+      h.advance(start.getTime() - h.now().getTime() - 12 * HOUR);
+      await promoteFixtures(h.ctx);
+      expect(
+        (await rows<{ status: string }>(`SELECT status FROM events WHERE id = $1`, [id]))[0]!
+          .status,
+      ).toBe('scheduled');
+      expect(await statuses('fixture_missing', feedRef)).toEqual(['open']);
     },
     TEST_TIMEOUT,
   );
@@ -367,7 +489,11 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
       await placeBet(id);
       await open('kickoff_change', feedRef);
       await open('fixture_missing', feedRef);
+      await open('result_unverified', feedRef);
       h.advance(start.getTime() - h.now().getTime() + 3 * HOUR);
+      // With a bet, a result question stays (Q2d).
+      expect((await sweepStaleReviewItems(h.ctx)).closed).toBe(0);
+      expect(await statuses('result_unverified', feedRef)).toEqual(['open']);
       await h.pool.query(`UPDATE events SET status = 'finished', resulted_at = $2 WHERE id = $1`, [
         id,
         h.now(),

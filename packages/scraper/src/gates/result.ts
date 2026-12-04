@@ -4,6 +4,7 @@ import {
   MIN_INDEPENDENT_SOURCES,
   MIN_MATCH_DURATION_MS,
   PER_MATCH_BASIS_UPSTREAMS,
+  RESULT_KICKOFF_SHIFT_MAX_MS,
   SINGLE_SOURCE_CONFIRM_MS,
   SINGLE_SOURCE_RESULT_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
@@ -69,7 +70,8 @@ import {
  * - a non-regular-time score (R10) also turns automatic application into a
  *   `result_ready` confirmation for a person;
  * - an observation whose kickoff differs from the event's start by more than
- *   KICKOFF_TOLERANCE_MS blocks the result (pending reschedule, wrong match);
+ *   KICKOFF_TOLERANCE_MS blocks the result (pending reschedule, wrong match), unless every
+ *   observation agrees on one other kickoff and settling on it is safe (R1b, `resultKickoffMove`);
  * - R8 also flags a void status observed after a finished result;
  * - a result is applied without a person only when the policy has `autoResults`
  *   on AND is `enabled` (switching a competition off is the kill switch, S4) AND is
@@ -92,6 +94,8 @@ export interface ResultExposure {
   readonly openBets: number;
   /** Total stake of the open bets, santim. */
   readonly totalStake: bigint;
+  /** The event is a game of a jackpot round (R1b); absent means unknown, never "no". */
+  readonly inJackpot?: boolean;
 }
 
 export interface ResultGateInput {
@@ -122,6 +126,11 @@ export interface ResultApply {
   readonly sources: readonly string[];
   /** The R4 wait that was satisfied. */
   readonly confirmMs: number;
+  /**
+   * R1b: the kickoff every source gave instead of the event's start, when the gate settles on it.
+   * When nothing was at stake the caller re-checks that under the event's lock before applying.
+   */
+  readonly kickoffMovedTo?: Date;
 }
 
 export type ResultWaitReason =
@@ -165,6 +174,44 @@ const EXPOSURE_KINDS: ReadonlySet<ScrapeReviewKind> = new Set([
 ]);
 
 type ResultObs = ResolvedObservation<ResultObservation>;
+
+/**
+ * Rule R1b (G5, 4 Dec 2026): every result observation of the match agrees (within
+ * KICKOFF_TOLERANCE_MS) on a kickoff other than the event's start, at most
+ * RESULT_KICKOFF_SHIFT_MAX_MS away, and settling on it is safe. Betting on a scraped event closes at
+ * its start, so when the real kickoff is LATER every bet was placed before it: safe once
+ * MIN_INDEPENDENT_SOURCES independent upstreams give it (it is the same match), or with nothing at
+ * stake. When it is EARLIER only an event with nothing at stake is safe (bets taken after the real
+ * kickoff would settle). Nothing at stake: no open bet (online or shop ticket) and, known for sure,
+ * no jackpot game (a jackpot settles from the result too). Returns the real kickoff, or null when the
+ * mismatch stays a question for a person (R1). With nothing at stake the result only completes the
+ * record; the caller re-checks that under the event's lock (`ResultApply.kickoffMovedTo`).
+ */
+export function resultKickoffMove(
+  observations: readonly {
+    readonly obs: { readonly kickoff: Date; readonly sourceId: string };
+    readonly upstream: string;
+  }[],
+  start: Date,
+  exposure: { readonly openBets: number; readonly inJackpot?: boolean } | null,
+): number | null {
+  const startMs = start.getTime();
+  const kickoffs = observations.map((o) => o.obs.kickoff.getTime());
+  if (kickoffs.length === 0 || kickoffs.some((ms) => !Number.isFinite(ms))) return null;
+  const earliest = Math.min(...kickoffs);
+  if (Math.max(...kickoffs) - earliest > KICKOFF_TOLERANCE_MS) return null;
+  const shift = earliest - startMs;
+  if (Math.abs(shift) <= KICKOFF_TOLERANCE_MS || Math.abs(shift) > RESULT_KICKOFF_SHIFT_MAX_MS) {
+    return null;
+  }
+  // Nothing at stake: no open bet (online or shop ticket) and no jackpot game; unknown is not nothing.
+  const nothingAtStake =
+    exposure !== null && exposure.openBets === 0 && exposure.inJackpot === false;
+  if (nothingAtStake) return earliest;
+  if (shift < 0) return null;
+  const voices = observations.map((o) => ({ sourceId: o.obs.sourceId, upstream: o.upstream }));
+  return countIndependent(voices) >= MIN_INDEPENDENT_SOURCES ? earliest : null;
+}
 
 /** Decides R1–R11 for one event. Pure; throws only for programmer errors (bad `now`, `confirmMs`, policy). */
 export function decideResult(input: ResultGateInput): ResultDecision {
@@ -232,12 +279,15 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   const startMs = event.startTime.getTime();
   const needsHalfTime = event.needsHalfTimeScore;
   const findings: GateFinding[] = [];
+  // R1b (G5): the sources agree on another kickoff and settling on it is safe.
+  const movedTo = resultKickoffMove(mine, event.startTime, input.exposure);
   const voids = mine.filter((o) => VOID_STATUSES.has(o.obs.status));
   const finished = mine.filter((o) => o.obs.status === 'finished');
   const nonRegular = finished.filter((o) => o.obs.scoreBasis !== 'regular_time');
-  const mismatched = mine.filter(
-    (o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS,
-  );
+  const mismatched =
+    movedTo !== null
+      ? []
+      : mine.filter((o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS);
   const basisFinding = (): void => {
     if (nonRegular.length === 0) return;
     findings.push({
@@ -278,7 +328,7 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   }
 
   // R1: no result before the earliest possible end of the match.
-  const earliestEndMs = startMs + MIN_MATCH_DURATION_MS;
+  const earliestEndMs = Math.max(startMs, movedTo ?? startMs) + MIN_MATCH_DURATION_MS;
   if (nowMs < earliestEndMs) {
     return { action: 'wait', until: new Date(earliestEndMs), reason: 'match_not_over' };
   }
@@ -358,6 +408,7 @@ export function decideResult(input: ResultGateInput): ResultDecision {
         upstreams,
         sources,
         confirmMs,
+        ...(movedTo === null ? {} : { kickoffMovedTo: new Date(movedTo) }),
       };
     }
     findings.push({
@@ -406,6 +457,7 @@ export function decideResult(input: ResultGateInput): ResultDecision {
         upstreams: [alone],
         sources: sortedUnique(voters.map((o) => o.obs.sourceId)),
         confirmMs: standMs,
+        ...(movedTo === null ? {} : { kickoffMovedTo: new Date(movedTo) }),
       };
     }
     // R6: one upstream (or no usable half time) after the waiting time goes to a person.
