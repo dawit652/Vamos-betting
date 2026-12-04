@@ -227,7 +227,7 @@ describe('credit alarms', () => {
   );
 
   it(
-    'leave the per-match alarms (market_stale) to the review queue',
+    'never queue or alert the per-match market_stale notice (logged since G6, 4 Dec 2026)',
     async () => {
       h = await createHarness({ ownerAlertPhones: OWNER });
       await h.ctx.db.transaction((t) =>
@@ -238,7 +238,7 @@ describe('credit alarms', () => {
           now: h.now(),
         }),
       );
-      expect(await openItems('source_broken')).toBe(1);
+      expect(await openItems('source_broken')).toBe(0);
       expect(await alerts()).toEqual([]);
     },
     TEST_TIMEOUT,

@@ -247,18 +247,21 @@ export async function repriceScheduledEvents(ctx: ScraperContext): Promise<Repri
       state = 'go';
     }
     // 4.8 market_stale: a market-priced match within 24 h keeps prices the market no longer backs,
-    // whatever the reason (no consensus, no over/under line, a poor fit: P-7).
+    // whatever the reason (no consensus, no over/under line, a poor fit: P-7). Since 4 Dec 2026 a
+    // warning in the log, not a review item (G6): the kept prices expire by themselves.
     // O7: the prices as made now against the best book prices (not while old market prices are
     // kept: market_stale speaks then; nothing for teams not calibrated, which are not priced from).
+    const stale =
+      policy.pricingSource === 'market' &&
+      state === 'keep' &&
+      event.startTime.getTime() - now.getTime() <= MARKET_STALE_ALARM_LEAD_MS;
     await ctx.db.transaction(async (tx) => {
       if (state === 'current') await confirmPrices(tx, ctx, event.eventId, now);
       if (policy.pricingSource === 'market') {
         await syncMarketStaleAlarm(tx, {
           eventId: event.eventId,
           kickoff: event.startTime,
-          stale:
-            state === 'keep' &&
-            event.startTime.getTime() - now.getTime() <= MARKET_STALE_ALARM_LEAD_MS,
+          stale,
           now,
         });
       }
@@ -273,6 +276,12 @@ export async function repriceScheduledEvents(ctx: ScraperContext): Promise<Repri
         });
       }
     });
+    if (stale) {
+      ctx.logger.warn(
+        { alarm: 'market_stale', eventId: event.eventId, kickoff: event.startTime.toISOString() },
+        'bookmaker prices are stale for a match within 24 h: it keeps its last prices',
+      );
+    }
     if (state !== 'go') continue;
     summary.events += 1;
     try {

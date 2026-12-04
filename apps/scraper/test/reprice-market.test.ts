@@ -3,6 +3,7 @@ import { marketConsensus, MARKET_PRICING_KEY_PREFIX, type MarketPriceRow } from 
 import {
   finishRun,
   loadKickoffEvidence,
+  openReviewItem,
   resolveReviewItem,
   resumeEvent,
   setCompetitionPolicy,
@@ -693,7 +694,7 @@ describe('re-pricing from the market', () => {
   );
 });
 
-describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
+describe('market_stale: logged, not queued (docs/theoddsapi-plan 4.8; G6, owner 4 Dec 2026)', () => {
   const staleItems = async (eventId: string) =>
     (
       await rows<{ status: string; reason: string }>(
@@ -702,9 +703,21 @@ describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
         [`market_stale|${eventId}`],
       )
     ).map((r) => [r.status, r.reason]);
+  /** A notice as the pass opened it before G6. */
+  const oldNotice = (eventId: string) =>
+    h.ctx.db.transaction((tx) =>
+      openReviewItem(tx, {
+        kind: 'source_broken',
+        subjectKey: `market_stale|${eventId}`,
+        severity: 'warning',
+        title: 'Bookmaker prices are stale for a match within 24 h: it keeps its last prices',
+        payload: { reason: 'market_stale', eventId },
+        now: h.now(),
+      }),
+    );
 
   it(
-    'opens once when a market-priced match within 24 h keeps stale prices, and resolves on fresh prices',
+    'opens no item when a market-priced match within 24 h keeps stale prices; an old one closes',
     async () => {
       const { eventId } = await createdEvent();
       await setPolicy({ pricingSource: 'market' });
@@ -714,24 +727,28 @@ describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
       const books = booksNear(await storedOneXTwo(eventId), 0.93);
       await listEvent(eventId, 'feed-a', books);
       expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ repriced: 1 });
-      expect(await staleItems(eventId)).toEqual([]);
 
-      // 20 h before kickoff those prices are 16 h old: the match keeps them, and the alarm opens.
+      // 20 h before kickoff those prices are 16 h old: the match keeps them, and nothing is queued.
       h.at(new Date(KICKOFF.getTime() - 20 * HOUR));
       await repriceScheduledEvents(h.ctx);
       await repriceScheduledEvents(h.ctx);
-      expect(await staleItems(eventId)).toEqual([['open', 'market_stale']]);
+      expect(await staleItems(eventId)).toEqual([]);
 
-      // Fresh prices: the alarm resolves.
-      await listEvent(eventId, 'feed-a', books);
+      // A notice opened before the change closes on the next pass.
+      await oldNotice(eventId);
       await repriceScheduledEvents(h.ctx);
       expect(await staleItems(eventId)).toEqual([['resolved', 'market_stale']]);
+      const [row] = await rows<{ resolution: string }>(
+        `SELECT resolution FROM scrape_review_items WHERE subject_key = $1`,
+        [`market_stale|${eventId}`],
+      );
+      expect(row!.resolution).toMatch(/logged, not queued/);
     },
     TEST_TIMEOUT,
   );
 
   it(
-    'resolves once the match leaves the re-pricing pass at kickoff (fix 4 Dec 2026)',
+    'an old notice resolves once the match leaves the re-pricing pass at kickoff (fix 4 Dec 2026)',
     async () => {
       const { eventId } = await createdEvent();
       await setPolicy({ pricingSource: 'market' });
@@ -739,10 +756,7 @@ describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
       h.at(new Date(KICKOFF.getTime() - 36 * HOUR));
       await listEvent(eventId, 'feed-a', booksNear(await storedOneXTwo(eventId), 0.93));
       expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ repriced: 1 });
-      h.at(new Date(KICKOFF.getTime() - 20 * HOUR));
-      await repriceScheduledEvents(h.ctx);
-      await repriceScheduledEvents(h.ctx);
-      expect(await staleItems(eventId)).toEqual([['open', 'market_stale']]);
+      await oldNotice(eventId);
 
       // Kickoff is near: nothing will refresh the prices any more, so the notice closes.
       h.at(new Date(KICKOFF.getTime() - MINUTE));
@@ -758,23 +772,7 @@ describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
   );
 
   it(
-    'stays quiet for stale prices more than 24 h before kickoff',
-    async () => {
-      const { eventId } = await createdEvent();
-      await setPolicy({ pricingSource: 'market' });
-      await addFeed('feed-a');
-      h.at(new Date(KICKOFF.getTime() - 72 * HOUR));
-      await listEvent(eventId, 'feed-a', booksNear(await storedOneXTwo(eventId), 0.93));
-      await repriceScheduledEvents(h.ctx);
-      h.at(new Date(KICKOFF.getTime() - 48 * HOUR));
-      await repriceScheduledEvents(h.ctx);
-      expect(await staleItems(eventId)).toEqual([]);
-    },
-    TEST_TIMEOUT,
-  );
-
-  it(
-    'P-7: opens too when fresh books can no longer be fitted (no over/under line)',
+    'P-7: queues nothing either when fresh books can no longer be fitted (no over/under line)',
     async () => {
       const { eventId } = await createdEvent();
       await setPolicy({ pricingSource: 'market' });
@@ -787,7 +785,7 @@ describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
       h.advance(MINUTE);
       await listEvent(eventId, 'feed-a', books, { ou25: {} });
       await repriceScheduledEvents(h.ctx);
-      expect(await staleItems(eventId)).toEqual([['open', 'market_stale']]);
+      expect(await staleItems(eventId)).toEqual([]);
     },
     TEST_TIMEOUT,
   );

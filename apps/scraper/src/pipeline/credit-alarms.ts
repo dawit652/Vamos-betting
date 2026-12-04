@@ -26,7 +26,7 @@ import {
  * | budget_projection  | the guard is normal, but the last 24 h of spending would outrun the remaining credits before the 1st | the projection fits |
  * | unauthorized       | an answer refused the key (401)             | a read succeeds             |
  * | unexpected_cost    | a request cost more than expected (G3)      | a person dismisses it       |
- * | market_stale       | a market-priced match within 24 h kept old prices | fresh prices arrive   |
+ * | market_stale       | logged since 4 Dec 2026 (G6), no item; an old one closes on the next pass |      |
  * | odds_out_of_line   | a selection is priced above the best book price and not capped (O7) | none is any more, or it is capped |
  * | rate_limit_low     | a daily-limited API left under 10% of today's requests | a reading above it |
  *
@@ -321,30 +321,21 @@ export async function raiseUnexpectedCost(
 
 /**
  * A market-priced match within 24 h of kickoff kept prices the market can no longer back (the
- * re-pricing pass's `keep` case); resolved once fresh prices price it again.
+ * re-pricing pass's `keep` case). Owner, 4 Dec 2026 (G6): no review item any more, as nobody can
+ * act on it and the kept prices expire by themselves (`priceValidUntil`); the pass logs a warning
+ * instead. This closes a notice opened before, whatever the state.
  */
 export async function syncMarketStaleAlarm(
   tx: DbTransaction,
   input: { eventId: string; kickoff: Date; stale: boolean; now: Date },
 ): Promise<void> {
-  const subjectKey = marketStaleSubject(input.eventId);
-  if (!input.stale) {
-    await closeReviewItemsBySubject(tx, subjectKey, {
-      kinds: ['source_broken'],
-      resolution: 'fresh bookmaker prices arrived',
-      now: input.now,
-    });
-    return;
-  }
-  await raise(
-    tx,
-    { creditKey: '', sourceId: 'market', runId: input.eventId, now: input.now },
-    subjectKey,
-    'market_stale',
-    'warning',
-    'Bookmaker prices are stale for a match within 24 h: it keeps its last prices',
-    { eventId: input.eventId, kickoff: input.kickoff.toISOString() },
-  );
+  await closeReviewItemsBySubject(tx, marketStaleSubject(input.eventId), {
+    kinds: ['source_broken'],
+    resolution: input.stale
+      ? 'stale prices are logged, not queued (owner, 4 Dec 2026): the match keeps its last prices until they expire'
+      : 'fresh bookmaker prices arrived',
+    now: input.now,
+  });
 }
 
 /**
