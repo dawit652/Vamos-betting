@@ -426,8 +426,12 @@ export function createGenericJsonAdapter(
         let status: SourceStatus | null = null;
         if (f.status && statusLookup?.ok) {
           const v = text(one(rec, f.status.path));
-          // The time is not fixed yet: skipped without an issue, as a normal state of the source.
-          if (v !== null && timeUnknown.has(statusKey(v))) return;
+          // The time is not fixed yet: left out without an issue, as a normal state of the source
+          // (still counted as accepted, so the page's yield does not look broken).
+          if (v !== null && timeUnknown.has(statusKey(v))) {
+            collector.acceptWithoutObservation();
+            return;
+          }
           if (v !== null && v.trim() !== '') {
             status = statusLookup.lookup.get(statusKey(v)) ?? null;
             if (!status) {

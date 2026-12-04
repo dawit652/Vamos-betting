@@ -216,7 +216,10 @@ export interface ParseIssue {
 export interface ParseStats {
   /** Candidate records found in the document before validation. */
   recordsSeen: number;
-  /** Records that became valid observations. */
+  /**
+   * Records that became valid observations, or valid records left out on purpose as a normal
+   * state of the source (a match whose time is not fixed yet), so the yield stays comparable.
+   */
   recordsAccepted: number;
 }
 

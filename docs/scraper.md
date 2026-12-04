@@ -256,7 +256,8 @@ Every rule has an id; tests cite the id in their names. Constants are in
   (audit `scrape.fixture.kickoff_moved`, rule `F4e`). A real midnight kickoff has a source agreeing
   with it and never moves here. A record whose status says the time is not fixed is no kickoff and
   is skipped: football-data.org's `SCHEDULED` (`TIMED` once fixed), or the statuses a generic-json
-  source names in `fields.status.timeUnknown`.
+  source names in `fields.status.timeUnknown`. Such a record still counts as accepted, so the
+  page's yield stays comparable and the S1 shape check does not drop the page as `low_yield`.
 - **F5 Absence never cancels.** A fixture missing from a source changes
   nothing. An event no enabled source has listed in a successful run for
   `MISSING_AFTER_MS` opens `fixture_missing`. Nothing is cancelled because a
