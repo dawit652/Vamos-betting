@@ -44,10 +44,10 @@ this file is loaded in every session. So:
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec pm, first account,
    `claude/eager-cerf-ox9vkq`: server runs `8fc55606`, everything pushed is deployed (review-queue fixes:
-   credit guard, stale notices, parked ratings items, F4e; Postgres sized for the 12 vCPU / 47 GiB VPS; no
-   migration, next free 0092). **Owner:** check `show shared_buffers` = 8GB; grow `/` to 400G (growpart,
-   snapshot first); Monza 3-0, Rayo v Athletic; Saudi source decision. **Next:** fix 1 twin events / merge
-   teams (own deploy), fix 5 old results by fixture id, the `out_of_tolerance` deadlock (remaining-tasks).
+   credit guard, stale notices, parked ratings items, F4e; Postgres sized for the 12 vCPU / 47 GiB VPS, 8GB
+   verified; `/` grown to 387G; no migration, next free 0092). **Owner:** Monza 3-0, Rayo v Athletic; Saudi
+   source decision. **Next:** fix 1 twin events / merge teams (own deploy), fix 5 old results by fixture id,
+   the `out_of_tolerance` deadlock (remaining-tasks).
 
 ## Overview
 
