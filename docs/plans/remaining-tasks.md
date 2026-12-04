@@ -1,17 +1,18 @@
 # Remaining tasks (read this first; updated 4 Dec 2026)
 
-**Newest, 4 Dec evening (queue of 93 read via the agent key).** Fixed by the key: 5 Championship
-price moves (match API-Football's bookmakers), 7 LaLiga kickoff items (API-Football's whole-round
-13 Dec 16:00 placeholder), 2 Copa del Rey clubs added. Pushed `a2ff7b4` (deploy): football-data
-pages with unscheduled matches were dropped as `low_yield` since the morning deploy. Code fixes, in
-order: **G2** leftovers of The Odds API sources switched off 1 Dec (~46 items: results without
-half-time, overdue, never-listed events without markets, unknown names; they reopen a minute after
-a dismissal): close items whose only evidence is a disabled source, retire its no-bet events
-(fix 1); **G3** a new fixture whose kickoff only openfootball disputes is created on the majority
-(5 Championship matches missing); **G4** API-Football's whole-round 16:00 placeholder; **G5** cup
-results: API-Football's 90-minute score (score basis) and results by fixture id, not kickoff (Monza,
-3 Coupe de France; the `out_of_tolerance` deadlock); **G6** stale-price notices off the queue.
-Owner: Monza 3-0 by hand, cancel Rayo v Athletic (no bets), Saudi decision (only The Odds API had it).
+**Newest, 4 Dec night (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no
+migration, next free 0092).** The queue of 93 was read via the agent key (14 fixed by the key) and
+its code fixes are done, rules in `docs/scraper.md`: **G2** (Q2d, Q2e, F5r) leftovers of The Odds
+API sources switched off 1 Dec close and are not raised again, and a match no running source ever
+listed is cancelled 24 h before kickoff when nobody bet on it; **G3** (F2m) a majority of
+independent upstreams creates a fixture that only openfootball disputes; **G4** (F1p)
+API-Football's whole-round placeholder kickoffs are ignored by fixture promotion (K1, K2 and F4d
+evidence still sees them); **G5** (R1b) a result whose sources agree on another kickoff settles when
+safe (a later one with two upstreams, or no open bet: Monza should settle by itself after the
+deploy); G5a needed no code (the remaining `score_basis_unknown` items are API-Football gaps);
+**G6** stale prices are a log line, not a queue item. Also pushed earlier: `a2ff7b4` (football-data
+pages dropped as `low_yield`). Owner: deploy; cancel Rayo v Athletic (no bets); Saudi decision (add
+API-Football league 307 or switch it off). Next: Fix E (twin events, duplicate teams).
 
 **Newest, 4 Dec afternoon (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no
 migration).** Review queue code fixes (`review-queue-permanent-fixes.md`, section 6):
@@ -444,6 +445,10 @@ cashier with 0060, every shop on one day with CSV, `--shop`); the second-model r
 
 ## Owner decisions still open
 
+- Results of a match nobody bet on: a person is still asked when no score arrives 3 h after kickoff
+  (3 Dec rule); it could close without a person (G2 does that only for switched-off sources).
+- A lone earlier openfootball kickoff still wins (D3: betting closes early, once about a day);
+  letting two live sources outvote it would change D3, K1, K2 and F4d.
 - PIN rule: keep refusing 1111-style, 1234-style and the phone's last 4 (31 of 10,000), or allow all.
 - A real SMS gateway (`SMS_PROVIDER=http`) before real players; until then PIN resets go by Telegram.
 - In @BotFather `/setcommands`: add `reset - Forgot PIN` and `share - Share with friends`.
