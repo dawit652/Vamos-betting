@@ -48,7 +48,7 @@ const SCOPES: ReadonlyArray<{ id: AgentKeyScope; label: string; detail: string }
     id: 'settings_write',
     label: 'Feed switches (writes)',
     detail:
-      "a competition's enabled and auto open, a source on or off, API-Football and Hulusport prices on or off, as you, with your role; never money, payment, limit, tax or bonus settings, results or Narobet switches; needs Back office",
+      "a competition's enabled and auto open, a source on or off, API-Football and mr-x prices on or off, as you, with your role; never money, payment, limit, tax or bonus settings, results or mr-z switches; needs Back office",
   },
 ];
 

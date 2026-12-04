@@ -192,6 +192,7 @@ describe('the MCP protocol', () => {
       'admin_owner_report',
       'admin_service_health',
       'admin_feed_health',
+      'admin_kickoff_evidence',
       'admin_liabilities',
       'admin_money_waiting',
       'admin_feed_review',

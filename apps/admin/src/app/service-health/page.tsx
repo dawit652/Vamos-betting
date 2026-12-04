@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { useFetch } from '@/components/hooks';
 import { Badge, Loading, PageHeader } from '@/components/ui';
 import { formatDateTime } from '@/lib/format';
+import { boardAlias } from '@/lib/board-alias';
 
 /**
  * Service health (docs/plans/counter-codes-and-deposit-recovery.md, G7): green, red and since when,
@@ -57,7 +58,7 @@ export default function ServiceHealthPage() {
               ) : null}
               {data.services.map((s) => (
                 <tr key={s.service} data-testid="service-row">
-                  <td>{s.name}</td>
+                  <td>{boardAlias(s.name)}</td>
                   <td>
                     <Badge value={WORD[s.status]} tone={TONE[s.status]} />
                     {s.since === null ? null : (

@@ -1119,41 +1119,8 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
     async (request) => {
       const teamId = parseUuid(request.params.teamId, 'Team');
       const input = parseInput(SetRatingsRequest, request.body);
-      for (const [label, value] of [
-        ['attack', input.attack],
-        ['defence', input.defence],
-      ] as const) {
-        if (value < MIN_TEAM_RATING || value > MAX_TEAM_RATING) {
-          throw unprocessable(
-            'rating_out_of_band',
-            `${label} must be between ${MIN_TEAM_RATING} and ${MAX_TEAM_RATING} (1 = league average)`,
-            { field: label, min: MIN_TEAM_RATING, max: MAX_TEAM_RATING },
-          );
-        }
-      }
       const actor = staffActor(request);
-      const result = await inTx(deps, async (tx) => {
-        const [team] = await tx
-          .select({ id: teams.id, shortName: teams.shortName, sportId: teams.sportId })
-          .from(teams)
-          .where(eq(teams.id, teamId));
-        if (team === undefined || team.sportId !== 'football') throw notFound('Team');
-        const current = (await getTeamRatings(tx, [teamId], { forUpdate: true })).get(teamId);
-        const was = current?.ratings ?? null;
-        const next: Record<string, number> = {
-          ...(was ?? {}),
-          attack: input.attack,
-          defence: input.defence,
-          matches: input.matches ?? current?.matches ?? 0,
-          manual: 1,
-        };
-        const unchanged =
-          was !== null &&
-          Object.keys(next).length === Object.keys(was).length &&
-          Object.entries(next).every(([k, v]) => was[k] === v);
-        if (!unchanged) await setTeamRatings(tx, teamId, next, actor);
-        return { team, next, unchanged };
-      });
+      const result = await inTx(deps, (tx) => setTeamRatingsByHand(tx, teamId, input, actor));
       return wire(SetRatingsResponse, {
         team: {
           teamId,
@@ -1512,6 +1479,54 @@ class DryRunRollback extends Error {
  * result says what would have happened, nothing is written and no live message is due.
  * Throws a DomainError (contract shaped) to refuse.
  */
+/**
+ * Sets a football team's ratings by hand: attack, defence and optionally matches, with
+ * `manual = 1` (rule O1 then counts the team calibrated whatever the match count); other keys of
+ * the stored ratings are kept and setTeamRatings audits `scrape.ratings.updated` with before and
+ * after. The back office's route and the agent MCP (owner, 4 Dec 2026) both write through here.
+ * 422 `rating_out_of_band` outside MIN_TEAM_RATING..MAX_TEAM_RATING, 404 for an unknown or
+ * non-football team. Locks the team's ratings row.
+ */
+export async function setTeamRatingsByHand(
+  tx: DbTransaction,
+  teamId: string,
+  input: { attack: number; defence: number; matches?: number | undefined },
+  actor: Parameters<typeof setTeamRatings>[3],
+) {
+  for (const [label, value] of [
+    ['attack', input.attack],
+    ['defence', input.defence],
+  ] as const) {
+    if (!(value >= MIN_TEAM_RATING && value <= MAX_TEAM_RATING)) {
+      throw unprocessable(
+        'rating_out_of_band',
+        `${label} must be between ${MIN_TEAM_RATING} and ${MAX_TEAM_RATING} (1 = league average)`,
+        { field: label, min: MIN_TEAM_RATING, max: MAX_TEAM_RATING },
+      );
+    }
+  }
+  const [team] = await tx
+    .select({ id: teams.id, shortName: teams.shortName, sportId: teams.sportId })
+    .from(teams)
+    .where(eq(teams.id, teamId));
+  if (team === undefined || team.sportId !== 'football') throw notFound('Team');
+  const current = (await getTeamRatings(tx, [teamId], { forUpdate: true })).get(teamId);
+  const was = current?.ratings ?? null;
+  const next: Record<string, number> = {
+    ...(was ?? {}),
+    attack: input.attack,
+    defence: input.defence,
+    matches: input.matches ?? current?.matches ?? 0,
+    manual: 1,
+  };
+  const unchanged =
+    was !== null &&
+    Object.keys(next).length === Object.keys(was).length &&
+    Object.entries(next).every(([k, v]) => was[k] === v);
+  if (!unchanged) await setTeamRatings(tx, teamId, next, actor);
+  return { team, was, next, unchanged };
+}
+
 export async function openItemWithinTolerance(
   deps: AppDeps,
   input: {

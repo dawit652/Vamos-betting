@@ -38,6 +38,7 @@ import {
   listCompetitionPolicies,
   listMoneyNotCredited,
   listSelectionLiabilities,
+  recordKickoffConfirmation,
   retailDashboard,
   setApiFootballPricing,
   setCompetitionPolicy,
@@ -50,6 +51,7 @@ import {
   type LiveMessage,
 } from '@vamos/db';
 import { adminUsers, cashierShops, competitions } from '@vamos/db/schema';
+import { MIN_LEAD_MS } from '@vamos/scraper';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
@@ -59,6 +61,7 @@ import {
   feedHealthView,
   openItemWithinTolerance,
   resolveReviewInTx,
+  setTeamRatingsByHand,
   reviewDetailView,
   reviewListView,
   reviewView,
@@ -67,7 +70,12 @@ import { ownerReport } from '../admin/reports';
 import { serviceHealthView } from '../admin/service-health';
 import { getEventByGameId, getEventById, listEvents, searchCatalog } from '../catalog/queries';
 import { addisTime, etb, etbDeep, eventOut, marketOut } from './format';
-import { agentOpenGuards, kickoffStatuses } from './open-guards';
+import {
+  agentKickoffCheck,
+  agentOpenGuards,
+  kickoffEvidenceView,
+  kickoffStatuses,
+} from './open-guards';
 
 /**
  * The agent MCP's tools (owner, 1 Dec 2026). Every one only reads, except three writing tools,
@@ -494,6 +502,22 @@ const adminFeedHealth = tool({
   run: async ({ deps }) => feedHealthView(deps),
 });
 
+const adminKickoffEvidence = tool({
+  name: 'admin_kickoff_evidence',
+  title: 'Kickoff evidence',
+  description:
+    "Why a scraped match's kickoff is or is not confirmed (rule K2, which opening betting needs): per event (an odds_approval item's payload has its eventId) the verdict and its reasons, the statements counted, every source's sighting of the pairing (listed or not, the source on or off, its latest ok run) and each named source's freshness (healthy, known, not stale). allSources lists the freshness of every source that is on. Up to 50 events.",
+  scope: 'admin',
+  input: z
+    .object({
+      eventIds: z.array(z.uuid()).min(1).max(50),
+      allSources: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now }, args) =>
+    kickoffEvidenceView(deps.db, args.eventIds, now, args.allSources),
+});
+
 const adminLiabilities = tool({
   name: 'admin_liabilities',
   title: 'Largest liabilities',
@@ -746,7 +770,7 @@ type AgentDecision = z.infer<typeof AgentDecision>;
 function decisionScope(
   decision: AgentReviewDecision,
   item: { kind: string; payload: unknown },
-): { scope: AgentScope } | { refused: string } {
+): { scope: AgentScope; evidence?: true } | { refused: string } {
   switch (decision) {
     case 'map_alias':
     case 'add_team':
@@ -768,10 +792,9 @@ function decisionScope(
         ) {
           return { scope: 'trading_write' };
         }
-        return {
-          refused:
-            'Dismissing this kickoff change keeps a later kickoff than a source reports, so bets could come after the real start: a person decides.',
-        };
+        // Keeping our later kickoff against a source's earlier one: only with the reliable
+        // sources that confirm ours named in evidence (owner, 4 Dec 2026: any queue issue).
+        return { scope: 'trading_write', evidence: true };
       }
       return {
         refused: `A ${item.kind} item is decided by a person in the back office, not through the MCP.`,
@@ -833,6 +856,11 @@ async function decideReviewItem(
   }
   const needed = decisionScope(args.decision, item);
   if ('refused' in needed) throw new ToolError(needed.refused);
+  if (needed.evidence === true && args.evidence === undefined) {
+    throw new ToolError(
+      'Dismissing a kickoff change that reports an earlier kickoff keeps our later start: name in evidence the reliable sources that confirm our start (for example "API-Football fixture 1234: 15:30 UTC; club site: 15:30 UTC").',
+    );
+  }
   if (!principal.scopes.includes(needed.scope)) {
     throw new ToolError(
       `${args.decision} on a ${item.kind} item needs the ${needed.scope} scope, which this key does not have.`,
@@ -869,7 +897,7 @@ async function decideReviewItem(
 }
 
 const REVIEW_DECISIONS_TEXT =
-  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item) and dismisses an odds approval, or a kickoff change whose new kickoff is later; results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
+  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item) and dismisses an odds approval or a kickoff change (one that reports an earlier kickoff only with evidence that ours is right); results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
 
 const adminFeedReviewResolve = tool({
   name: 'admin_feed_review_resolve',
@@ -1230,6 +1258,212 @@ const adminSwitchSet = tool({
   },
 });
 
+/** The evidence an agent gives for a write: the reliable sources it checked and what they say. */
+const Evidence = z
+  .string()
+  .trim()
+  .min(10)
+  .max(500)
+  .describe('The reliable sources you checked and what they say');
+
+/** One answer per item: what was (or would be) done, or the back office's refusal. */
+async function perItem<T extends Record<string, unknown>>(
+  key: Record<string, unknown>,
+  work: () => Promise<T>,
+): Promise<Record<string, unknown>> {
+  try {
+    return { ...key, ok: true, ...(await work()) };
+  } catch (error) {
+    if (!(error instanceof DomainError) || error.status >= 500) throw error;
+    return {
+      ...key,
+      ok: false,
+      refused: { code: error.code, message: error.message, details: error.details ?? null },
+    };
+  }
+}
+
+function distinct(values: readonly string[], what: string): void {
+  if (new Set(values).size !== values.length) throw new ToolError(`Name each ${what} once.`);
+}
+
+const adminKickoffConfirm = tool({
+  name: 'admin_kickoff_confirm',
+  title: 'Confirm kickoffs',
+  description: `Confirms the kickoff of scraped matches that our own sources cannot confirm yet (rule K2's C3, what a person's confirmation does), as the admin who made this key (trading.status), once you have checked it in reliable sources (API-Football's fixture, the competition's or club's official site, major sports media). Per match: eventId (an odds_approval item's payload has it), start (the kickoff you checked, which must equal ours exactly) and evidence (the sources and what they say). Refused when a statement of ours says otherwise (an earlier kickoff, sources disagreeing, a result or a void status: decide its kickoff_change item, or a person does), when a kickoff change waits, or when the match starts within minutes. The confirmation holds for that start only; a later change or a new disagreeing statement undoes it, and the earlier-kickoff closure still works. Then admin_betting_open or the automatic opening can open the match. Use admin_kickoff_evidence to see why a kickoff is unconfirmed. Up to 50; without confirm: true nothing is written. Audited with this key's name and evidence; each confirmation counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: 'trading_write',
+  write: true,
+  input: z
+    .object({
+      items: z
+        .array(
+          z
+            .object({
+              eventId: z.uuid(),
+              start: z.iso.datetime({ offset: true }).describe('The kickoff you checked (ISO)'),
+              evidence: Evidence,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(50),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now, principal }, args) => {
+    distinct(
+      args.items.map((i) => i.eventId),
+      'match',
+    );
+    if ((await actingAdminRole(deps, principal, now, ['trading.status'])) === null) {
+      throw new ToolError(
+        'The admin who made this key may not confirm kickoffs now (needs trading.status; or disabled or locked).',
+      );
+    }
+    if (args.confirm && !takeAgentWrite(principal.keyId, now.getTime(), args.items.length)) {
+      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} writes an hour: try again later.`);
+    }
+    const results: Array<Record<string, unknown>> = [];
+    for (const item of args.items) {
+      results.push(
+        await perItem({ eventId: item.eventId }, () =>
+          inTx(deps, async (tx) => {
+            const check = await agentKickoffCheck(
+              tx,
+              item.eventId,
+              new Date(item.start),
+              now,
+              MIN_LEAD_MS,
+            );
+            if (check.already !== null) return { already: check.already };
+            if (!args.confirm) return { wouldConfirm: true, answers: check.reasons };
+            await recordKickoffConfirmation(tx, {
+              eventId: item.eventId,
+              startTime: check.startTime,
+              evidenceKey: check.evidenceKey,
+              actor: { adminId: principal.createdBy, ip: null },
+              via: 'agent',
+              agent: { keyId: principal.keyId, name: principal.name, evidence: item.evidence },
+            });
+            return { confirmed: true, basis: 'C3', answered: check.reasons };
+          }),
+        ),
+      );
+    }
+    const passed = results.filter((r) => r.ok === true).length;
+    return args.confirm
+      ? { dryRun: false, done: passed, refused: results.length - passed, results }
+      : {
+          dryRun: true,
+          wouldPass: passed,
+          wouldRefuse: results.length - passed,
+          results,
+          note: 'Nothing was written: send confirm: true.',
+        };
+  },
+});
+
+const adminTeamRatingsSet = tool({
+  name: 'admin_team_ratings_set',
+  title: 'Set team ratings',
+  description: `Sets football teams' ratings by hand, as the back office's Ratings page does (attack and defence, 1 = league average, within the allowed band; optionally the matches they rest on; marked manual, so rule O1 counts the team calibrated and the model can price its matches), as the admin who made this key (trading.odds). This prices every match of the team: derive the values from reliable evidence (bookmaker prices of its matches, its recent results) and name it in evidence. Fixes ratings_uncalibrated items and teams_uncalibrated refusals. Up to 50 teams; without confirm: true nothing is written. Audited with this key's name and evidence (before and after); each team counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: 'trading_write',
+  write: true,
+  input: z
+    .object({
+      items: z
+        .array(
+          z
+            .object({
+              teamId: z.uuid(),
+              attack: z.number().finite(),
+              defence: z.number().finite(),
+              matches: z.number().int().min(0).max(1000).optional(),
+              evidence: Evidence,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(50),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now, principal }, args) => {
+    distinct(
+      args.items.map((i) => i.teamId),
+      'team',
+    );
+    if ((await actingAdminRole(deps, principal, now, ['trading.odds'])) === null) {
+      throw new ToolError(
+        'The admin who made this key may not set ratings now (needs trading.odds; or disabled or locked).',
+      );
+    }
+    if (args.confirm && !takeAgentWrite(principal.keyId, now.getTime(), args.items.length)) {
+      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} writes an hour: try again later.`);
+    }
+    const actor = { adminId: principal.createdBy, ip: null };
+    const results: Array<Record<string, unknown>> = [];
+    for (const item of args.items) {
+      results.push(
+        await perItem({ teamId: item.teamId }, async () => {
+          try {
+            return await inTx(deps, async (tx) => {
+              const done = await setTeamRatingsByHand(tx, item.teamId, item, actor);
+              const answer = {
+                team: done.team.shortName,
+                before: done.was,
+                after: done.next,
+                changed: !done.unchanged,
+              };
+              if (!args.confirm) throw new RollBack(answer);
+              if (!done.unchanged) {
+                await writeAudit(tx, {
+                  actorType: 'admin',
+                  actorId: principal.createdBy,
+                  action: 'agent.ratings_set',
+                  targetType: 'team',
+                  targetId: item.teamId,
+                  metadata: {
+                    before: done.was,
+                    after: done.next,
+                    via: 'agent',
+                    agentKeyId: principal.keyId,
+                    agentKeyName: principal.name,
+                    agentEvidence: item.evidence,
+                  },
+                  ip: null,
+                });
+              }
+              return answer;
+            });
+          } catch (error) {
+            // A dry run runs the write and rolls it back: the same checks, nothing kept.
+            if (error instanceof RollBack) return error.answer;
+            throw error;
+          }
+        }),
+      );
+    }
+    const passed = results.filter((r) => r.ok === true).length;
+    return args.confirm
+      ? { dryRun: false, done: passed, refused: results.length - passed, results }
+      : {
+          dryRun: true,
+          wouldPass: passed,
+          wouldRefuse: results.length - passed,
+          results,
+          note: 'Nothing was written: send confirm: true.',
+        };
+  },
+});
+
+/** Thrown inside a transaction to roll a dry run back with its answer. */
+class RollBack extends Error {
+  constructor(readonly answer: Record<string, unknown>) {
+    super('dry run');
+  }
+}
+
 function bigintText(_key: string, value: unknown): unknown {
   return typeof value === 'bigint'
     ? value.toString()
@@ -1249,6 +1483,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   adminOwnerReport,
   adminServiceHealth,
   adminFeedHealth,
+  adminKickoffEvidence,
   adminLiabilities,
   adminMoneyWaiting,
   adminFeedReview,
@@ -1257,6 +1492,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   adminFeedReviewResolve,
   adminFeedReviewResolveMany,
   adminBettingOpen,
+  adminKickoffConfirm,
+  adminTeamRatingsSet,
   adminSwitchSet,
 ];
 

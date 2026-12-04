@@ -42,6 +42,16 @@ describe('agent MCP answers', () => {
     ]);
   });
 
+  it('keeps ids whole even where their digits look like a phone number', () => {
+    const id = 'ea833797-9112-2334-4f70-1958c64e9f4d';
+    const key = `fx|0b0135aa-facd-4d50-9112-23344c34f482|${id}|2026-12-10`;
+    expect(sanitize({ [id]: [id, key, `item ${id}: SMS from 0911223344`] })).toEqual({
+      [id]: [id, key, `item ${id}: SMS from [phone]`],
+    });
+    // Only a whole UUID is an id: a phone number with dashes stays hidden.
+    expect(sanitize('call 0911-2233-44 or 251-911-223-344')).toBe('call [phone] or [phone]');
+  });
+
   it('leaves no URL and no board name in keys or values', () => {
     expect(
       sanitize({

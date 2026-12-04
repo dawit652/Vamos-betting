@@ -43,11 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: **deployed `a7e9789`** (results within 20 min, queue noise closed, Games/Bingo,
-   MCP writing scopes; migration 0091, next free 0092). **Next:** with the writing key saved as the
-   api.nahubet.com network secret, fix the review queue through the MCP: first the 36 Europa/Conference
-   matches (their auto open is on, so `admin_betting_open`'s dry run names the blocker: P11), then the
-   rest, checking sources (`docs/plans/review-queue-permanent-fixes.md`, docs/deployment.md "AI agent access").
+   `claude/eager-cerf-ox9vkq`: server runs `a7e9789`; pushed after it (no migration, next free 0092): MCP
+   kickoff confirm / team ratings / kickoff evidence tools, UUID-safe answers, board names out of the back
+   office. **Next:** owner deploys; then with `admin_kickoff_evidence` find why K2 says source_not_fresh
+   for API-Football-only leagues, confirm checked kickoffs, open the Swiss 5-6 Dec matches, work the rest
+   of the queue (`docs/plans/remaining-tasks.md`, 4 Dec). Open: a team merge feature for duplicates.
 
 ## Overview
 
@@ -102,7 +102,8 @@ Node 22 and pnpm 10. Run these from the repository root.
 - **AI agent MCP** (owner, 1 to 4 Dec 2026: "Claude Code approve odds and other fixes"; docs/deployment.md,
   "AI agent access"): `/agent/mcp` reads; writing needs opt-in scopes (with `admin`, never on an older
   key): `feed_write` (names, teams, dismiss items that move no money), `trading_write` (open betting
-  only with the bulk open's checks plus K2, approve price moves, take kickoffs), `results_write` (apply
+  only with the bulk open's checks plus K2, approve price moves, take or confirm kickoffs, set team
+  ratings by hand), `results_write` (apply
   results), `settings_write` (allowlisted feed switches). Each write acts as the key's admin with that
   admin's role now, goes through the back office's server checks, is a dry run unless `confirm: true`,
   is audited with the key's name (evidence for prices, kickoffs, results), at most 300 an hour; never

@@ -131,7 +131,7 @@ export async function assertScrapedEventMayOpen(
       'teams_uncalibrated',
       `Betting cannot open until the ratings of ${names.join(' and ')} have been reviewed, ` +
         'or the prices come from at least 3 bookmakers including a sharp one, or from a fresh ' +
-        'Hulusport board',
+        'mr-x board',
       { teams: unreviewed.map((id, index) => ({ id, name: names[index] })) },
     );
   }

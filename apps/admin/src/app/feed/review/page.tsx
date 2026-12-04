@@ -32,6 +32,7 @@ import {
   worstDeviation,
 } from '@/lib/feed-open';
 import { formatDateTime } from '@/lib/format';
+import { boardAlias } from '@/lib/board-alias';
 
 const STATUSES = ['open', 'resolved', 'dismissed', ''] as const;
 const KINDS = [
@@ -225,7 +226,7 @@ export default function ReviewQueuePage() {
                   <td>
                     <input
                       type="checkbox"
-                      aria-label={`Select ${item.title}`}
+                      aria-label={`Select ${boardAlias(item.title)}`}
                       checked={selected.has(item.id)}
                       disabled={!selectable.includes(item.id)}
                       onChange={() => toggle(item.id)}
@@ -236,7 +237,7 @@ export default function ReviewQueuePage() {
                   <Badge value={item.severity} tone={severityTone(item.severity)} />
                 </td>
                 <td>
-                  <Link href={`/feed/review/${item.id}`}>{item.title}</Link>
+                  <Link href={`/feed/review/${item.id}`}>{boardAlias(item.title)}</Link>
                 </td>
                 <td>{kindLabel(item.kind)}</td>
                 <td className="small">{payloadSummary(item.kind, item.payload)}</td>

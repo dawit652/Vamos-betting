@@ -36,6 +36,7 @@ import {
   sourceStateTone,
 } from '@/lib/feed';
 import { formatDateTime, humanize } from '@/lib/format';
+import { boardAlias } from '@/lib/board-alias';
 
 function SourceRow({ source, onChanged }: { source: SourceHealthView; onChanged: () => void }) {
   const { can } = useSession();
@@ -49,7 +50,7 @@ function SourceRow({ source, onChanged }: { source: SourceHealthView; onChanged:
   return (
     <tr>
       <td>
-        {source.name}
+        {boardAlias(source.name)}
         <div className="muted small">
           {source.adapter} · {source.upstream}
         </div>
@@ -219,7 +220,7 @@ function CreditPanel({ credit }: { credit: CreditKeyView }) {
           <tbody>
             {credit.sources.map((s) => (
               <tr key={s.id}>
-                <td>{s.name}</td>
+                <td>{boardAlias(s.name)}</td>
                 <td>{s.enabled ? 'yes' : 'no'}</td>
                 <td>{ageText(s.lastRunAt)}</td>
                 <td>{s.nextKickoff === null ? '–' : formatDateTime(s.nextKickoff)}</td>
@@ -497,7 +498,7 @@ function NarobetPanel() {
             {ageText(data.board.newestPricesAt)}. Upcoming matches: {data.board.upcoming}, linked to
             our matches: {data.board.linked}, with fresh prices: {data.board.fresh}.
           </p>
-          <h3>Narobet-only matches</h3>
+          <h3>mr-z-only matches</h3>
           <p>
             <Badge
               value={
@@ -517,10 +518,9 @@ function NarobetPanel() {
             )}
           </p>
           <p className="muted small">
-            Narobet matches in leagues we do not list, priced from mr-z with our margin, never with
-            our league or team and never club friendlies. Each pays out at most the cap under
-            Settings, &ldquo;Caps for Hulusport-only and Narobet-only matches&rdquo;. Results come
-            from API-Football.{' '}
+            mr-z matches in leagues we do not list, priced from mr-z with our margin, never with our
+            league or team and never club friendlies. Each pays out at most the cap under Settings,
+            &ldquo;Caps for mr-x-only and mr-z-only matches&rdquo;. Results come from API-Football.{' '}
             {data.events.updatedAt === null
               ? 'Never switched.'
               : `Last changed ${formatDateTime(data.events.updatedAt)} by ${data.events.updatedBy ?? ''}.`}
@@ -545,7 +545,7 @@ function NarobetPanel() {
             </p>
           )}
           <p>
-            Upcoming Narobet-only matches: {data.events.upcoming}, with betting open:{' '}
+            Upcoming mr-z-only matches: {data.events.upcoming}, with betting open:{' '}
             {data.events.bettingOpen}.
           </p>
           {data.events.awaitingResultTotal > 0 && (
@@ -589,7 +589,7 @@ function NarobetPanel() {
               <summary>Not linked ({data.board.unlinked.length} shown)</summary>
               <p className="muted small">
                 Add an alias under Aliases for a team name we do not know. A match we do not list is
-                priced from mr-z only as a Narobet-only match (above).
+                priced from mr-z only as a mr-z-only match (above).
               </p>
               <div className="table-wrap">
                 <table>
@@ -732,7 +732,7 @@ export default function FeedOverviewPage() {
             <tbody>
               {competitions.data.items.map((c) => (
                 <tr key={c.competitionId}>
-                  <td>{c.name}</td>
+                  <td>{boardAlias(c.name)}</td>
                   {POLICY_FLAGS.map(([flag]) => (
                     <FlagCell key={flag} policy={c} flag={flag} onChanged={reloadAll} />
                   ))}

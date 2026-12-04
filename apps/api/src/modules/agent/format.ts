@@ -46,10 +46,27 @@ const BOARD_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
   [/narobet/gi, 'mr-z'],
 ];
 
-function cleanText(text: string): string {
+/**
+ * A UUID (a row id, never personal data). Its digit groups can look like a phone number
+ * ("…-0911-2233-4…"), so ids are set aside before the filters run and put back whole: an agent
+ * passes them back to the tools.
+ */
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+function cleanPart(text: string): string {
   let out = text.replace(URL_RE, '[url]').replace(EMAIL_RE, '[email]').replace(PHONE_RE, '[phone]');
   for (const [name, alias] of BOARD_NAMES) out = out.replace(name, alias);
   return out;
+}
+
+function cleanText(text: string): string {
+  let out = '';
+  let from = 0;
+  for (const id of text.matchAll(UUID_RE)) {
+    out += cleanPart(text.slice(from, id.index)) + id[0];
+    from = id.index + id[0].length;
+  }
+  return out + cleanPart(text.slice(from));
 }
 
 /**

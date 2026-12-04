@@ -47,6 +47,7 @@ import {
   uncalibratedTeamRows,
 } from '@/lib/feed';
 import { formatDateTime, formatEtb, humanize } from '@/lib/format';
+import { boardAlias } from '@/lib/board-alias';
 
 type Resolve = (body: Record<string, unknown>) => Promise<void>;
 
@@ -265,7 +266,7 @@ function Disagreement({ payload }: { payload: unknown }) {
             <li key={r.code}>
               <strong>{r.label}</strong>
               {r.rule !== null && <span className="muted small"> (rule {r.rule})</span>}
-              {r.text !== null && <div className="small">{r.text}</div>}
+              {r.text !== null && <div className="small">{boardAlias(r.text)}</div>}
             </li>
           ))}
         </ul>
@@ -402,7 +403,7 @@ function UncalibratedTeams({ payload }: { payload: unknown }) {
           <tbody>
             {rows.map((t, i) => (
               <tr key={i}>
-                <td>{t.name}</td>
+                <td>{boardAlias(t.name)}</td>
                 <td>{t.matches ?? '–'}</td>
                 <td>{t.needed ?? '–'}</td>
               </tr>
@@ -656,7 +657,7 @@ function Body({
       const p = parseReviewPayload(kind, item.payload);
       return (
         <>
-          <p>{p?.detail ?? 'The sources disagree about this fixture.'}</p>
+          <p>{boardAlias(p?.detail ?? 'The sources disagree about this fixture.')}</p>
           <Disagreement payload={item.payload} />
         </>
       );
@@ -664,7 +665,7 @@ function Body({
     default: {
       const p = parseReviewPayload(kind, item.payload) as { detail?: string } | null;
       if (p === null) return raw();
-      return <p>{p.detail ?? '–'}</p>;
+      return <p>{boardAlias(p.detail ?? '–')}</p>;
     }
   }
 }
@@ -695,7 +696,7 @@ export default function ReviewItemPage() {
       {notice !== null && <Notice kind="ok">{notice}</Notice>}
       {item !== null && (
         <section className="panel">
-          <h2>{item.title}</h2>
+          <h2>{boardAlias(item.title)}</h2>
           <DefList
             rows={[
               ['Kind', kindLabel(item.kind)],

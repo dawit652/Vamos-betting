@@ -1,4 +1,21 @@
-# Remaining tasks (read this first; updated 3 Dec 2026)
+# Remaining tasks (read this first; updated 4 Dec 2026)
+
+**Newest, 4 Dec (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no migration).**
+
+- **Agent key fixes any review issue** (owner): new MCP tools `admin_kickoff_confirm` (C3 with
+  evidence, no statement of ours against the start), `admin_team_ratings_set` (as the Ratings page,
+  `trading.odds`, evidence) and `admin_kickoff_evidence` (read: why a kickoff is unconfirmed); an
+  earlier-kickoff `kickoff_change` may be dismissed with evidence. MCP answers keep UUIDs whole (the
+  phone filter cut digit runs inside ids). The back office shows mr-x / mr-z, never the board names.
+- **Done live through the MCP (4 Dec):** the API-Football cups FA Cup [45], Copa del Rey [143], Coppa
+  Italia [137], DFB Pokal [81] linked to ours; 16 team names mapped; 8 duplicate matches (Swiss and
+  Europa/Conference, the same match under API-Football's team names) dismissed.
+- **Found:** Europa/Conference (10 Dec) and Belgian (11-13 Dec) wait for bookmaker prices (API-Football
+  has none yet; The Odds API sources are all off); even Premier League teams have 2-3 of 8 rated
+  matches, so the model cannot price beyond the bookmakers' horizon; K2 says `source_not_fresh` for
+  API-Football-only leagues (diagnose with `admin_kickoff_evidence` after the deploy). Duplicate
+  teams (Brann / SK Brann, FC Basel / FC Basel 1893 ...) need a team merge feature (none exists).
+  Superettan: season over (last match 28 Nov).
 
 **Newest, 3 Dec (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no migration).**
 

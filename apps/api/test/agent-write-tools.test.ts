@@ -13,6 +13,7 @@ import {
   setTeamRatings,
   startRun,
   upsertMarketOdds,
+  upsertObservation,
   upsertSource,
   writeAudit,
   type Database,
@@ -435,6 +436,285 @@ describe('admin_betting_open (trading_write)', () => {
   });
 });
 
+describe('admin_kickoff_evidence (admin, read only)', () => {
+  interface EvidenceAnswer {
+    events: Array<{
+      eventId: string;
+      found: boolean;
+      kickoff?: { confirmed: boolean; basis: string | null; reasons: string[] };
+      statements?: Array<{ sourceId: string; sourceFresh: boolean }>;
+      sightings?: Array<{ sourceId: string; listed: boolean; sourceEnabled: boolean }>;
+      person?: { startTime: string } | null;
+    }>;
+    sources: Array<{ sourceId: string; healthy: boolean; known: boolean; fresh: boolean }>;
+  }
+
+  /** A source with an ok run that saw the event's pairing (`listed`), or did not in its latest run. */
+  async function sighting(made: Made, sourceId: string, seenInLatestRun: boolean) {
+    await db.transaction(async (tx) => {
+      await upsertSource(
+        tx,
+        { id: sourceId, name: sourceId, adapter: 'generic-json', upstream: sourceId, config: {} },
+        { system: 'test' },
+      );
+      await setSourceEnabled(tx, sourceId, true, { system: 'test' });
+    });
+    const [event] = await db
+      .select({ startTime: schema.events.startTime })
+      .from(schema.events)
+      .where(eq(schema.events.id, made.eventId));
+    const first = new Date(ctx.clock.now.getTime() - 30 * MINUTE);
+    const run = await startRun(db, { sourceId, startedAt: first });
+    await db.transaction((tx) =>
+      upsertObservation(tx, {
+        kind: 'fixture',
+        sourceId,
+        runId: run.id,
+        sourceKey: `k-${made.eventId}`,
+        sport: 'football',
+        competitionRaw: 'UEFA Europa League',
+        homeRaw: 'Agent Home',
+        awayRaw: 'Agent Away',
+        kickoff: event!.startTime,
+        status: 'scheduled',
+        observedAt: first,
+        competitionId: ids.league,
+        homeTeamId: ids.home,
+        awayTeamId: ids.away,
+      }),
+    );
+    await finishRun(db, run.id, { status: 'ok', finishedAt: first });
+    if (!seenInLatestRun) {
+      const later = new Date(ctx.clock.now.getTime() - 5 * MINUTE);
+      const next = await startRun(db, { sourceId, startedAt: later });
+      await finishRun(db, next.id, { status: 'ok', finishedAt: later });
+    }
+  }
+
+  it('shows the verdict, the statements, every sighting and the freshness of each source', async () => {
+    const made = await make({ confirmed: false });
+    await sighting(made, `seen-${made.eventId.slice(0, 8)}`, true);
+    await sighting(made, `gone-${made.eventId.slice(0, 8)}`, false);
+    const missing = '00000000-0000-4000-8000-000000000000';
+    const answer = await call(keys.read, 'admin_kickoff_evidence', {
+      eventIds: [made.eventId, missing],
+    });
+    expect(answer.isError).toBeUndefined();
+    const body = answer.structuredContent as unknown as EvidenceAnswer;
+    const [event, absent] = body.events;
+    expect(absent).toEqual({ eventId: missing, found: false });
+    expect(event).toMatchObject({ eventId: made.eventId, found: true, person: null });
+    // The one listed statement comes from a source that has not proved it follows matches to
+    // their end (not known), so it cannot confirm: the reason an agent sees as source_not_fresh.
+    expect(event!.kickoff).toMatchObject({ confirmed: false, reasons: ['source_not_fresh'] });
+    expect(event!.statements).toEqual([
+      expect.objectContaining({ sourceId: `seen-${made.eventId.slice(0, 8)}`, sourceFresh: false }),
+    ]);
+    expect(event!.sightings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceId: `seen-${made.eventId.slice(0, 8)}`, listed: true }),
+        expect.objectContaining({ sourceId: `gone-${made.eventId.slice(0, 8)}`, listed: false }),
+      ]),
+    );
+    expect(body.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: `seen-${made.eventId.slice(0, 8)}`,
+          healthy: true,
+          known: false,
+          fresh: false,
+        }),
+      ]),
+    );
+
+    await confirmKickoff(made.eventId);
+    const after = (await call(keys.read, 'admin_kickoff_evidence', { eventIds: [made.eventId] }))
+      .structuredContent as unknown as EvidenceAnswer;
+    expect(after.events[0]).toMatchObject({
+      kickoff: { confirmed: true, basis: 'C3' },
+      person: { startTime: expect.any(String) },
+    });
+  });
+
+  it('is a read tool of every admin key and of no site key', async () => {
+    expect(await toolNames(keys.read)).toContainEqual({
+      name: 'admin_kickoff_evidence',
+      readOnly: true,
+    });
+  });
+});
+
+describe('admin_kickoff_confirm (trading_write)', () => {
+  interface ConfirmAnswer {
+    dryRun: boolean;
+    results: Array<{ eventId: string; ok: boolean; refused?: { code: string } }>;
+  }
+  const startOf = async (eventId: string) =>
+    (
+      await db
+        .select({ startTime: schema.events.startTime })
+        .from(schema.events)
+        .where(eq(schema.events.id, eventId))
+    )[0]!.startTime.toISOString();
+  const EVIDENCE = 'API-Football fixture 123: same kickoff; competition site: same kickoff';
+
+  it('confirms an unconfirmed kickoff (C3) after a dry run, audited with the key; then it opens', async () => {
+    const made = await make({ confirmed: false });
+    const start = await startOf(made.eventId);
+    const dry = await call(keys.open, 'admin_kickoff_confirm', {
+      items: [{ eventId: made.eventId, start, evidence: EVIDENCE }],
+    });
+    expect(dry.structuredContent).toMatchObject({
+      dryRun: true,
+      wouldPass: 1,
+      results: [{ eventId: made.eventId, ok: true, wouldConfirm: true }],
+    });
+    expect(await audits('scrape.fixture.kickoff_confirmed', made.eventId)).toHaveLength(0);
+
+    const done = await call(keys.open, 'admin_kickoff_confirm', {
+      items: [{ eventId: made.eventId, start, evidence: EVIDENCE }],
+      confirm: true,
+    });
+    expect(done.structuredContent).toMatchObject({
+      dryRun: false,
+      done: 1,
+      results: [{ ok: true, confirmed: true, basis: 'C3' }],
+    });
+    const [record] = await audits('scrape.fixture.kickoff_confirmed', made.eventId);
+    expect(record).toMatchObject({ actorId: adminId });
+    expect(record!.metadata).toMatchObject({
+      startTime: start,
+      via: 'agent',
+      agentKeyName: 'Claude opens',
+      agentEvidence: EVIDENCE,
+    });
+    // Confirming again changes nothing.
+    const again = await call(keys.open, 'admin_kickoff_confirm', {
+      items: [{ eventId: made.eventId, start, evidence: EVIDENCE }],
+      confirm: true,
+    });
+    expect(again.structuredContent).toMatchObject({ results: [{ ok: true, already: 'C3' }] });
+    // The opening's K2 guard now passes.
+    const open = await call(keys.open, 'admin_betting_open', {
+      itemIds: [made.itemId],
+      confirm: true,
+    });
+    expect(open.structuredContent).toMatchObject({ opened: 1 });
+    expect(await bettingOpen(made.eventId)).toBe(true);
+  });
+
+  it('refuses another start, a kickoff question, a started match and a read-only key', async () => {
+    const made = await make({ confirmed: false });
+    const start = await startOf(made.eventId);
+    const other = new Date(Date.parse(start) + HOUR).toISOString();
+    const differs = (
+      await call(keys.open, 'admin_kickoff_confirm', {
+        items: [{ eventId: made.eventId, start: other, evidence: EVIDENCE }],
+        confirm: true,
+      })
+    ).structuredContent as unknown as ConfirmAnswer;
+    expect(differs.results[0]).toMatchObject({ ok: false, refused: { code: 'start_differs' } });
+
+    await db.transaction((tx) =>
+      openReviewItem(tx, {
+        kind: 'kickoff_change',
+        subjectKey: made.feedRef,
+        severity: 'warning',
+        title: 'Kickoff moved',
+        payload: {
+          eventId: made.eventId,
+          currentKickoff: start,
+          proposedKickoff: other,
+          sources: [],
+          hasBets: false,
+        },
+        now: ctx.clock.now,
+      }),
+    );
+    const question = (
+      await call(keys.open, 'admin_kickoff_confirm', {
+        items: [{ eventId: made.eventId, start, evidence: EVIDENCE }],
+      })
+    ).structuredContent as unknown as ConfirmAnswer;
+    expect(question.results[0]).toMatchObject({ ok: false, refused: { code: 'kickoff_question' } });
+
+    const soon = await make({ confirmed: false });
+    await db
+      .update(schema.events)
+      .set({ startTime: new Date(ctx.clock.now.getTime() + 5 * MINUTE) })
+      .where(eq(schema.events.id, soon.eventId));
+    const late = (
+      await call(keys.open, 'admin_kickoff_confirm', {
+        items: [{ eventId: soon.eventId, start: await startOf(soon.eventId), evidence: EVIDENCE }],
+      })
+    ).structuredContent as unknown as ConfirmAnswer;
+    expect(late.results[0]).toMatchObject({ ok: false, refused: { code: 'too_late' } });
+
+    expect((await toolNames(keys.read)).map((t) => t.name)).not.toContain('admin_kickoff_confirm');
+    const short = await call(keys.open, 'admin_kickoff_confirm', {
+      items: [{ eventId: made.eventId, start, evidence: 'trust me' }],
+    });
+    expect(short.isError).toBe(true);
+  });
+});
+
+describe('admin_team_ratings_set (trading_write)', () => {
+  const ratingsOf = async (teamId: string) =>
+    (
+      await db
+        .select({ ratings: schema.teams.ratings })
+        .from(schema.teams)
+        .where(eq(schema.teams.id, teamId))
+    )[0]!.ratings;
+  const EVIDENCE = 'Fitted to API-Football 1X2 prices of its last 6 matches (9 books)';
+
+  it('a dry run shows before and after and keeps nothing; confirm writes manual ratings, audited', async () => {
+    const team = await insertTeam(db, 'football', 'RTA', { en: 'Rated Team' });
+    const dry = await call(keys.open, 'admin_team_ratings_set', {
+      items: [{ teamId: team, attack: 1.3, defence: 0.85, matches: 6, evidence: EVIDENCE }],
+    });
+    expect(dry.structuredContent).toMatchObject({
+      dryRun: true,
+      wouldPass: 1,
+      results: [{ ok: true, before: null, after: { attack: 1.3, defence: 0.85, manual: 1 } }],
+    });
+    expect(await ratingsOf(team)).toBeNull();
+
+    const done = await call(keys.open, 'admin_team_ratings_set', {
+      items: [{ teamId: team, attack: 1.3, defence: 0.85, matches: 6, evidence: EVIDENCE }],
+      confirm: true,
+    });
+    expect(done.structuredContent).toMatchObject({ dryRun: false, done: 1 });
+    expect(await ratingsOf(team)).toMatchObject({
+      attack: 1.3,
+      defence: 0.85,
+      matches: 6,
+      manual: 1,
+    });
+    const [audit] = await audits('agent.ratings_set', team);
+    expect(audit!.metadata).toMatchObject({
+      agentKeyName: 'Claude opens',
+      agentEvidence: EVIDENCE,
+    });
+  });
+
+  it("refuses a rating out of the band, and a key whose admin's role cannot set prices", async () => {
+    const team = await insertTeam(db, 'football', 'RTB', { en: 'Banded Team' });
+    const out = await call(keys.open, 'admin_team_ratings_set', {
+      items: [{ teamId: team, attack: 50, defence: 1, evidence: EVIDENCE }],
+      confirm: true,
+    });
+    expect(out.structuredContent).toMatchObject({
+      results: [{ ok: false, refused: { code: 'rating_out_of_band' } }],
+    });
+    expect(await ratingsOf(team)).toBeNull();
+    const support = await call(keys.supportOpen, 'admin_team_ratings_set', {
+      items: [{ teamId: team, attack: 1.1, defence: 1, evidence: EVIDENCE }],
+    });
+    expect(support.isError).toBe(true);
+  });
+});
+
 describe('admin_switch_set (settings_write)', () => {
   it('is listed, as writing, only to a settings_write key', async () => {
     const tools = await toolNames(keys.switch);
@@ -607,7 +887,7 @@ describe('review decisions by scope (owner, 4 Dec 2026)', () => {
     expect((await itemRow(other)).status).toBe('open');
   });
 
-  it('trading_write dismisses a kickoff change only when it would make the kickoff later', async () => {
+  it('trading_write dismisses a kickoff change; one reporting an earlier kickoff only with evidence', async () => {
     const later = await kickoffChange(2);
     const earlier = await kickoffChange(-2);
     const answer = await call(keys.open, 'admin_feed_review_resolve_many', {
@@ -620,8 +900,23 @@ describe('review decisions by scope (owner, 4 Dec 2026)', () => {
     expect(answer.structuredContent).toMatchObject({ dryRun: false, decided: 1, refused: 1 });
     const results = (answer.structuredContent as { results: Array<{ ok: boolean }> }).results;
     expect(results.map((r) => r.ok)).toEqual([true, false]);
+    expect(JSON.stringify(results[1])).toContain('name in evidence');
     expect((await itemRow(later)).status).toBe('dismissed');
     expect((await itemRow(earlier)).status).toBe('open');
+
+    const withEvidence = await call(keys.open, 'admin_feed_review_resolve', {
+      id: earlier,
+      decision: 'dismiss',
+      note: 'The earlier time was a typo at one source.',
+      evidence: 'API-Football fixture 99: 18:00 UTC; club site: 18:00 UTC; ours is right',
+      confirm: true,
+    });
+    expect(withEvidence.isError).toBeUndefined();
+    const row = await itemRow(earlier);
+    expect(row.status).toBe('dismissed');
+    expect(JSON.parse(row.resolution!)).toMatchObject({
+      agentEvidence: 'API-Football fixture 99: 18:00 UTC; club site: 18:00 UTC; ours is right',
+    });
   });
 
   it('a dry run of several decisions writes nothing', async () => {
