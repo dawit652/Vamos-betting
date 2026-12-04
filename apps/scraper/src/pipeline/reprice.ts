@@ -1,9 +1,12 @@
 import {
+  MARKET_STALE_SUBJECT_PREFIX,
+  marketStaleSubject,
   OUT_OF_LINE_SUBJECT_PREFIX,
   resolveOutOfLineAlarm,
   syncMarketStaleAlarm,
   syncOutOfLineAlarm,
 } from './credit-alarms';
+import { askedSinceParked, parkAwaitingMarket, parkedSubjects } from './awaiting-market';
 import {
   anyMarketKey,
   isBoardPricedKey,
@@ -189,7 +192,18 @@ export async function repriceScheduledEvents(ctx: ScraperContext): Promise<Repri
       event.score === null &&
       policyOf.has(event.competitionId),
   );
-  await resolveOutOfLineAlarmsOutside(ctx, new Set(scheduled.map((event) => event.eventId)), now);
+  await resolveEventAlarmsOutside(
+    ctx,
+    {
+      looked: new Set(scheduled.map((event) => event.eventId)),
+      lookedMarket: new Set(
+        scheduled
+          .filter((event) => policyOf.get(event.competitionId)?.pricingSource === 'market')
+          .map((event) => event.eventId),
+      ),
+    },
+    now,
+  );
   if (scheduled.length === 0) return summary;
   const halfTime = await halfTimeCheck(ctx);
 
@@ -347,13 +361,15 @@ const pricingInput = (
 });
 
 /**
- * Rule O7: an odds_out_of_line alarm whose event the pass no longer looks at (kickoff within
- * MIN_LEAD_MS, a result, not scheduled, its competition's policy gone) is resolved: nothing will
- * refresh or price it any more.
+ * Rule O7 and 4.8: an odds_out_of_line alarm whose event the pass no longer looks at (kickoff
+ * within MIN_LEAD_MS, a result, not scheduled, its competition's policy gone), and a market_stale
+ * alarm whose event the pass no longer looks at as market-priced (the same, or its competition is
+ * no longer on market prices), are resolved: nothing will refresh or price the event any more
+ * (fix 4 Dec 2026: stale-price notices stayed open after kickoff).
  */
-async function resolveOutOfLineAlarmsOutside(
+async function resolveEventAlarmsOutside(
   ctx: ScraperContext,
-  looked: ReadonlySet<string>,
+  pass: { looked: ReadonlySet<string>; lookedMarket: ReadonlySet<string> },
   now: Date,
 ): Promise<void> {
   const open = await ctx.db
@@ -363,13 +379,28 @@ async function resolveOutOfLineAlarmsOutside(
       and(
         eq(scrapeReviewItems.status, 'open'),
         eq(scrapeReviewItems.kind, 'source_broken'),
-        like(scrapeReviewItems.subjectKey, `${OUT_OF_LINE_SUBJECT_PREFIX}%`),
+        or(
+          like(scrapeReviewItems.subjectKey, `${OUT_OF_LINE_SUBJECT_PREFIX}%`),
+          like(scrapeReviewItems.subjectKey, `${MARKET_STALE_SUBJECT_PREFIX}%`),
+        ),
       ),
     );
   for (const { subjectKey } of open) {
-    const eventId = subjectKey.slice(OUT_OF_LINE_SUBJECT_PREFIX.length);
-    if (looked.has(eventId)) continue;
-    await ctx.db.transaction((tx) => resolveOutOfLineAlarm(tx, eventId, now));
+    if (subjectKey.startsWith(OUT_OF_LINE_SUBJECT_PREFIX)) {
+      const eventId = subjectKey.slice(OUT_OF_LINE_SUBJECT_PREFIX.length);
+      if (pass.looked.has(eventId)) continue;
+      await ctx.db.transaction((tx) => resolveOutOfLineAlarm(tx, eventId, now));
+      continue;
+    }
+    const eventId = subjectKey.slice(MARKET_STALE_SUBJECT_PREFIX.length);
+    if (pass.lookedMarket.has(eventId)) continue;
+    await ctx.db.transaction((tx) =>
+      closeReviewItemsBySubject(tx, marketStaleSubject(eventId), {
+        kinds: ['source_broken'],
+        resolution: 'the match left the re-pricing pass (kickoff near, result, or policy changed)',
+        now,
+      }),
+    );
   }
 }
 
@@ -738,6 +769,10 @@ async function openUncalibratedSubjects(ctx: ScraperContext): Promise<Set<string
  * and an `odds_approval` item in the contract's odds payload shape asks a trader
  * to open betting. A held re-price keeps the item open, because the stamp is not
  * moved until the proposal is applied. Betting is never opened here.
+ *
+ * In a competition on market prices the item is parked first (awaiting-market.ts, fix 4 Dec 2026:
+ * nothing for a person while the match only waits for bookmaker prices), and a parked item is
+ * handed over like an open one, once.
  */
 async function handOverCalibrated(
   ctx: ScraperContext,
@@ -748,12 +783,28 @@ async function handOverCalibrated(
   halfTime: HalfTimeCheck,
 ): Promise<void> {
   const waiting = await openUncalibratedSubjects(ctx);
-  if (waiting.size === 0) return;
-  for (const event of scheduled) {
-    if (!waiting.has(event.feedRef) || policyOf.get(event.competitionId)?.enabled !== true)
-      continue;
+  const enabled = scheduled.filter((e) => policyOf.get(e.competitionId)?.enabled === true);
+  for (const event of enabled) {
+    if (!waiting.has(event.feedRef)) continue;
+    if (policyOf.get(event.competitionId)?.pricingSource !== 'market') continue;
     try {
-      if (await handOverOne(ctx, event, now, halfTime)) summary.calibrated += 1;
+      await ctx.db.transaction(async (tx) => {
+        await lockEvent(tx, event.eventId);
+        if ((await parkAwaitingMarket(tx, event.feedRef, now)) > 0) waiting.delete(event.feedRef);
+      });
+    } catch (error) {
+      ctx.logger.error({ err: error, eventId: event.eventId }, 'parking a ratings item failed');
+    }
+  }
+  const parked = await parkedSubjects(
+    ctx.db,
+    enabled.filter((e) => !waiting.has(e.feedRef)).map((e) => e.feedRef),
+  );
+  for (const event of enabled) {
+    const parkedAt = waiting.has(event.feedRef) ? null : (parked.get(event.feedRef) ?? undefined);
+    if (parkedAt === undefined) continue;
+    try {
+      if (await handOverOne(ctx, event, now, halfTime, parkedAt)) summary.calibrated += 1;
     } catch (error) {
       summary.failed += 1;
       ctx.logger.error(
@@ -764,11 +815,13 @@ async function handOverCalibrated(
   }
 }
 
+/** `parkedAt`: null for an open `ratings_uncalibrated` item, else when it was parked. */
 async function handOverOne(
   ctx: ScraperContext,
   event: ScrapedEvent,
   now: Date,
   halfTime: HalfTimeCheck,
+  parkedAt: Date | null,
 ): Promise<boolean> {
   return ctx.db.transaction(async (tx) => {
     const locked = await lockEvent(tx, event.eventId);
@@ -793,6 +846,8 @@ async function handOverOne(
     ) {
       return false;
     }
+    // A parked item of a match a person opened meanwhile: there is nothing left to ask.
+    if (parkedAt !== null && row.bettingOpen) return false;
     const policy = await getCompetitionPolicy(tx, row.competitionId);
     const rated = await getTeamRatings(tx, [row.homeTeamId, row.awayTeamId]);
     const home = rated.get(row.homeTeamId)?.ratings ?? null;
@@ -812,12 +867,17 @@ async function handOverOne(
     // proposal; a market-priced event whose market has gone stale waits for a fresh one).
     if (stamp?.ratingsKey !== key) return false;
 
-    const closed = await closeReviewItemsBySubject(tx, row.feedRef, {
-      kinds: ['ratings_uncalibrated'],
-      resolution: JSON.stringify({ decision: 'calibrated' }),
-      now,
-    });
-    if (closed.length === 0) return false;
+    if (parkedAt === null) {
+      const closed = await closeReviewItemsBySubject(tx, row.feedRef, {
+        kinds: ['ratings_uncalibrated'],
+        resolution: JSON.stringify({ decision: 'calibrated' }),
+        now,
+      });
+      if (closed.length === 0) return false;
+    } else if (await askedSinceParked(tx, row.feedRef, parkedAt)) {
+      // Handed over already (the opening was asked for once): a trader's answer stands.
+      return false;
+    }
 
     // A person may have opened betting meanwhile: then there is nothing to ask.
     let asked = false;

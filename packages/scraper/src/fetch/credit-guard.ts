@@ -13,8 +13,17 @@ import type { FetchPlanItem } from '../types';
  * - stop:    remaining under 1%, or the latest answer refused the key (HTTP 401): nothing.
  *
  * A normal month never leaves `normal`: the guard is there for bugs and heavy months.
+ *
+ * A key with a daily request limit (period `day`: API-Football's `x-ratelimit-requests-*`, reset
+ * at 00:00 UTC) is guarded by what is left of today's limit alone: under 20% economy, under 10%
+ * minimal, under 1% stop. The monthly pace (7.5% of the quota in 24 h) and the days to the 1st
+ * never apply to it: a day's limit is there to be spent in the day (fix 4 Dec 2026: 1,385
+ * requests a day of 7,500 kept API-Football's odds in economy all the time).
  */
 export type CreditGuardMode = 'normal' | 'economy' | 'minimal' | 'stop';
+
+/** How a key's quota resets: monthly credits (The Odds API) or a daily request limit (API-Football). */
+export type CreditPeriod = 'month' | 'day';
 
 export const CREDIT_GUARD_MODES: readonly CreditGuardMode[] = [
   'normal',
@@ -34,6 +43,8 @@ export interface CreditGuardInput {
   daysLeftInMonth: number;
   /** The latest answer this month refused the key, and nobody re-enabled the source since. */
   keyRefused: boolean;
+  /** `day` for a daily request limit: quota and remaining are today's. Default `month`. */
+  period?: CreditPeriod;
 }
 
 export function creditGuardMode(input: CreditGuardInput): CreditGuardMode {
@@ -45,6 +56,7 @@ export function creditGuardMode(input: CreditGuardInput): CreditGuardMode {
   const below = (perMille: number) => remaining * 1000 < quota * perMille;
   if (below(10)) return 'stop';
   if (below(100)) return 'minimal';
+  if (input.period === 'day') return below(200) ? 'economy' : 'normal';
   const spentFast = Number.isFinite(input.spentLast24h) && input.spentLast24h * 1000 > quota * 75;
   if ((below(200) && input.daysLeftInMonth > 7) || spentFast) return 'economy';
   return 'normal';
@@ -81,6 +93,8 @@ export interface CreditUsageReading {
 
 export interface CreditStatus {
   mode: CreditGuardMode;
+  /** `day`: a daily request limit, whose quota and remaining are today's (UTC). */
+  period: CreditPeriod;
   /** A 401 this month that no later reading, and no change to a source of the key, has cleared. */
   keyRefused: boolean;
   quota: number | null;
@@ -92,18 +106,26 @@ export interface CreditStatus {
 /**
  * The guard's view of one key: its mode and the figures behind it. `sourcesUpdatedAt` are the
  * key's sources' last changes: a person re-enabling (or editing) one after a refusal gives the
- * key another try.
+ * key another try. For a daily limit (`period` day) only a reading taken today (UTC) counts: the
+ * limit has reset since an older one, which then reads as no reading (normal).
  */
 export function creditStatus(
   usage: CreditUsageReading,
   sourcesUpdatedAt: readonly Date[],
   now: Date,
+  period: CreditPeriod = 'month',
 ): CreditStatus {
-  const { latest, refusedAt } = usage;
+  const { refusedAt } = usage;
   const keyRefused =
     refusedAt !== null &&
-    (latest === null || latest.at.getTime() <= refusedAt.getTime()) &&
+    (usage.latest === null || usage.latest.at.getTime() <= refusedAt.getTime()) &&
     !sourcesUpdatedAt.some((at) => at.getTime() > refusedAt.getTime());
+  const latest =
+    period === 'day' &&
+    usage.latest !== null &&
+    usage.latest.at.getTime() < utcDayStart(now).getTime()
+      ? null
+      : usage.latest;
   const quota = latest !== null && latest.used !== null ? latest.used + latest.remaining : null;
   const remaining = latest?.remaining ?? null;
   return {
@@ -113,12 +135,14 @@ export function creditStatus(
       spentLast24h: usage.spentSince,
       daysLeftInMonth: daysLeftInMonthUtc(now),
       keyRefused,
+      period,
     }),
+    period,
     keyRefused,
     quota,
     remaining,
     spentLast24h: usage.spentSince,
-    lastReadAt: latest?.at ?? null,
+    lastReadAt: usage.latest?.at ?? null,
   };
 }
 
@@ -138,7 +162,8 @@ export interface CreditProjection {
 /**
  * The early warning behind creditStatus (plan item C-3): the guard reacts only after the spending,
  * this says that the last day's rate would not last the month. Pure. With no reading yet
- * (remaining null) it never overruns.
+ * (remaining null), or for a daily limit (a day's requests are there to be spent in the day), it
+ * never overruns.
  */
 export function creditProjection(status: CreditStatus, now: Date): CreditProjection {
   const dailyRate = status.spentLast24h;
@@ -151,7 +176,8 @@ export function creditProjection(status: CreditStatus, now: Date): CreditProject
     projectedToReset,
     daysUntilEmpty: rated && remaining !== null ? remaining / dailyRate : null,
     daysLeftInMonth,
-    overruns: rated && remaining !== null && projectedToReset > remaining,
+    overruns:
+      status.period !== 'day' && rated && remaining !== null && projectedToReset > remaining,
   };
 }
 

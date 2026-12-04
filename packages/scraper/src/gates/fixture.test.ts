@@ -369,6 +369,60 @@ describe('F4 kickoff change', () => {
   });
 });
 
+describe('F4e a midnight start is a date without a time (fix 4 Dec 2026)', () => {
+  // The match day at 00:00 UTC, as football-data.org lists a match whose time is not fixed.
+  const MIDNIGHT = KICKOFF - 15 * HOUR_MS;
+  const placeholder = (over: Partial<ExistingEvent> = {}) => ({
+    candidates: [makeEvent({ startTime: new Date(MIDNIGHT), bettingOpen: false, ...over })],
+  });
+  const said = (source: string, ms: number, upstream?: string) =>
+    fixtureObs({ source, kickoff: ms, ...(upstream === undefined ? {} : { upstream }) });
+
+  it('takes the time once one source gives it, even far later the same day', () => {
+    const d = decide([said('fd', MIDNIGHT + 20 * HOUR_MS)], placeholder());
+    expect(d).toMatchObject({
+      action: 'update-kickoff',
+      rule: 'F4e',
+      from: new Date(MIDNIGHT),
+      to: new Date(MIDNIGHT + 20 * HOUR_MS),
+      upstreams: ['up-fd'],
+    });
+  });
+
+  it('takes the earliest time when the sources disagree (the evening before included)', () => {
+    const d = decide(
+      [said('fd', MIDNIGHT - 4 * HOUR_MS), said('af', MIDNIGHT + 16 * HOUR_MS)],
+      placeholder(),
+    );
+    expect(d).toMatchObject({ rule: 'F4e', to: new Date(MIDNIGHT - 4 * HOUR_MS) });
+  });
+
+  it('waits while a source still agrees with the midnight (a real midnight kickoff never moves)', () => {
+    const d = decide([said('fd', MIDNIGHT), said('af', MIDNIGHT + 16 * HOUR_MS)], placeholder());
+    expect(d.action).toBe('hold');
+    expect(decide([said('fd', MIDNIGHT)], placeholder())).toEqual({
+      action: 'none',
+      reason: 'unchanged',
+    });
+  });
+
+  it('never moves with bets, with betting open, too far, too close, or a start that is not midnight', () => {
+    const later = [said('fd', MIDNIGHT + 20 * HOUR_MS)];
+    expect(decide(later, placeholder({ hasBets: true })).action).toBe('hold');
+    expect(decide(later, placeholder({ bettingOpen: true })).action).toBe('hold');
+    expect(decide([said('fd', MIDNIGHT + 3 * DAY_MS + HOUR_MS)], placeholder()).action).toBe(
+      'hold',
+    );
+    expect(decide(later, { ...placeholder(), now: MIDNIGHT - MIN_LEAD_MS }).action).toBe('hold');
+    expect(decide(later, { ...placeholder(), policy: { enabled: false } }).action).toBe('hold');
+    // The same far move of a start at 15:00 stays with a person (F4b allows 2 hours).
+    const real = decide([said('fd', KICKOFF + 20 * HOUR_MS)], {
+      candidates: [makeEvent({ bettingOpen: false })],
+    });
+    expect(real.action).toBe('hold');
+  });
+});
+
 describe('F6 postponed / cancelled', () => {
   it.each(['postponed', 'cancelled'] as const)(
     '%s opens cancellation_proposed, never a status change',

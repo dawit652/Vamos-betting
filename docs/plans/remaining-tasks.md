@@ -1,6 +1,20 @@
 # Remaining tasks (read this first; updated 4 Dec 2026)
 
-**Newest, 4 Dec (first account, `claude/eager-cerf-ox9vkq`, deployed as `3935a7a9`; no migration).**
+**Newest, 4 Dec afternoon (first account, `claude/eager-cerf-ox9vkq`, pushed, not deployed; no
+migration).** Review queue code fixes (`review-queue-permanent-fixes.md`, section 6):
+
+- API-Football's odds no longer stuck in the credit guard's economy (its 7,500 a day was read as a
+  monthly quota); a daily key has no budget alarms.
+- Stale-price notices close when the match leaves the re-pricing pass (kickoff near).
+- No `ratings_uncalibrated` item while a market-priced match only waits for bookmaker prices
+  (parked; handed over once when the market backs it).
+- F4e: a midnight start (a date without a time) takes the published time by itself (no bets,
+  betting closed); football-data.org `SCHEDULED` records are skipped (time not fixed).
+- **Next (owner's "Go", not done):** fix 1, twin events and duplicate teams (join, merge teams,
+  leftovers of a switched-off source): touches events with bets, its own deploy; fix 5, re-read old
+  results by fixture id. Saudi Pro League (no source since The Odds API went off): owner decides.
+
+**4 Dec morning (first account, `claude/eager-cerf-ox9vkq`, deployed as `3935a7a9`; no migration).**
 
 - **Agent key fixes any review issue** (owner): new MCP tools `admin_kickoff_confirm` (C3 with
   evidence, no statement of ours against the start), `admin_team_ratings_set` (as the Ratings page,

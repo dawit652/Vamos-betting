@@ -139,7 +139,27 @@ describe('football-data.org sample', () => {
 
   it('reads every record without issues', () => {
     expect(out.issues).toEqual([]);
-    expect(out.stats).toEqual({ recordsSeen: 17, recordsAccepted: 17 });
+    // 1101 is SCHEDULED: its time is not fixed, so it is skipped (below).
+    expect(out.stats).toEqual({ recordsSeen: 17, recordsAccepted: 16 });
+  });
+
+  it('skips a match whose time is not fixed yet (SCHEDULED, fix 4 Dec 2026): its time is a placeholder', () => {
+    expect(fixture('1101')).toBeUndefined();
+    // A config that names no such status keeps the record.
+    const r = createAdapter({
+      id: source.id,
+      adapter: source.adapter,
+      upstream: source.upstream,
+      config: {
+        ...source.config,
+        fields: {
+          ...source.config.fields,
+          status: { ...source.config.fields.status, timeUnknown: [] },
+        },
+      },
+    });
+    if (!r.ok) throw new Error(r.errors.join());
+    expect(r.adapter.parse(doc(body)).stats.recordsAccepted).toBe(17);
   });
 
   it('keeps the real kickoffs of the 6-8 November 2026 round (UTC), not a default slot', () => {

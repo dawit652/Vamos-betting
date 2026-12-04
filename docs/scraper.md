@@ -122,7 +122,9 @@ only x.5 lines with both sides are kept, and a market whose `last_update` is ove
 they are read by the next kickoff in the source's own price rows (every 10 min within 3 h,
 30 min within 24 h, 2 h within 14 days, else 6 h), slowed by the **credit guard** of its key
 (economy, minimal, stop: computed each scheduler pass from the `api_credits_*` columns of the
-key's runs this month). Its alarms are `source_broken` items with the reasons `budget_low`,
+key's runs this month). A key with a daily request limit (API-Football's odds, fix 4 Dec 2026) is
+guarded by today's limit alone (reset 00:00 UTC; under 20% left economy, 10% minimal, 1% stop),
+never by the monthly pace, and has no budget alarms (its own alarm is `rate_limit_low`). Its alarms are `source_broken` items with the reasons `budget_low`,
 `budget_exhausted`, `unauthorized`, `unexpected_cost` and `market_stale` (runbook
 `docs/runbooks/odds-credits-low.md`); the back-office `/feed` page shows each key's credits
 and mode. The licensed-mode switch it once had (rule L3) was removed on the owner's decision.
@@ -246,6 +248,15 @@ Every rule has an id; tests cite the id in their names. Constants are in
   invalid date, when every fresh source says later (a later move stays F4a's), or when the start
   or the new time is too close. Betting then closes no later than any fresh source says the match
   starts: a wrong source can only close it early.
+- **F4e A midnight start is a date without a time** (fix 4 Dec 2026, `dateOnlyMove`). A start at
+  exactly 00:00 UTC came from a date given without a time. Once no source agrees with the midnight
+  any more, the event takes the earliest time its sources give (any number of them), within
+  `DATE_ONLY_SHIFT_MAX_MS` (3 days), only with no bets and betting closed (re-checked under the
+  lock), its competition enabled, and the start and the new time later than `now + MIN_LEAD_MS`
+  (audit `scrape.fixture.kickoff_moved`, rule `F4e`). A real midnight kickoff has a source agreeing
+  with it and never moves here. A record whose status says the time is not fixed is no kickoff and
+  is skipped: football-data.org's `SCHEDULED` (`TIMED` once fixed), or the statuses a generic-json
+  source names in `fields.status.timeUnknown`.
 - **F5 Absence never cancels.** A fixture missing from a source changes
   nothing. An event no enabled source has listed in a successful run for
   `MISSING_AFTER_MS` opens `fixture_missing`. Nothing is cancelled because a
@@ -838,10 +849,15 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   - A market-priced event whose market is no longer usable **keeps its prices**: it does not fall
     back to the model by itself (a person switches the competition back to `model` if wanted).
     Within `MARKET_LAPSE_LEAD_MS` of kickoff its markets are suspended until a fresh market prices
-    it again (A2); a `market_stale` alarm opens within 24 h, whatever the reason (P-7).
+    it again (A2); a `market_stale` alarm opens within 24 h, whatever the reason (P-7), and closes
+    once fresh prices arrive or the match leaves the re-pricing pass (kickoff near, a result, its
+    competition off market prices: fix 4 Dec 2026).
   - An event priced from the market whose teams are not calibrated is handed to a trader's "Open
     betting" item only when O1m holds (3 distinct books, one sharp); with auto_open on, F7b then
-    opens it once the kickoff is confirmed (K2). Re-pricing itself never opens betting.
+    opens it once the kickoff is confirmed (K2). Re-pricing itself never opens betting. While such
+    a match only waits for bookmaker prices nobody has anything to do, so its `ratings_uncalibrated`
+    item is parked (resolved by the scraper as `{"decision":"awaiting_market"}`, fix 4 Dec 2026) and
+    handed over like an open one, once: a dismissed approval is not asked again.
   - The `odds_approval` payload says where the prices came from (`pricing`: `source`, `books`,
     `residual`, or the `fallback` reason: `no_consensus`, `no_totals` or `poor_fit`); the audit
     of `scrape.fixture.repriced` and

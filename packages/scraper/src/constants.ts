@@ -22,6 +22,11 @@ export const CLUSTER_WINDOW_MS = 36 * HOUR_MS;
 export const MATCH_WINDOW_MS = 45 * DAY_MS;
 /** A single source may postpone a kickoff by at most this much, and only later, with no bets. */
 export const SMALL_SHIFT_MS = 2 * HOUR_MS;
+/**
+ * F4e (fix 4 Dec 2026): a start at exactly 00:00 UTC is a date given without a time; with no bets
+ * and betting closed it takes the earliest time its sources give, within this distance of it.
+ */
+export const DATE_ONLY_SHIFT_MAX_MS = 3 * DAY_MS;
 /** An event no source has listed for this long is flagged (never cancelled). */
 export const MISSING_AFTER_MS = 48 * HOUR_MS;
 /**
@@ -75,6 +80,16 @@ export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set(['api
 export const PER_MATCH_BASIS_UPSTREAMS: ReadonlySet<string> = new Set([
   'api-sports',
   'football-data.org',
+]);
+
+/**
+ * Status values that give a match's date without its time (fix 4 Dec 2026), per upstream
+ * (normalised, upstreamKey), for a generic-json source whose config names none
+ * (`fields.status.timeUnknown`): football-data.org's `SCHEDULED` (`TIMED` once the time is fixed)
+ * lists the day at 00:00 UTC. Such a record is skipped: it is no kickoff.
+ */
+export const TIME_UNKNOWN_STATUSES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['football-data.org', ['SCHEDULED']],
 ]);
 
 // --- Source health ----------------------------------------------------------

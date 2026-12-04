@@ -8,6 +8,7 @@ import {
 import type { Logger } from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  closeMonthlyCreditAlarms,
   raiseUnauthorized,
   raiseUnexpectedCost,
   syncBudgetAlarm,
@@ -97,10 +98,33 @@ const statusOf = (overrides: Partial<CreditStatus>): CreditStatus => ({
   remaining: 400,
   spentLast24h: 5,
   lastReadAt: null,
+  period: 'month',
   ...overrides,
 });
 
 describe('credit alarms', () => {
+  it(
+    "close a daily-limited key's budget and projection alarms (fix 4 Dec 2026)",
+    async () => {
+      h = await createHarness({});
+      const r = ref({ creditKey: 'SCRAPER_SECRET_API_FOOTBALL' });
+      await h.ctx.db.transaction(async (t) => {
+        await syncBudgetAlarm(t, r, statusOf({ mode: 'economy', remaining: 90 }));
+        const status = statusOf({ remaining: 100, spentLast24h: 50 });
+        await syncProjectionAlarm(t, r, status, creditProjection(status, r.now));
+      });
+      const open = () =>
+        h.count(
+          `SELECT count(*) AS n FROM scrape_review_items
+            WHERE status = 'open' AND subject_key LIKE 'credits|SCRAPER_SECRET_API_FOOTBALL|%'`,
+        );
+      expect(await open()).toBe(2);
+      await h.ctx.db.transaction((t) => closeMonthlyCreditAlarms(t, r));
+      expect(await open()).toBe(0);
+    },
+    TEST_TIMEOUT,
+  );
+
   it(
     'tell the owner once when the alarm opens, not each time it is refreshed',
     async () => {

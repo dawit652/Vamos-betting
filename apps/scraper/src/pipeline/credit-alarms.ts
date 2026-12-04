@@ -61,7 +61,10 @@ export const creditAlarmSubject = (
   cause: 'budget' | 'projection' | 'unauthorized' | 'unexpected_cost' | 'rate_limit',
 ): string => `credits|${creditKey}|${cause}`;
 
-export const marketStaleSubject = (eventId: string): string => `market_stale|${eventId}`;
+/** The subject of an event's market_stale alarm (4.8). */
+export const MARKET_STALE_SUBJECT_PREFIX = 'market_stale|';
+export const marketStaleSubject = (eventId: string): string =>
+  `${MARKET_STALE_SUBJECT_PREFIX}${eventId}`;
 
 /** The subject of an event's odds_out_of_line alarm (rule O7). */
 export const OUT_OF_LINE_SUBJECT_PREFIX = 'odds_out_of_line|';
@@ -207,6 +210,24 @@ export async function syncRateLimitAlarm(
       limit: reading.limit,
     },
   );
+}
+
+/**
+ * A key with a daily request limit (API-Football) has no monthly credits: its budget and
+ * projection alarms never apply, and one left open from before the fix of 4 Dec 2026 closes. Its
+ * own alarm is rate_limit_low, kept by each run (syncRateLimitAlarm).
+ */
+export async function closeMonthlyCreditAlarms(
+  tx: DbTransaction,
+  ref: { creditKey: string; now: Date },
+): Promise<void> {
+  for (const cause of ['budget', 'projection'] as const) {
+    await closeReviewItemsBySubject(tx, creditAlarmSubject(ref.creditKey, cause), {
+      kinds: ['source_broken'],
+      resolution: 'a daily request limit: the daily limit alarm watches it',
+      now: ref.now,
+    });
+  }
 }
 
 const oneDecimal = (n: number): number => Math.round(n * 10) / 10;

@@ -1,4 +1,6 @@
 import {
+  DATE_ONLY_SHIFT_MAX_MS,
+  DAY_MS,
   FIXTURE_HORIZON_MS,
   KICKOFF_TOLERANCE_MS,
   MATCH_WINDOW_MS,
@@ -123,9 +125,11 @@ export interface FixtureUpdateKickoff {
   readonly to: Date;
   /**
    * F4a: independent upstreams agree; F4b: one source, small later shift, no bets, betting closed
-   * (K4); F4d: sources disagree, the earliest fresh kickoff is earlier (D3, `earliestFreshKickoff`).
+   * (K4); F4d: sources disagree, the earliest fresh kickoff is earlier (D3, `earliestFreshKickoff`);
+   * F4e: a midnight start (a date without a time) takes the earliest time given, no bets, betting
+   * closed.
    */
-  readonly rule: 'F4a' | 'F4b' | 'F4d';
+  readonly rule: 'F4a' | 'F4b' | 'F4d' | 'F4e';
   readonly upstreams: readonly string[];
 }
 
@@ -462,6 +466,20 @@ function decideExisting(
     });
   // A move to an earlier time left undone keeps betting open too long: critical.
   const severity = earliest < startMs ? 'critical' : 'warning';
+  const dateOnly = dateOnlyMove(event, kickoffs, nowMs, policy);
+  if (dateOnly !== null) {
+    return {
+      action: 'update-kickoff',
+      eventId: event.eventId,
+      feedRef: event.feedRef,
+      from: new Date(startMs),
+      to: new Date(dateOnly),
+      rule: 'F4e',
+      upstreams: upstreamsOf(
+        observations.filter((o) => o.obs.kickoff.getTime() === dateOnly).map(voiceOf),
+      ),
+    };
+  }
   if (latest - earliest > KICKOFF_TOLERANCE_MS) return proposal('sources_disagree', severity);
   if (sameAsEvent(earliest)) return { action: 'none', reason: 'unchanged' };
   if (startMs <= nowMs + MIN_LEAD_MS) return proposal('event_about_to_start', severity);
@@ -495,6 +513,35 @@ function decideExisting(
     return update('F4b');
   }
   return proposal('needs_independent_sources', severity);
+}
+
+/**
+ * Rule F4e (fix 4 Dec 2026): a start at exactly 00:00 UTC is a date a source gave without a time
+ * (football-data.org lists a match whose time is not fixed at midnight). Once no source agrees
+ * with the midnight any more (each gives a time), the event takes the earliest time given, from
+ * any number of sources, so betting can only close early. Only with no bets and betting closed
+ * (re-checked under the lock), its competition enabled, the new time within
+ * DATE_ONLY_SHIFT_MAX_MS of the midnight, and both the start and the new time later than now +
+ * MIN_LEAD_MS. A real midnight kickoff (Brazil) has a source agreeing with it, so it never moves
+ * here. Null when the rule does not apply.
+ */
+function dateOnlyMove(
+  event: ExistingEvent,
+  kickoffs: readonly number[],
+  nowMs: number,
+  policy: CompetitionPolicy,
+): number | null {
+  const startMs = event.startTime.getTime();
+  if (startMs % DAY_MS !== 0) return null;
+  if (event.hasBets !== false || event.bettingOpen !== false || policy.enabled !== true)
+    return null;
+  if (startMs <= nowMs + MIN_LEAD_MS) return null;
+  if (kickoffs.length === 0) return null;
+  if (kickoffs.some((ms) => Math.abs(ms - startMs) <= KICKOFF_TOLERANCE_MS)) return null;
+  const target = Math.min(...kickoffs);
+  if (Math.abs(target - startMs) > DATE_ONLY_SHIFT_MAX_MS) return null;
+  if (target <= nowMs + MIN_LEAD_MS) return null;
+  return target;
 }
 
 function voiceOf(o: FixtureObs): { sourceId: string; upstream: string } {

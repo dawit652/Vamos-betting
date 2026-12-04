@@ -122,3 +122,24 @@ exists twice ("Brann" and "SK Brann", "Celje" and "NK SAMPION CELJE", ...): P3.
   among them), which also answers P11 without the log line.
 - **P11:** read the scraper's `auto open run` log line (its `held` counts name the F7b condition that
   failed) and fix that condition, so single-source leagues open by themselves again.
+
+## 6. 4 Dec 2026: the queue read again, and four fixes
+
+The agent key cleared about 250 items (dismissals, names, 33 kickoffs, 27 results, 11 price moves);
+about 120 stayed. What kept coming back, and the fix on the branch:
+
+- **Credit guard (new):** API-Football's 7,500 requests a day were read as a monthly quota, so 1,385
+  a day (more than 7.5% in 24 h) kept its odds in economy all the time and opened a budget note. A
+  daily key is now guarded by today's limit alone (`creditStatus(..., 'day')`), with no budget
+  alarms.
+- **Stale-price notices (P6, part):** `market_stale` closes once the match leaves the re-pricing
+  pass (kickoff near, a result, policy changed), like `odds_out_of_line`.
+- **Ratings items (P5, part):** in a market-priced competition the `ratings_uncalibrated` item is
+  parked (`awaiting-market.ts`): nothing for a person while the match waits for bookmaker prices;
+  the hand-over still asks to open it once O1m holds, and F7b opens it when the kickoff is
+  confirmed. Ratings learned from API-Football's history: follow-up.
+- **Midnight kickoffs (P4, part):** F4e moves a midnight start to the earliest published time (no
+  bets, betting closed), and football-data.org `SCHEDULED` records (time not fixed) are skipped.
+  API-Football's own placeholder (a whole round at 16:00 UTC, status NS) cannot be told from a real
+  time: it can still close betting early (K1, F4d), never late.
+- **Not done yet:** P3 twin events and duplicate teams (merge), P10 old results by fixture id.

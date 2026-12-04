@@ -1029,8 +1029,8 @@ export async function applyKickoff(
     if (current === undefined || current.startTime.getTime() !== decision.from.getTime()) {
       return { moved: false, messages: [] };
     }
-    if (decision.rule === 'F4b') {
-      // K4: the one-source move needs betting closed (it was checked on a snapshot).
+    if (decision.rule === 'F4b' || decision.rule === 'F4e') {
+      // K4 (and F4e): the move needs betting closed and no bets (checked on a snapshot).
       if (locked.bettingOpen !== false) return { moved: false, messages: [] };
       const [bet] = await tx
         .select({ id: betLegs.id })

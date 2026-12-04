@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { TIME_UNKNOWN_STATUSES } from '../constants';
+import { upstreamKey } from '../gates/confirmation';
 import type {
   FetchPlanItem,
   ParseOutcome,
@@ -192,6 +194,12 @@ export const GenericJsonConfigSchema = z
           path: pathSchema,
           map: statusMapSchema,
           default: defaultStatusSchema.optional(),
+          /**
+           * Raw status values that give the date without the time (football-data.org's
+           * `SCHEDULED`): such a record is skipped, it is no kickoff. Default: the upstream's
+           * (TIME_UNKNOWN_STATUSES), else none.
+           */
+          timeUnknown: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
         })
         .optional(),
       score: z
@@ -259,6 +267,15 @@ export function createGenericJsonAdapter(
 ): SourceAdapter {
   const f = config.fields;
   const statusLookup = f.status ? compileStatusMap(f.status.map) : null;
+  // Fix 4 Dec 2026: a date without a time is not a kickoff (a midnight placeholder would create
+  // events at 00:00, close betting on a real time as earlier, K1, or confirm itself, K2).
+  const timeUnknown = new Set(
+    (
+      f.status?.timeUnknown ??
+      TIME_UNKNOWN_STATUSES.get(upstreamKey(descriptor.upstream)) ??
+      []
+    ).map(statusKey),
+  );
   const basisLookup = f.scoreBasis
     ? new Map(Object.entries(f.scoreBasis.map).map(([key, value]) => [statusKey(key), value]))
     : null;
@@ -409,6 +426,8 @@ export function createGenericJsonAdapter(
         let status: SourceStatus | null = null;
         if (f.status && statusLookup?.ok) {
           const v = text(one(rec, f.status.path));
+          // The time is not fixed yet: skipped without an issue, as a normal state of the source.
+          if (v !== null && timeUnknown.has(statusKey(v))) return;
           if (v !== null && v.trim() !== '') {
             status = statusLookup.lookup.get(statusKey(v)) ?? null;
             if (!status) {

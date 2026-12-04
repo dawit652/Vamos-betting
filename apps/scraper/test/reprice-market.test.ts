@@ -24,6 +24,7 @@ import {
   SOURCE_STALE_AFTER_MS,
 } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AWAITING_MARKET_RESOLUTION } from '../src/pipeline/awaiting-market';
 import { openConfirmedEvents } from '../src/pipeline/auto-open';
 import { captureClosePrices } from '../src/pipeline/close-prices';
 import { backedByMarket, priceEvent } from '../src/pipeline/event-pricing';
@@ -129,6 +130,14 @@ const items = (kind: string, status = 'open') =>
   rows<{ subject_key: string; payload: Record<string, unknown> }>(
     `SELECT subject_key, payload FROM scrape_review_items WHERE kind = $1 AND status = $2 ORDER BY created_at`,
     [kind, status],
+  );
+
+/** `ratings_uncalibrated` items parked while a market-priced match waits for prices (fix 4 Dec 2026). */
+const parkedItems = () =>
+  rows<{ subject_key: string }>(
+    `SELECT subject_key FROM scrape_review_items
+      WHERE kind = 'ratings_uncalibrated' AND status = 'resolved' AND resolution = $1`,
+    [AWAITING_MARKET_RESOLUTION],
   );
 
 /** A market source (its own upstream unless told) with an enabled flag and an ok run at `observedAt`. */
@@ -722,6 +731,33 @@ describe('market_stale alarm (docs/theoddsapi-plan 4.8)', () => {
   );
 
   it(
+    'resolves once the match leaves the re-pricing pass at kickoff (fix 4 Dec 2026)',
+    async () => {
+      const { eventId } = await createdEvent();
+      await setPolicy({ pricingSource: 'market' });
+      await addFeed('feed-a');
+      h.at(new Date(KICKOFF.getTime() - 36 * HOUR));
+      await listEvent(eventId, 'feed-a', booksNear(await storedOneXTwo(eventId), 0.93));
+      expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ repriced: 1 });
+      h.at(new Date(KICKOFF.getTime() - 20 * HOUR));
+      await repriceScheduledEvents(h.ctx);
+      await repriceScheduledEvents(h.ctx);
+      expect(await staleItems(eventId)).toEqual([['open', 'market_stale']]);
+
+      // Kickoff is near: nothing will refresh the prices any more, so the notice closes.
+      h.at(new Date(KICKOFF.getTime() - MINUTE));
+      await repriceScheduledEvents(h.ctx);
+      expect(await staleItems(eventId)).toEqual([['resolved', 'market_stale']]);
+      const [row] = await rows<{ resolution: string }>(
+        `SELECT resolution FROM scrape_review_items WHERE subject_key = $1`,
+        [`market_stale|${eventId}`],
+      );
+      expect(row!.resolution).toMatch(/left the re-pricing pass/);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'stays quiet for stale prices more than 24 h before kickoff',
     async () => {
       const { eventId } = await createdEvent();
@@ -940,9 +976,11 @@ describe('uncalibrated teams and the market', () => {
       // Even with auto_open on: re-pricing never opens betting.
       await setPolicy({ pricingSource: 'market', autoOpen: true });
       await addFeed('feed-a');
-      // Without a market, uncalibrated teams change nothing (O1).
+      // Without a market, uncalibrated teams change nothing (O1); the item waits for the market
+      // out of the queue (parked, fix 4 Dec 2026).
       expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ events: 0, calibrated: 0 });
-      expect(await items('ratings_uncalibrated')).toHaveLength(1);
+      expect(await items('ratings_uncalibrated')).toHaveLength(0);
+      expect((await parkedItems()).map((i) => i.subject_key)).toEqual([feedRef]);
 
       await listEvent(eventId, 'feed-a', strongBooksNear(await storedOneXTwo(eventId), 0.95));
       const summary = await repriceScheduledEvents(h.ctx);
@@ -1059,14 +1097,15 @@ describe('uncalibrated teams and the market', () => {
       await listEvent(eventId, 'feed-a', booksNear(stored, 0.95));
       expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ repriced: 1, calibrated: 0 });
       expect((await stamp(eventId))!.ratings_key!.startsWith(MARKET_PRICING_KEY_PREFIX)).toBe(true);
-      expect(await items('ratings_uncalibrated')).toHaveLength(1);
+      expect(await items('ratings_uncalibrated')).toHaveLength(0);
+      expect(await parkedItems()).toHaveLength(1);
       expect(await items('odds_approval')).toHaveLength(0);
 
       const [a, b] = Object.values(booksNear(stored, 0.95));
       h.advance(MINUTE);
       await listEvent(eventId, 'feed-a', { onexbet: a!, betsson: b!, unibet_se: b! });
       await repriceScheduledEvents(h.ctx);
-      expect(await items('ratings_uncalibrated')).toHaveLength(1);
+      expect(await items('odds_approval')).toHaveLength(0);
 
       // A whole pass leaves betting closed; Pinnacle joining backs the prices.
       await runPromotion(h.ctx);
@@ -1118,9 +1157,38 @@ describe('uncalibrated teams and the market', () => {
         observedAt: new Date(h.now().getTime() - MARKET_ODDS_MAX_AGE_MS - HOUR),
       });
       expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ events: 0, calibrated: 0 });
-      expect(await items('ratings_uncalibrated')).toHaveLength(1);
+      expect(await items('odds_approval')).toHaveLength(0);
       await listEvent(eventId, 'feed-a', strongBooksNear(await storedOneXTwo(eventId), 0.95));
       expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ repriced: 1, calibrated: 1 });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'a parked match is asked for once: a dismissed approval is not raised again (fix 4 Dec 2026)',
+    async () => {
+      const { eventId, feedRef } = await createdEvent({ calibrated: false });
+      await setPolicy({ pricingSource: 'market' });
+      await addFeed('feed-a');
+      expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ calibrated: 0 });
+      expect(await items('ratings_uncalibrated')).toHaveLength(0);
+      expect(await parkedItems()).toHaveLength(1);
+
+      await listEvent(eventId, 'feed-a', strongBooksNear(await storedOneXTwo(eventId), 0.95));
+      expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ calibrated: 1 });
+      expect((await items('odds_approval')).map((i) => i.subject_key)).toEqual([feedRef]);
+
+      // A trader dismisses the approval: later passes do not ask again.
+      await h.pool.query(
+        `UPDATE scrape_review_items SET status = 'dismissed', resolved_at = now(), resolved_by = 'staff'
+          WHERE kind = 'odds_approval' AND subject_key = $1 AND status = 'open'`,
+        [feedRef],
+      );
+      h.advance(MINUTE);
+      await listEvent(eventId, 'feed-a', strongBooksNear(await storedOneXTwo(eventId), 0.95));
+      expect(await repriceScheduledEvents(h.ctx)).toMatchObject({ calibrated: 0, failed: 0 });
+      expect(await items('odds_approval')).toHaveLength(0);
+      expect(await bettingOpen()).toBe(false);
     },
     TEST_TIMEOUT,
   );

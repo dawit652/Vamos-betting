@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: server runs `3935a7a9` (no migration, next free 0092). Live via MCP: Swiss
-   5-6 Dec kickoffs confirmed, 2 Swiss games opened, 22 held price moves approved. **Owner next:** on the
-   server `bash infra/scripts/feed-apifootball-setup.sh` (daysBack 3, so API-Football-only kickoffs are
-   fresh). **Next:** open what then passes (12 weekend matches; Europa/Conference 10 Dec once our odds
-   sources read API-Football's new prices); fix the `out_of_tolerance` deadlock; queue (remaining-tasks).
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec pm, first account,
+   `claude/eager-cerf-ox9vkq`: server runs `3935a7a9`; pushed, not deployed: review-queue fixes (API-Football
+   credit guard, stale notices close, ratings items parked, F4e midnight kickoffs; no migration, next free
+   0092). Queue down to about 120 via MCP. **Owner:** deploy; Monza 3-0 and Rayo v Athletic in the back
+   office; Saudi source decision. **Next:** fix 1 twin events / merge teams (own deploy), fix 5 old results
+   by fixture id, the `out_of_tolerance` deadlock (remaining-tasks).
 
 ## Overview
 
