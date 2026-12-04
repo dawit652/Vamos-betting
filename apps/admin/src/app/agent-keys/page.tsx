@@ -10,9 +10,11 @@ import { formatDateTime } from '@/lib/format';
 
 /**
  * Back office → AI agent access (owner, 1 Dec 2026): keys for AI agents such as Claude Code to read
- * live data through MCP. Only the `feed_write` scope (owner, 2 Dec 2026) writes, and only feed
- * review decisions that move no money. Each key sees only its scopes and always expires; it is
- * shown once, then only its first characters. An admin page (staff.manage).
+ * live data through MCP. Three opt-in scopes write, each only with Back office and as the admin
+ * who made the key: `feed_write` (owner, 2 Dec 2026: review decisions that move no money),
+ * `trading_write` (3 and 4 Dec: open betting, approve price moves, take kickoffs), `results_write`
+ * (4 Dec: apply results) and `settings_write` (3 Dec: the feed switches). Each key sees only its scopes and always expires; it is shown once,
+ * then only its first characters. An admin page (staff.manage).
  */
 
 const SCOPES: ReadonlyArray<{ id: AgentKeyScope; label: string; detail: string }> = [
@@ -30,6 +32,31 @@ const SCOPES: ReadonlyArray<{ id: AgentKeyScope; label: string; detail: string }
     detail:
       'dismiss items that move no money, map names, add teams, as you, with your role; never results, prices, kickoffs or money; needs Back office',
   },
+  {
+    id: 'trading_write',
+    label: 'Odds approval and kickoffs (writes)',
+    detail:
+      "opens betting on a waiting match only when its prices are within 3% of the bookmakers and its kickoff is confirmed; approves held price moves; takes a source's new kickoff; as you, with your role; never settles or moves money; needs Back office",
+  },
+  {
+    id: 'results_write',
+    label: 'Results (writes)',
+    detail:
+      'applies the score a result item carries (the scraper checks it again before settling) and dismisses result items, naming the sources it checked; as you, with your role; settling moves money; needs Back office',
+  },
+  {
+    id: 'settings_write',
+    label: 'Feed switches (writes)',
+    detail:
+      "a competition's enabled and auto open, a source on or off, API-Football and Hulusport prices on or off, as you, with your role; never money, payment, limit, tax or bonus settings, results or Narobet switches; needs Back office",
+  },
+];
+
+const WRITE_SCOPES: readonly AgentKeyScope[] = [
+  'feed_write',
+  'trading_write',
+  'results_write',
+  'settings_write',
 ];
 
 const TONE = { active: 'good', expired: 'muted', revoked: 'bad' } as const;
@@ -60,8 +87,9 @@ export default function AgentKeysPage() {
       setError('Tick at least one thing the key may read.');
       return;
     }
-    if (scopes.includes('feed_write') && !scopes.includes('admin')) {
-      setError('"Feed review: decide" needs "Back office" too, to read what it decides.');
+    const writing = SCOPES.find((s) => WRITE_SCOPES.includes(s.id) && scopes.includes(s.id));
+    if (writing !== undefined && !scopes.includes('admin')) {
+      setError(`"${writing.label}" needs "Back office" too, to read what it changes.`);
       return;
     }
     setBusy(true);

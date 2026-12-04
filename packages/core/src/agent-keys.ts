@@ -13,12 +13,46 @@
  *     setting, staff, keys or player data. It needs `admin` too (to read what it decides), is
  *     never given to a key made before it, and acts as the admin who made the key (that admin's
  *     role must allow the decision, now).
+ *   - trading_write (owner, 3 Dec 2026: "the MCP should be able to write or flip switches on the
+ *     admin dashboard"): open betting on a match waiting in Odds approval, only when every check
+ *     of the back office's bulk open passes (prices within 3% of the bookmakers' consensus, ratings
+ *     or market calibration, kickoff far enough) and the kickoff is confirmed as for automatic
+ *     opening (K2). Never closes, re-prices, settles or moves money.
+ *     Also, in the review queue (owner, 4 Dec 2026: "Claude Code approve odds and other fixes"):
+ *     approve a held price move (apply_reprice), take a source's new kickoff (apply_kickoff), and
+ *     dismiss an odds approval, or a kickoff change that would only make the kickoff earlier.
+ *   - results_write (owner, 4 Dec 2026: "fix any issue inside the review queue"): apply the score a
+ *     result item carries (apply_result: the scraper re-checks it before settling) and dismiss
+ *     result items. The agent names its evidence (the sources it checked) in each decision.
+ *   - settings_write (3 Dec 2026): the feed switches only: a competition's enabled and auto open, a
+ *     source on or off, API-Football's and Hulusport's prices on or off. Never a money, payment,
+ *     limit, tax or bonus setting, results switches, Narobet's switches, staff, keys or players.
+ * Every writing scope needs `admin`, is never given to an existing key, acts as the admin who made
+ * the key (that admin's role must allow the change, now), writes nothing without `confirm: true`,
+ * and is audited with the key's name.
  * A key is shown once when made; only its SHA-256 is stored. It always expires.
  */
-export const AGENT_SCOPES = ['site', 'shop', 'admin', 'feed_write'] as const;
+export const AGENT_SCOPES = [
+  'site',
+  'shop',
+  'admin',
+  'feed_write',
+  'trading_write',
+  'results_write',
+  'settings_write',
+] as const;
 export type AgentScope = (typeof AGENT_SCOPES)[number];
-/** The scopes that write (anything else only reads). */
-export const AGENT_WRITE_SCOPES: readonly AgentScope[] = ['feed_write'];
+/** The scopes that write (anything else only reads); each needs `admin` too. */
+export const AGENT_WRITE_SCOPES: readonly AgentScope[] = [
+  'feed_write',
+  'trading_write',
+  'results_write',
+  'settings_write',
+];
+
+export function isAgentWriteScope(scope: AgentScope): boolean {
+  return AGENT_WRITE_SCOPES.includes(scope);
+}
 
 export const AGENT_KEY_PREFIX = 'nhb_agent_';
 /** 32 random bytes: 43 base64url characters after the prefix. */
@@ -36,12 +70,12 @@ export function isAgentScope(value: unknown): value is AgentScope {
 }
 
 /**
- * Scopes in their fixed order without repeats; null when one is unknown, none is given, or
- * `feed_write` comes without `admin`.
+ * Scopes in their fixed order without repeats; null when one is unknown, none is given, or a
+ * writing scope comes without `admin`.
  */
 export function normalizeAgentScopes(scopes: readonly string[]): AgentScope[] | null {
   if (scopes.length === 0 || !scopes.every(isAgentScope)) return null;
-  if (scopes.includes('feed_write') && !scopes.includes('admin')) return null;
+  if (scopes.some(isAgentWriteScope) && !scopes.includes('admin')) return null;
   return AGENT_SCOPES.filter((scope) => scopes.includes(scope));
 }
 

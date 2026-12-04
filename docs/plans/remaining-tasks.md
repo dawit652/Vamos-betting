@@ -20,10 +20,12 @@ server runs `b85ea0b4`). All checks pass, including the e2e of the changed flows
   remove the line (the default is now 5).
 - **One admin alone** (owner's choice): the admin who records an agent top-up may approve it, and
   the admin who approves a withdrawal may claim and pay its manual payout. Migration 0089.
-- **MCP:** `admin_feed_review` and `admin_feed_review_item` read the whole review queue; the opt-in
-  scope `feed_write` (migration 0090, next free 0091) lets a new key dismiss items that move no
-  money, map names and add teams, as a dry run unless confirmed, audited, 60 an hour.
-  docs/deployment.md, "Letting Claude fix review items".
+- **MCP:** `admin_feed_review` and `admin_feed_review_item` read the whole review queue. Opt-in
+  writing scopes (migrations 0090 and 0091, next free 0092): `feed_write` (names, teams, items that
+  move no money), `trading_write` (open betting with the bulk open's checks plus K2, approve price
+  moves, take kickoffs), `results_write` (apply results, with evidence), `settings_write` (feed
+  switches); dry run unless confirmed, audited, 300 writes an hour. docs/deployment.md, "Letting
+  Claude fix the review queue".
 - **Shop:** each ticket, receipt, payout slip and shift report prints on one page as long as itself,
   with no margins (no browser "Nahubet" header or footer, no empty paper); the Amharic name ናሁቤት is
   bold and large; the Dashboard shows counts, the in and out breakdown, Profit or Loss and

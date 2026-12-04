@@ -130,8 +130,10 @@ describe('AI agent keys', () => {
       [{ name: 'x'.repeat(61) }, 'invalid_name'],
       [{ scopes: [] }, 'invalid_scopes'],
       [{ scopes: ['site', 'write'] }, 'invalid_scopes'],
-      // The one writing scope reads what it decides through admin (owner, 2 Dec 2026).
+      // A writing scope reads what it changes through admin (owner, 2 and 3 Dec 2026).
       [{ scopes: ['site', 'feed_write'] }, 'invalid_scopes'],
+      [{ scopes: ['site', 'trading_write'] }, 'invalid_scopes'],
+      [{ scopes: ['shop', 'settings_write'] }, 'invalid_scopes'],
       [{ days: 0 }, 'invalid_expiry'],
       [{ days: 366 }, 'invalid_expiry'],
     ] as const) {
@@ -163,5 +165,23 @@ describe('AI agent keys', () => {
         .set({ scopes: ['feed_write'] })
         .where(eq(agentKeys.id, agentKey.id)),
     ).rejects.toThrow();
+  });
+
+  it('takes trading_write and settings_write only with admin (owner, 3 Dec 2026)', async () => {
+    const { agentKey } = await handle.db.transaction((tx) =>
+      createAgentKey(tx, {
+        name: 'Claude trading',
+        scopes: ['settings_write', 'trading_write', 'admin'],
+        days: 30,
+        adminId,
+        now: NOW,
+      }),
+    );
+    expect(agentKey.scopes).toEqual(['admin', 'trading_write', 'settings_write']);
+    for (const scopes of [['trading_write'], ['site', 'settings_write'], ['admin', 'write']]) {
+      await expect(
+        handle.db.update(agentKeys).set({ scopes }).where(eq(agentKeys.id, agentKey.id)),
+      ).rejects.toThrow();
+    }
   });
 });

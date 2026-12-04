@@ -755,11 +755,10 @@ amount in it. The scraper reads the subscription's end date from API-Football's 
 ## AI agent access: the MCP server (owner, 1 Dec 2026)
 
 AI agents such as Claude Code read live data through MCP (the Model Context Protocol) at
-`https://api.nahubet.com/agent/mcp`. The endpoint reads: no tool places a bet, moves money or
-changes a setting, and none returns a player's personal data or an agent owner's contact details.
-Money comes back in birr, odds as decimals, and the boards are named mr-x and mr-z. The one tool
-that writes (owner, 2 Dec 2026) needs its own scope and decides only feed review items that move no
-money (see "Letting Claude fix review items" below).
+`https://api.nahubet.com/agent/mcp`. No tool places a bet or pays money, and none returns a
+player's personal data or an agent owner's contact details. Money comes back in birr, odds as
+decimals, and the boards are named mr-x and mr-z. The tools that write (owner, 2 to 4 Dec 2026) each
+need their own scope, ticked when the key is made (see "Letting Claude fix the review queue" below).
 
 **1. Make a key.** Back office → **AI agent access** (admins only):
 
@@ -769,8 +768,8 @@ money (see "Letting Claude fix review items" below).
   - **Shops:** agents, shops, top-up balances and sales dashboards.
   - **Back office:** owner reports from the ledger, the dashboard, service health, the feed and
     its review queue, liabilities and money waiting.
-  - **Feed review: decide (writes):** off unless ticked, and only together with Back office. See
-    below.
+  - Four writing scopes, each off unless ticked and only together with Back office (below):
+    **Feed review: decide**, **Odds approval and kickoffs**, **Results** and **Feed switches**.
 - The key is shown once; copy it then. The list afterwards shows only its first characters and
   when it was last used.
 - **Revoke** stops a key at once. Every made or revoked key is in the audit log.
@@ -796,28 +795,47 @@ curl -s https://api.nahubet.com/agent/mcp -H 'content-type: application/json' -H
 
 **The tools:**
 
-| Scope      | Tools                                                                                                                                                                                                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| any key    | `about` (time now in UTC and Addis Ababa, mode, the key's scopes)                                                                                                                                                                                                       |
-| site       | `site_list_matches`, `site_get_match`, `site_search`                                                                                                                                                                                                                    |
-| shop       | `shop_list_agents`, `shop_dashboard`                                                                                                                                                                                                                                    |
-| admin      | `admin_dashboard`, `admin_owner_report`, `admin_service_health`, `admin_feed_health`, `admin_liabilities`, `admin_money_waiting`, `admin_feed_review` (the review queue, every field, by kind and status, paged), `admin_feed_review_item` (one item with its evidence) |
-| feed_write | `admin_feed_review_resolve` (the only writing tool; below)                                                                                                                                                                                                              |
+| Scope          | Tools                                                                                                                                                                                                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| any key        | `about` (time now in UTC and Addis Ababa, mode, the key's scopes)                                                                                                                                                                                                                                  |
+| site           | `site_list_matches`, `site_get_match`, `site_search`                                                                                                                                                                                                                                               |
+| shop           | `shop_list_agents`, `shop_dashboard`                                                                                                                                                                                                                                                               |
+| admin          | `admin_dashboard`, `admin_owner_report`, `admin_service_health`, `admin_feed_health`, `admin_liabilities`, `admin_money_waiting`, `admin_feed_review` (the review queue, every field, by kind and status, paged), `admin_feed_review_item` (one item with its evidence), `admin_feed_competitions` |
+| feed_write     | `admin_feed_review_resolve`, `admin_feed_review_resolve_many` (names, teams, items that move no money)                                                                                                                                                                                             |
+| trading_write  | `admin_betting_open`; the two review tools for price moves, kickoffs and odds approvals                                                                                                                                                                                                            |
+| results_write  | the two review tools for results                                                                                                                                                                                                                                                                   |
+| settings_write | `admin_switch_set`                                                                                                                                                                                                                                                                                 |
 
-**Letting Claude fix review items (owner, 2 Dec 2026).** Make a new key with **Back office** and
-**Feed review: decide** ticked (an existing key never gets it), and put it in Claude Code as in steps
-2 and 3. Then `admin_feed_review_resolve` can:
+**Letting Claude fix the review queue (owner, 2 to 4 Dec 2026: "Claude Code approve odds and other
+fixes").** Make a new key with **Back office** and the writing boxes you want ticked (an existing key
+never gets them), and put it in Claude Code as in steps 2 and 3. Then:
 
-- dismiss, with a note saying why, an item that moves no money: unknown team or competition,
-  fixture conflict or missing, ratings uncalibrated, source broken or stale;
-- map an unknown team or competition name to an existing one;
-- add an unknown team as a new club (it opens nothing: its matches wait for ratings).
+- **Feed review: decide** (`feed_write`): map an unknown team or competition name to an existing one,
+  add an unknown team as a new club (it opens nothing: its matches wait for ratings), and dismiss,
+  with a note, an item that moves no money (unknown team or competition, fixture conflict or
+  missing, ratings uncalibrated, source broken or stale).
+- **Odds approval and kickoffs** (`trading_write`): `admin_betting_open` opens betting on matches
+  waiting in Odds approval (up to 50 a call) only when everything the back office's bulk open checks
+  passes (every 1X2 price within 3% of the bookmakers' consensus, ratings or market calibration,
+  kickoff far enough away) and the kickoff is confirmed as for automatic opening (two sources, one
+  source unchanged for 24 hours, or a person), with no open kickoff question and no earlier change of
+  the match's betting by a person. The review tools also approve a held price move, take a source's
+  new kickoff, and dismiss an odds approval or a kickoff change that would only make the kickoff
+  later (keeping the earlier kickoff closes betting in time; the other way stays with people).
+- **Results** (`results_write`): apply the score a result item carries (the scraper checks it again
+  before settling) and dismiss result, score basis, overdue, correction and cancellation items.
+- **Feed switches** (`settings_write`): `admin_switch_set` turns a competition's **enabled** or **auto
+  open**, a source, API-Football's prices or mr-x's prices on or off. Turning on needs the admin's
+  `settings.edit` (a source: `trading.status`); turning off is the trader's kill switch. Never auto
+  results, the score basis, pricing sources, Narobet's switches, or money, payment, limit, tax or
+  bonus settings.
 
-Results, prices, kickoffs and cancellations stay with people in the back office. Each decision is
-taken as the admin who made the key, with that admin's role at that moment (a support key decides
-nothing), is a dry run unless the call says `confirm: true`, is stored on the item with the key's
-name and written to the audit log, and a key takes at most 60 decisions an hour. Revoking the key
-stops it at once.
+A price move, a kickoff or a result needs `evidence`: the reliable sources Claude checked
+(API-Football, the competition's official site, major sports media) and what they say; it is stored
+on the item. Every write is taken as the admin who made the key, with that admin's role at that
+moment (a support key decides nothing), goes through the same server checks as the back office, is
+a dry run unless the call says `confirm: true`, is written to the audit log with the key's name, and
+a key makes at most 300 writes an hour. Revoking the key stops it at once.
 
 **Limits and safety:**
 
@@ -827,7 +845,8 @@ stops it at once.
   bot checks for `api.nahubet.com/agent/*`.
 - Each tool call is logged with the key's id, never the key itself.
 - The code is in `apps/api/src/modules/agent/` (protocol, tools and output cleaning), and the
-  keys in `packages/db/src/platform/agent-keys.ts`, migrations 0088 and 0090 (`feed_write`).
+  keys in `packages/db/src/platform/agent-keys.ts`, migrations 0088, 0090 (`feed_write`) and 0091
+  (`trading_write`, `results_write`, `settings_write`).
 
 ## Competition logos and Top leagues (owner's choice, 16 Nov 2026)
 

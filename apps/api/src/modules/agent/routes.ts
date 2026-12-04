@@ -9,9 +9,9 @@ import { handleMcpBody, MCP_PROTOCOL_VERSIONS } from './mcp';
  * Streamable HTTP transport without sessions or streams (every answer is one JSON body). A caller
  * shows an AI agent key made in Back office → AI agent access: `Authorization: Bearer nhb_agent_…`.
  * Browsers are refused (any Origin header): the endpoint is for programs only. Every tool only
- * reads, except the feed review decision of a `feed_write` key (tools.ts: dry run unless
- * confirmed, audited, 60 an hour). GET and DELETE answer 405, as the transport allows for a server
- * with no event stream.
+ * reads, except the writing tools of the opt-in scopes feed_write, trading_write, results_write
+ * and settings_write (tools.ts: dry run unless confirmed, audited, 300 writes an hour). GET and DELETE
+ * answer 405, as the transport allows for a server with no event stream.
  */
 export const AGENT_MCP_PATH = '/agent/mcp';
 /** Calls per minute per key. */

@@ -995,79 +995,9 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
       const messages: LiveMessage[] = [];
       for (const itemId of input.itemIds) {
         try {
-          const closed = await inTx(deps, async (tx) => {
-            const id = parseUuid(itemId, 'Review item');
-            const item = await getReviewItem(tx, id);
-            if (item === null) throw notFound('Review item');
-            if (item.kind !== 'odds_approval' || isRepriceItem(item)) {
-              throw unprocessable(
-                'decision_not_allowed',
-                `The decision open_betting does not apply to this ${item.kind} item`,
-                { decision: 'open_betting', kind: item.kind, subjectKey: item.subjectKey },
-              );
-            }
-            if (item.status !== 'open') {
-              throw conflict('review_closed', `The review item is already ${item.status}`, {
-                id,
-                status: item.status,
-              });
-            }
-            const opened = await openBettingDecision(
-              tx,
-              item,
-              actor,
-              now,
-              deps.config.scraper.minRatingMatches,
-              async (eventId) => {
-                const check = await openTolerance(tx, eventId, now);
-                if (check.reason === 'no_consensus') {
-                  throw unprocessable(
-                    'no_consensus',
-                    'There is no fresh bookmaker consensus to compare the prices with',
-                  );
-                }
-                if (!check.ok) {
-                  throw unprocessable(
-                    'out_of_tolerance',
-                    check.reason === 'no_prices'
-                      ? 'The event has no complete 1X2 prices to compare'
-                      : `A 1X2 price is more than ${OPEN_TOLERANCE_BPS / 100}% away from the consensus`,
-                    {
-                      toleranceBps: OPEN_TOLERANCE_BPS,
-                      marginBps: OPEN_MARGIN_BPS,
-                      selections: check.selections.map((s) => ({ ...s })),
-                    },
-                  );
-                }
-              },
-            );
-            const resolution = { ...opened.resolution, batch: true };
-            await writeAudit(tx, {
-              actorType: 'admin',
-              actorId: actor.adminId,
-              action: 'scrape.review.open_batch',
-              targetType: 'event',
-              targetId: String(opened.resolution.eventId),
-              metadata: {
-                reviewItemId: id,
-                batch: true,
-                toleranceBps: OPEN_TOLERANCE_BPS,
-                marginBps: OPEN_MARGIN_BPS,
-              },
-              ip: actor.ip ?? null,
-            });
-            const resolved = await resolveReviewItem(tx, id, {
-              status: 'resolved',
-              resolution: JSON.stringify(resolution),
-              actor,
-              now,
-            });
-            return { resolved, messages: opened.messages };
-          }).catch((error: unknown) => {
-            throw contractError(error);
-          });
+          const closed = await openItemWithinTolerance(deps, { itemId, actor, now });
           messages.push(...closed.messages);
-          results.push({ itemId, ok: true, item: reviewView(closed.resolved) });
+          results.push({ itemId, ok: true, item: reviewView(closed.item) });
         } catch (error) {
           if (error instanceof DomainError) {
             results.push({
@@ -1562,6 +1492,124 @@ export async function reviewDetailView(deps: AppDeps, id: string) {
   };
 }
 
+/** Thrown inside a dry run's transaction to roll it back; carries what would have been returned. */
+class DryRunRollback extends Error {
+  constructor(readonly value: { item: ScrapeReviewItem; eventId: string }) {
+    super('dry run');
+  }
+}
+
+/**
+ * One item of the bulk open (plan A-4) in its own transaction: an open, non-re-price odds_approval
+ * item, then exactly the single decision (openBettingDecision: event scheduled and unresulted,
+ * kickoff far enough, betting not open, O1 and O2 again) with the tolerance test computed from the
+ * fresh consensus (openTolerance: every 1X2 price within OPEN_TOLERANCE_BPS of the no-vig
+ * consensus after our margin; `no_consensus` when there is none), audited as
+ * scrape.review.open_batch and resolved with `batch: true`. Shared by POST
+ * /admin/feed/review/open-batch and the agent MCP's admin_betting_open tool, which adds its own
+ * checks under the event lock (`extraCheck`, after the tolerance; what it returns goes into the
+ * audit) and names its key (`agent`). With `dryRun` everything runs and is then rolled back: the
+ * result says what would have happened, nothing is written and no live message is due.
+ * Throws a DomainError (contract shaped) to refuse.
+ */
+export async function openItemWithinTolerance(
+  deps: AppDeps,
+  input: {
+    itemId: string;
+    actor: StaffActor;
+    now: Date;
+    agent?: { keyId: string; name: string };
+    extraCheck?: (tx: DbTransaction, eventId: string) => Promise<Record<string, unknown>>;
+    dryRun?: boolean;
+  },
+): Promise<{ item: ScrapeReviewItem; eventId: string; messages: LiveMessage[] }> {
+  const { itemId, actor, now, agent } = input;
+  const work = inTx(deps, async (tx) => {
+    const id = parseUuid(itemId, 'Review item');
+    const item = await getReviewItem(tx, id);
+    if (item === null) throw notFound('Review item');
+    if (item.kind !== 'odds_approval' || isRepriceItem(item)) {
+      throw unprocessable(
+        'decision_not_allowed',
+        `The decision open_betting does not apply to this ${item.kind} item`,
+        { decision: 'open_betting', kind: item.kind, subjectKey: item.subjectKey },
+      );
+    }
+    if (item.status !== 'open') {
+      throw conflict('review_closed', `The review item is already ${item.status}`, {
+        id,
+        status: item.status,
+      });
+    }
+    let checked: Record<string, unknown> = {};
+    const opened = await openBettingDecision(
+      tx,
+      item,
+      actor,
+      now,
+      deps.config.scraper.minRatingMatches,
+      async (eventId) => {
+        const check = await openTolerance(tx, eventId, now);
+        if (check.reason === 'no_consensus') {
+          throw unprocessable(
+            'no_consensus',
+            'There is no fresh bookmaker consensus to compare the prices with',
+          );
+        }
+        if (!check.ok) {
+          throw unprocessable(
+            'out_of_tolerance',
+            check.reason === 'no_prices'
+              ? 'The event has no complete 1X2 prices to compare'
+              : `A 1X2 price is more than ${OPEN_TOLERANCE_BPS / 100}% away from the consensus`,
+            {
+              toleranceBps: OPEN_TOLERANCE_BPS,
+              marginBps: OPEN_MARGIN_BPS,
+              selections: check.selections.map((s) => ({ ...s })),
+            },
+          );
+        }
+        if (input.extraCheck !== undefined) checked = await input.extraCheck(tx, eventId);
+      },
+    );
+    const via =
+      agent === undefined
+        ? {}
+        : { via: 'agent', agentKeyId: agent.keyId, agentKeyName: agent.name };
+    const resolution = { ...opened.resolution, batch: true, ...via };
+    const eventId = String(opened.resolution.eventId);
+    await writeAudit(tx, {
+      actorType: 'admin',
+      actorId: actor.adminId,
+      action: 'scrape.review.open_batch',
+      targetType: 'event',
+      targetId: eventId,
+      metadata: {
+        reviewItemId: id,
+        batch: true,
+        toleranceBps: OPEN_TOLERANCE_BPS,
+        marginBps: OPEN_MARGIN_BPS,
+        ...checked,
+        ...via,
+      },
+      ip: actor.ip ?? null,
+    });
+    const resolved = await resolveReviewItem(tx, id, {
+      status: 'resolved',
+      resolution: JSON.stringify(resolution),
+      actor,
+      now,
+    });
+    const result = { item: resolved, eventId, messages: opened.messages };
+    if (input.dryRun === true) throw new DryRunRollback(result);
+    return result;
+  });
+  return work.catch((error: unknown) => {
+    if (error instanceof DryRunRollback) return { ...error.value, messages: [] };
+    throw contractError(error);
+  });
+}
+
 /**
  * Resolves a review item in one transaction (the decision checked against the item's kind and
  * state, applied, the item closed and audited), shared by POST /admin/feed/review/:id/resolve and
@@ -1575,8 +1623,11 @@ export async function resolveReviewInTx(
     input: ResolveReviewRequest;
     actor: StaffActor;
     now: Date;
-    /** An AI agent key acting for `actor` (the admin who made it): named in the item and audit. */
-    agent?: { keyId: string; name: string };
+    /**
+     * An AI agent key acting for `actor` (the admin who made it): named in the item and audit,
+     * with the sources it checked (`evidence`) when it gave them.
+     */
+    agent?: { keyId: string; name: string; evidence?: string };
   },
 ): Promise<{ item: ScrapeReviewItem; messages: LiveMessage[] }> {
   const { id, input, actor, now, agent } = input0;
@@ -1854,6 +1905,7 @@ export async function resolveReviewInTx(
         via: 'agent',
         agentKeyId: agent.keyId,
         agentKeyName: agent.name,
+        ...(agent.evidence === undefined ? {} : { agentEvidence: agent.evidence }),
       };
     }
     const closed = await resolveReviewItem(tx, id, {

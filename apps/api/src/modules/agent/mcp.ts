@@ -8,8 +8,8 @@ import { ToolError, toolListing, toolsFor } from './tools';
 /**
  * The Model Context Protocol over JSON-RPC 2.0 (Streamable HTTP, stateless, JSON answers only;
  * owner, 1 Dec 2026: "MCP is better"). Methods: initialize, ping, tools/list, tools/call; client
- * notifications are taken and answered with nothing. Every tool only reads, except the feed review
- * decision of a `feed_write` key (tools.ts).
+ * notifications are taken and answered with nothing. Every tool only reads, except the writing
+ * tools of the opt-in scopes feed_write, trading_write, results_write and settings_write (tools.ts).
  */
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -27,7 +27,7 @@ export const RPC_ERRORS = {
 } as const;
 
 const INSTRUCTIONS = [
-  "Nahubet's live data. Nothing here places bets, moves money or changes settings: every tool reads, except admin_feed_review_resolve (keys with the feed_write scope), which decides feed review items that move no money, as the admin who made the key, and writes only with confirm: true (otherwise it is a dry run).",
+  "Nahubet's live data. Nothing here places bets or pays money: every tool reads, except the writing tools of keys with an opt-in scope: admin_feed_review_resolve and admin_feed_review_resolve_many decide feed review items (feed_write: names, teams, items that move no money; trading_write: price moves, kickoffs, odds approvals; results_write: results), admin_betting_open (trading_write) opens betting on matches waiting in Odds approval when every check passes, admin_switch_set (settings_write) flips a feed switch. They act as the admin who made the key and write only with confirm: true (otherwise a dry run says what would happen). Before a decision that changes a price, a kickoff or a result, check reliable sources (API-Football, the competition's official site, major sports media) and name them in evidence.",
   'Money is Ethiopian birr (ETB) as decimal strings; odds are decimal.',
   'Times are UTC (ISO 8601); fields ending in Addis are Addis Ababa time (UTC+3), where each business day runs midnight to midnight.',
   "No player's personal data is returned. The odds boards are called mr-x and mr-z.",

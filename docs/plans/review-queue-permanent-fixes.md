@@ -68,8 +68,8 @@ Rules: `docs/scraper.md` (cadence, F5, R5, R5a, R6, R6a, R12, O7).
    and Saudi clubs (Al-Hilal, Al-Ahli, Al-Qadsiah, ...). Several are the same club twice
    ("Mirandes" and "CD Mirandés", "Ponferradina" and "SD Ponferradina"): map both to one team.
 3. Trading: confirm Monza 3-0 Fiorentina (half time 1-0).
-4. Optional: create an agent key with "Feed review: decide" (scope `feed_write`) so Claude can map
-   names and dismiss the stale items itself (never results, prices or money).
+4. Optional: create an agent key with Back office and the writing boxes (docs/deployment.md, "Letting
+   Claude fix the review queue") so Claude maps names, approves odds and applies checked results.
 5. After the deploy, dismiss what stays from 25 to 29 November with a score basis "unknown": those
    matches are older than the 3-day look-back, carry no bets, and are not read again.
 
@@ -117,6 +117,8 @@ so the cause is probably the same: the kickoff of a single-source match is never
 exists twice ("Brann" and "SK Brann", "Celje" and "NK SAMPION CELJE", ...): P3.
 
 - **Now (owner):** Review queue → Odds approval → open betting on each match (confirm the kickoff
-  when asked).
+  when asked). Or, after the deploy, make a key with **Odds approval and kickoffs**: Claude's
+  `admin_betting_open` dry run names, per match, the check that holds it (the kickoff's K2 reasons
+  among them), which also answers P11 without the log line.
 - **P11:** read the scraper's `auto open run` log line (its `held` counts name the F7b condition that
   failed) and fix that condition, so single-source leagues open by themselves again.

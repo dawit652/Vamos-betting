@@ -6,10 +6,23 @@ import {
   KICKOFF_TOLERANCE_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_LEAD_MS,
+  MIN_MATCH_DURATION_MS,
+  SOURCE_STALE_AFTER_MS,
 } from '../constants';
 import type { ExistingEvent, FixtureObservation, ResultObservation } from '../types';
 import { countIndependent } from './confirmation';
 import { instant, isoOrNull, requireNow } from './internal';
+
+/**
+ * The options of the database's kickoff evidence read (`loadKickoffEvidence`) that K2 assumes:
+ * one definition for the scraper's automatic opening (F7b) and the agent MCP's opening.
+ */
+export const kickoffEvidenceOptions = (now: Date) => ({
+  now,
+  minMatchDurationMs: MIN_MATCH_DURATION_MS,
+  staleAfterMs: SOURCE_STALE_AFTER_MS,
+  evidenceWindowMs: KICKOFF_EVIDENCE_WINDOW_MS,
+});
 
 /**
  * Kickoff safety, the pure part (rules K1 to K6, docs/scraper.md 6.1a;

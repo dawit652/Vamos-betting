@@ -33,7 +33,7 @@ export const agentKeys = pgTable(
     check('agent_keys_hash_hex', sql`${t.keyHash} ~ '^[0-9a-f]{64}$'`),
     check(
       'agent_keys_scopes',
-      sql`cardinality(${t.scopes}) > 0 AND ${t.scopes} <@ ARRAY['site', 'shop', 'admin', 'feed_write']::text[] AND (NOT ('feed_write' = ANY(${t.scopes})) OR 'admin' = ANY(${t.scopes}))`,
+      sql`cardinality(${t.scopes}) > 0 AND ${t.scopes} <@ ARRAY['site', 'shop', 'admin', 'feed_write', 'trading_write', 'results_write', 'settings_write']::text[] AND (NOT (${t.scopes} && ARRAY['feed_write', 'trading_write', 'results_write', 'settings_write']::text[]) OR 'admin' = ANY(${t.scopes}))`,
     ),
     check('agent_keys_name', sql`length(${t.name}) BETWEEN 1 AND 60`),
     check('agent_keys_expiry', sql`${t.expiresAt} > ${t.createdAt}`),

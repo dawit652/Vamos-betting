@@ -8,7 +8,22 @@ import { IsoDateTime } from './common';
  *   POST /admin/agent-keys               (staff.manage) → the key, shown once
  *   POST /admin/agent-keys/:id/revoke    (staff.manage)
  */
-export const AGENT_KEY_SCOPES = ['site', 'shop', 'admin', 'feed_write'] as const;
+export const AGENT_KEY_SCOPES = [
+  'site',
+  'shop',
+  'admin',
+  'feed_write',
+  'trading_write',
+  'results_write',
+  'settings_write',
+] as const;
+/** The scopes that write; each needs `admin` too (core AGENT_WRITE_SCOPES). */
+export const AGENT_KEY_WRITE_SCOPES = [
+  'feed_write',
+  'trading_write',
+  'results_write',
+  'settings_write',
+] as const;
 export const AgentKeyScopeSchema = z.enum(AGENT_KEY_SCOPES);
 export type AgentKeyScope = z.infer<typeof AgentKeyScopeSchema>;
 
@@ -40,10 +55,13 @@ export const CreateAgentKeyRequest = z.strictObject({
     .array(AgentKeyScopeSchema)
     .min(1)
     .max(AGENT_KEY_SCOPES.length)
-    // The one writing scope reads what it decides through `admin` (core normalizeAgentScopes).
-    .refine((scopes) => !scopes.includes('feed_write') || scopes.includes('admin'), {
-      message: 'feed_write needs admin too',
-    }),
+    // A writing scope reads what it changes through `admin` (core normalizeAgentScopes).
+    .refine(
+      (scopes) =>
+        scopes.includes('admin') ||
+        !scopes.some((scope) => (AGENT_KEY_WRITE_SCOPES as readonly string[]).includes(scope)),
+      { message: 'a writing scope needs admin too' },
+    ),
   days: z.number().int().min(1).max(365).default(90),
 });
 export type CreateAgentKeyRequest = z.infer<typeof CreateAgentKeyRequest>;

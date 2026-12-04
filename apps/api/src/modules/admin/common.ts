@@ -6,7 +6,12 @@ import {
   type DbTransaction,
   type LiveMessage,
 } from '@vamos/db';
-import type { FastifyInstance, onRouteHookHandler, preHandlerAsyncHookHandler } from 'fastify';
+import type {
+  FastifyBaseLogger,
+  FastifyInstance,
+  onRouteHookHandler,
+  preHandlerAsyncHookHandler,
+} from 'fastify';
 import { z } from 'zod';
 import type { AppDeps } from '../../deps';
 import { notFound } from '../../lib/errors';
@@ -103,17 +108,26 @@ export async function publishLive(
   app: FastifyInstance,
   messages: readonly LiveMessage[],
 ): Promise<void> {
+  await publishLiveWith(app.deps, app.log, messages);
+}
+
+/** publishLive for callers without the app (the agent MCP's writing tools). */
+export async function publishLiveWith(
+  deps: AppDeps,
+  log: Pick<FastifyBaseLogger, 'warn'>,
+  messages: readonly LiveMessage[],
+): Promise<void> {
   if (messages.length === 0) return;
-  const channel = app.deps.liveChannel ?? LIVE_CHANNEL;
+  const channel = deps.liveChannel ?? LIVE_CHANNEL;
   try {
-    const pipeline = app.deps.redis.pipeline();
+    const pipeline = deps.redis.pipeline();
     for (const message of messages) pipeline.publish(channel, JSON.stringify(message));
     const results = await pipeline.exec();
     for (const [error] of results ?? []) {
       if (error) throw error;
     }
   } catch (error) {
-    app.log.warn({ err: error, count: messages.length }, 'publishing live deltas failed');
+    log.warn({ err: error, count: messages.length }, 'publishing live deltas failed');
   }
 }
 

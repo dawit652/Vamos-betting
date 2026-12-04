@@ -160,7 +160,7 @@ describe('the MCP protocol', () => {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'nahubet' },
     });
-    expect(result.instructions).toContain('every tool reads, except admin_feed_review_resolve');
+    expect(result.instructions).toContain('every tool reads, except the writing tools');
     const older = await mcp(fullKey, {
       jsonrpc: '2.0',
       id: 2,
@@ -196,6 +196,7 @@ describe('the MCP protocol', () => {
       'admin_money_waiting',
       'admin_feed_review',
       'admin_feed_review_item',
+      'admin_feed_competitions',
     ]);
     for (const t of tools) {
       expect(t.inputSchema.type, t.name).toBe('object');
@@ -595,7 +596,7 @@ describe('the feed review queue: read with admin, decide with feed_write (owner,
     });
   });
 
-  it('never decides results, prices or kickoffs, a decision a kind does not take, or a closed item', async () => {
+  it('a feed_write key decides no results, prices or kickoffs, no decision a kind does not take, no closed item', async () => {
     const result = await call(writeKey, 'admin_feed_review_resolve', {
       id: ids.result,
       decision: 'dismiss',
@@ -603,14 +604,22 @@ describe('the feed review queue: read with admin, decide with feed_write (owner,
       confirm: true,
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toMatch(/decided by a person/);
-    const applyResult = await call(writeKey, 'admin_feed_review_resolve', {
+    expect(result.content[0]!.text).toMatch(/needs the results_write scope/);
+    const noEvidence = await call(writeKey, 'admin_feed_review_resolve', {
       id: ids.result,
       decision: 'apply_result',
       confirm: true,
     });
+    expect(noEvidence.isError).toBe(true);
+    expect(noEvidence.content[0]!.text).toMatch(/evidence/);
+    const applyResult = await call(writeKey, 'admin_feed_review_resolve', {
+      id: ids.result,
+      decision: 'apply_result',
+      evidence: 'API-Football fixture 1: FT 1-0',
+      confirm: true,
+    });
     expect(applyResult.isError).toBe(true);
-    expect(applyResult.content[0]!.text).toMatch(/Invalid arguments/);
+    expect(applyResult.content[0]!.text).toMatch(/needs the results_write scope/);
     const wrongKind = await call(writeKey, 'admin_feed_review_resolve', {
       id: ids.missing,
       decision: 'map_alias',

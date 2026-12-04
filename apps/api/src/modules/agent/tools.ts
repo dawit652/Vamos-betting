@@ -4,12 +4,15 @@ import {
   FEED_RESOLVE_DECISION_KINDS,
   FEED_REVIEW_KINDS,
   FEED_REVIEW_STATUSES,
+  competitionPolicyPermission,
   hasPermission,
   OWNER_REPORT_PERIODS,
+  parseReviewPayload,
   ResolveReviewRequest,
   resolveReviewPermission,
   SportCodeSchema,
   SearchQuery,
+  type StaffPermission,
 } from '@vamos/contracts';
 import {
   AGENT_SCOPES,
@@ -18,25 +21,43 @@ import {
   businessDayWindow,
   businessWeekStartOf,
   formatOdds,
+  isAgentWriteScope,
   isBusinessDate,
   type AgentScope,
 } from '@vamos/core';
 import {
   DomainError,
+  getApiFootballPricing,
+  getCompetitionPolicy,
   getDashboard,
+  getHulusportPricing,
+  getReviewItem,
+  getSource,
   listAgentBalances,
   listAgents,
+  listCompetitionPolicies,
   listMoneyNotCredited,
   listSelectionLiabilities,
   retailDashboard,
+  setApiFootballPricing,
+  setCompetitionPolicy,
+  setHulusportPricing,
+  setSourceEnabled,
+  writeAudit,
   type AgentPrincipal,
+  type DbExecutor,
+  type DbTransaction,
+  type LiveMessage,
 } from '@vamos/db';
-import { adminUsers, cashierShops } from '@vamos/db/schema';
+import { adminUsers, cashierShops, competitions } from '@vamos/db/schema';
 import { asc, eq } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import type { AppDeps } from '../../deps';
+import { inTx, publishLiveWith } from '../admin/common';
 import {
   feedHealthView,
+  openItemWithinTolerance,
   resolveReviewInTx,
   reviewDetailView,
   reviewListView,
@@ -46,12 +67,19 @@ import { ownerReport } from '../admin/reports';
 import { serviceHealthView } from '../admin/service-health';
 import { getEventByGameId, getEventById, listEvents, searchCatalog } from '../catalog/queries';
 import { addisTime, etb, etbDeep, eventOut, marketOut } from './format';
+import { agentOpenGuards, kickoffStatuses } from './open-guards';
 
 /**
- * The agent MCP's tools (owner, 1 Dec 2026). Every one only reads, except
- * `admin_feed_review_resolve` (owner, 2 Dec 2026: "fix issues through the MCP, in a safest way"),
- * which needs the `feed_write` scope and decides only feed review items that move no money. A key
- * sees the tools of its scopes (core AGENT_SCOPES) and `about`. Money is birr as decimal strings,
+ * The agent MCP's tools (owner, 1 Dec 2026). Every one only reads, except three writing tools,
+ * each behind its own opt-in scope (with `admin`), acting as the admin who made the key:
+ * `admin_feed_review_resolve` and `admin_feed_review_resolve_many` decide feed review items, each
+ * decision behind its scope (owner, 2 Dec 2026: "fix issues through the MCP, in a safest way";
+ * 4 Dec: "fix any issue inside the review queue ... approve odds"): feed_write names, teams and
+ * items that move no money, trading_write price moves, kickoffs and odds approvals, results_write
+ * results; `admin_betting_open` (trading_write; 3 Dec: "the MCP should be able to write or flip
+ * switches on the admin dashboard") opens betting when the bulk open's checks and K2 pass;
+ * `admin_switch_set` (settings_write) flips an allowlisted feed switch. A key sees the
+ * tools of its scopes (core AGENT_SCOPES) and `about`. Money is birr as decimal strings,
  * odds decimals; no tool returns a player's name, phone, documents or codes, or an agent owner's
  * contact details.
  */
@@ -60,6 +88,8 @@ export interface ToolContext {
   deps: AppDeps;
   now: Date;
   principal: AgentPrincipal;
+  /** For the writing tools' warnings (the MCP route passes the request's logger). */
+  log?: Pick<FastifyBaseLogger, 'warn'>;
 }
 
 /** A tool's own refusal (bad arguments, nothing found): told to the model, not an outage. */
@@ -69,9 +99,9 @@ export interface AgentTool {
   name: string;
   title: string;
   description: string;
-  /** Null: every key sees it. */
-  scope: AgentScope | null;
-  /** True for the one tool that changes something (listed without readOnlyHint). */
+  /** Null: every key sees it; a list: a key with any of them. */
+  scope: AgentScope | readonly AgentScope[] | null;
+  /** True for a tool that changes something (listed without readOnlyHint). */
   write?: boolean;
   input: z.ZodObject;
   run(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown>;
@@ -81,7 +111,7 @@ function tool<S extends z.ZodObject>(spec: {
   name: string;
   title: string;
   description: string;
-  scope: AgentScope | null;
+  scope: AgentScope | readonly AgentScope[] | null;
   write?: boolean;
   input: S;
   run(ctx: ToolContext, args: z.infer<S>): Promise<unknown>;
@@ -142,7 +172,9 @@ const about = tool({
   scope: null,
   input: z.object({}).strict(),
   run: async ({ deps, now, principal }) => ({
-    server: 'Nahubet live data (read only)',
+    server: principal.scopes.some(isAgentWriteScope)
+      ? 'Nahubet live data (reads; writes only with confirm: true, as the admin who made this key)'
+      : 'Nahubet live data (read only)',
     mode: deps.config.mode,
     now: now.toISOString(),
     nowAddis: addisTime(now),
@@ -588,13 +620,23 @@ const adminFeedReviewItem = tool({
   },
 });
 
-/** The decisions a `feed_write` key may take: none moves money, a price, a result or a kickoff. */
-export const AGENT_REVIEW_DECISIONS = ['dismiss', 'map_alias', 'add_team'] as const;
 /**
- * The kinds a `feed_write` key may dismiss, as a list of what is allowed: results, cancellations,
- * prices and kickoffs (odds_approval, result_*, score_basis_unknown, cancellation_proposed,
- * kickoff_change) stay with people.
+ * The review decisions an agent key may take, each behind its scope (decisionScope; owner, 2 and
+ * 4 Dec 2026: "fix any issue inside the review queue ... approve odds"). Opening betting goes
+ * through admin_betting_open, which adds the automatic opening's kickoff rules.
  */
+export const AGENT_REVIEW_DECISIONS = [
+  'dismiss',
+  'map_alias',
+  'add_team',
+  'apply_reprice',
+  'apply_kickoff',
+  'apply_result',
+] as const;
+type AgentReviewDecision = (typeof AGENT_REVIEW_DECISIONS)[number];
+/** The scopes whose keys see the review decision tools. */
+const REVIEW_WRITE_SCOPES: readonly AgentScope[] = ['feed_write', 'trading_write', 'results_write'];
+/** The kinds a `feed_write` key may dismiss: none moves money, a price, a result or a kickoff. */
 export const AGENT_DISMISS_KINDS: readonly string[] = [
   'unknown_team',
   'unknown_competition',
@@ -604,126 +646,587 @@ export const AGENT_DISMISS_KINDS: readonly string[] = [
   'source_broken',
   'source_stale',
 ];
-/** Decisions per key per hour. */
-export const AGENT_WRITES_PER_HOUR = 60;
+/** The kinds a `results_write` key may dismiss. */
+const RESULT_DISMISS_KINDS: readonly string[] = [
+  'result_ready',
+  'result_unverified',
+  'result_conflict',
+  'result_correction',
+  'result_overdue',
+  'score_basis_unknown',
+  'cancellation_proposed',
+];
+/** The decisions that change a price, a kickoff or a result: the agent names its evidence. */
+const EVIDENCE_DECISIONS: readonly AgentReviewDecision[] = [
+  'apply_reprice',
+  'apply_kickoff',
+  'apply_result',
+];
+/** Writes per key per hour, shared by every writing tool (owner, 4 Dec 2026: fix the whole queue). */
+export const AGENT_WRITES_PER_HOUR = 300;
 const HOUR_MS = 3_600_000;
 const writesByKey = new Map<string, number[]>();
 
-/** Takes one of the key's decisions for this hour; false when the hour's are used up. */
-export function takeAgentWrite(keyId: string, nowMs: number): boolean {
+/**
+ * Takes `count` of the key's writes for this hour, all or none; false when the hour's are used
+ * up. Every writing tool shares them.
+ */
+export function takeAgentWrite(keyId: string, nowMs: number, count = 1): boolean {
   const recent = (writesByKey.get(keyId) ?? []).filter((at) => nowMs - at < HOUR_MS);
-  if (recent.length >= AGENT_WRITES_PER_HOUR) {
+  if (recent.length + count > AGENT_WRITES_PER_HOUR) {
     writesByKey.set(keyId, recent);
     return false;
   }
-  recent.push(nowMs);
+  for (let i = 0; i < count; i += 1) recent.push(nowMs);
   writesByKey.set(keyId, recent);
   return true;
 }
 
+/** The writes the key has left this hour. */
+function agentWritesLeft(keyId: string, nowMs: number): number {
+  const recent = (writesByKey.get(keyId) ?? []).filter((at) => nowMs - at < HOUR_MS);
+  return Math.max(0, AGENT_WRITES_PER_HOUR - recent.length);
+}
+
+/**
+ * The role of the admin who made the key when that admin may act now (not disabled, not locked)
+ * and holds every one of `permissions`; null otherwise. A writing key acts as that admin.
+ */
+async function actingAdminRole(
+  deps: AppDeps,
+  principal: AgentPrincipal,
+  now: Date,
+  permissions: readonly StaffPermission[],
+): Promise<string | null> {
+  const [admin] = await deps.db
+    .select({
+      role: adminUsers.role,
+      disabledAt: adminUsers.disabledAt,
+      lockedUntil: adminUsers.lockedUntil,
+    })
+    .from(adminUsers)
+    .where(eq(adminUsers.id, principal.createdBy))
+    .limit(1);
+  const active =
+    admin !== undefined &&
+    admin.disabledAt === null &&
+    (admin.lockedUntil === null || admin.lockedUntil.getTime() <= now.getTime());
+  if (!active || !permissions.every((p) => hasPermission(admin.role, p))) return null;
+  return admin.role;
+}
+
 const Text = z.string().max(2000);
 
-const adminFeedReviewResolve = tool({
-  name: 'admin_feed_review_resolve',
-  title: 'Decide a feed review item',
-  description:
-    "Decides one open feed review item as the admin who made this key (that admin's role must allow the decision). Only: dismiss, with a note saying why, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); map_alias, an unknown team or competition name to an existing one (targetId; sourceId to map it for that source only); add_team, an unknown team as a new club (name.en, optional name.am, shortName, optional countryCode). Results, prices, kickoffs and cancellations stay with people. Without confirm: true nothing is written: it checks everything and says what it would do. Each decision is audited with this key's name; at most 60 an hour.",
-  scope: 'feed_write',
-  write: true,
-  input: z
-    .object({
-      id: z.uuid(),
-      decision: z.enum(AGENT_REVIEW_DECISIONS),
-      note: Text.optional(),
-      targetId: z.string().max(200).optional(),
-      sourceId: z.string().max(200).optional(),
-      name: z
-        .object({ en: z.string().max(200), am: z.string().max(200).optional() })
-        .strict()
-        .optional(),
-      shortName: z.string().max(200).optional(),
-      countryCode: z.string().max(20).optional(),
-      confirm: z.boolean().default(false),
-    })
-    .strict(),
-  run: async ({ deps, now, principal }, args) => {
-    const fields =
-      args.decision === 'dismiss'
-        ? { decision: args.decision, note: args.note }
-        : args.decision === 'map_alias'
-          ? { decision: args.decision, targetId: args.targetId, sourceId: args.sourceId }
-          : {
+const AgentDecisionFields = {
+  id: z.uuid(),
+  decision: z.enum(AGENT_REVIEW_DECISIONS),
+  note: Text.optional().describe('dismiss: why'),
+  evidence: z
+    .string()
+    .trim()
+    .min(10)
+    .max(500)
+    .optional()
+    .describe(
+      'apply_reprice, apply_kickoff, apply_result: the sources you checked and what they say',
+    ),
+  targetId: z.string().max(200).optional(),
+  sourceId: z.string().max(200).optional(),
+  name: z
+    .object({ en: z.string().max(200), am: z.string().max(200).optional() })
+    .strict()
+    .optional(),
+  shortName: z.string().max(200).optional(),
+  countryCode: z.string().max(20).optional(),
+};
+const AgentDecision = z.object(AgentDecisionFields).strict();
+type AgentDecision = z.infer<typeof AgentDecision>;
+
+/** The scope a decision on an item needs, or why no agent may take it. */
+function decisionScope(
+  decision: AgentReviewDecision,
+  item: { kind: string; payload: unknown },
+): { scope: AgentScope } | { refused: string } {
+  switch (decision) {
+    case 'map_alias':
+    case 'add_team':
+      return { scope: 'feed_write' };
+    case 'apply_reprice':
+    case 'apply_kickoff':
+      return { scope: 'trading_write' };
+    case 'apply_result':
+      return { scope: 'results_write' };
+    case 'dismiss': {
+      if (AGENT_DISMISS_KINDS.includes(item.kind)) return { scope: 'feed_write' };
+      if (item.kind === 'odds_approval') return { scope: 'trading_write' };
+      if (RESULT_DISMISS_KINDS.includes(item.kind)) return { scope: 'results_write' };
+      if (item.kind === 'kickoff_change') {
+        const payload = parseReviewPayload('kickoff_change', item.payload);
+        if (
+          payload !== null &&
+          Date.parse(payload.proposedKickoff) > Date.parse(payload.currentKickoff)
+        ) {
+          return { scope: 'trading_write' };
+        }
+        return {
+          refused:
+            'Dismissing this kickoff change keeps a later kickoff than a source reports, so bets could come after the real start: a person decides.',
+        };
+      }
+      return {
+        refused: `A ${item.kind} item is decided by a person in the back office, not through the MCP.`,
+      };
+    }
+  }
+}
+
+type DecisionPlan = { id: string; kind: string; title: string; decision: AgentReviewDecision };
+
+/**
+ * Checks one decision as the key may take it (scope, kind, state, the admin's role now) and, when
+ * `write`, takes it through resolveReviewInTx (the back office's own checks), as that admin and
+ * named with the key and its evidence. Throws ToolError to refuse.
+ */
+async function decideReviewItem(
+  { deps, now, principal }: ToolContext,
+  args: AgentDecision,
+  write: boolean,
+): Promise<{ plan: DecisionPlan; item?: ReturnType<typeof reviewView> }> {
+  const fields =
+    args.decision === 'dismiss'
+      ? { decision: args.decision, note: args.note }
+      : args.decision === 'map_alias'
+        ? { decision: args.decision, targetId: args.targetId, sourceId: args.sourceId }
+        : args.decision === 'add_team'
+          ? {
               decision: args.decision,
               name: args.name,
               shortName: args.shortName,
               countryCode: args.countryCode,
               sourceId: args.sourceId,
-            };
-    const parsed = ResolveReviewRequest.safeParse(
-      Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
+            }
+          : { decision: args.decision };
+  const parsed = ResolveReviewRequest.safeParse(
+    Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
+  );
+  if (!parsed.success) {
+    const why = parsed.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join('.') || 'decision'}: ${i.message}`)
+      .join('; ');
+    throw new ToolError(`The ${args.decision} decision is incomplete: ${why}`);
+  }
+  const request = parsed.data;
+  if (EVIDENCE_DECISIONS.includes(args.decision) && args.evidence === undefined) {
+    throw new ToolError(
+      `Name the sources you checked in evidence (for example "API-Football fixture 1234: FT 2-1; BBC Sport: 2-1") to take ${args.decision}.`,
     );
-    if (!parsed.success) {
-      const why = parsed.error.issues
-        .slice(0, 5)
-        .map((i) => `${i.path.join('.') || 'decision'}: ${i.message}`)
-        .join('; ');
-      throw new ToolError(`The ${args.decision} decision is incomplete: ${why}`);
-    }
-    const request = parsed.data;
+  }
 
-    const detail = await reviewDetailView(deps, args.id);
-    if (detail === null) throw new ToolError('No review item has that id.');
-    const { item } = detail;
-    if (item.status !== 'open') throw new ToolError(`The item is already ${item.status}.`);
-    const kinds: readonly string[] = FEED_RESOLVE_DECISION_KINDS[request.decision];
-    if (!kinds.includes(item.kind)) {
-      throw new ToolError(`A ${item.kind} item does not take the decision ${request.decision}.`);
+  const detail = await reviewDetailView(deps, args.id);
+  if (detail === null) throw new ToolError('No review item has that id.');
+  const { item } = detail;
+  if (item.status !== 'open') throw new ToolError(`The item is already ${item.status}.`);
+  const kinds: readonly string[] = FEED_RESOLVE_DECISION_KINDS[request.decision];
+  if (!kinds.includes(item.kind)) {
+    throw new ToolError(`A ${item.kind} item does not take the decision ${request.decision}.`);
+  }
+  const needed = decisionScope(args.decision, item);
+  if ('refused' in needed) throw new ToolError(needed.refused);
+  if (!principal.scopes.includes(needed.scope)) {
+    throw new ToolError(
+      `${args.decision} on a ${item.kind} item needs the ${needed.scope} scope, which this key does not have.`,
+    );
+  }
+
+  // The key acts as the admin who made it, with that admin's role and state now.
+  const role = await actingAdminRole(deps, principal, now, [
+    'trading.status',
+    resolveReviewPermission(request),
+  ]);
+  if (role === null) {
+    throw new ToolError(
+      'The admin who made this key may not take this decision now (role, disabled or locked).',
+    );
+  }
+
+  const plan = { id: item.id, kind: item.kind, title: item.title, decision: args.decision };
+  if (!write) return { plan };
+  const outcome = await refusalsAsToolErrors(() =>
+    resolveReviewInTx(deps, {
+      id: item.id,
+      input: request,
+      actor: { adminId: principal.createdBy, ip: null },
+      now,
+      agent: {
+        keyId: principal.keyId,
+        name: principal.name,
+        ...(args.evidence === undefined ? {} : { evidence: args.evidence }),
+      },
+    }),
+  );
+  return { plan, item: reviewView(outcome.item) };
+}
+
+const REVIEW_DECISIONS_TEXT =
+  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item) and dismisses an odds approval, or a kickoff change whose new kickoff is later; results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
+
+const adminFeedReviewResolve = tool({
+  name: 'admin_feed_review_resolve',
+  title: 'Decide a feed review item',
+  description: `Decides one open feed review item. ${REVIEW_DECISIONS_TEXT} Counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: REVIEW_WRITE_SCOPES,
+  write: true,
+  input: z.object({ ...AgentDecisionFields, confirm: z.boolean().default(false) }).strict(),
+  run: async (ctx, args) => {
+    const { confirm, ...decision } = args;
+    const checked = await decideReviewItem(ctx, decision, false);
+    if (!confirm) {
+      return {
+        dryRun: true,
+        wouldDecide: checked.plan,
+        note: 'Nothing was written: send confirm: true.',
+      };
     }
-    if (request.decision === 'dismiss' && !AGENT_DISMISS_KINDS.includes(item.kind)) {
+    if (!takeAgentWrite(ctx.principal.keyId, ctx.now.getTime())) {
+      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} writes an hour: try again later.`);
+    }
+    const done = await decideReviewItem(ctx, decision, true);
+    return { dryRun: false, decided: done.plan, item: done.item };
+  },
+});
+
+/** Most decisions one admin_feed_review_resolve_many call takes. */
+export const AGENT_DECISIONS_MAX = 50;
+
+const adminFeedReviewResolveMany = tool({
+  name: 'admin_feed_review_resolve_many',
+  title: 'Decide several feed review items',
+  description: `Decides up to ${AGENT_DECISIONS_MAX} open feed review items in one call, each exactly as admin_feed_review_resolve would, each on its own (one refusal does not stop the others), answered in request order. ${REVIEW_DECISIONS_TEXT} Each decision counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: REVIEW_WRITE_SCOPES,
+  write: true,
+  input: z
+    .object({
+      items: z.array(AgentDecision).min(1).max(AGENT_DECISIONS_MAX),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async (ctx, { items, confirm }) => {
+    const ids = items.map((i) => i.id);
+    if (new Set(ids).size !== ids.length) throw new ToolError('Each item may appear only once.');
+    if (confirm && !takeAgentWrite(ctx.principal.keyId, ctx.now.getTime(), items.length)) {
       throw new ToolError(
-        `A ${item.kind} item is decided by a person in the back office, not through the MCP.`,
+        `At most ${AGENT_WRITES_PER_HOUR} writes an hour: ${agentWritesLeft(ctx.principal.keyId, ctx.now.getTime())} left, ${items.length} asked.`,
       );
     }
+    const results = [];
+    for (const decision of items) {
+      try {
+        const checked = await decideReviewItem(ctx, decision, false);
+        if (!confirm) {
+          results.push({ id: decision.id, ok: true, wouldDecide: checked.plan });
+          continue;
+        }
+        const done = await decideReviewItem(ctx, decision, true);
+        results.push({ id: decision.id, ok: true, decided: done.plan, status: done.item?.status });
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error;
+        results.push({ id: decision.id, ok: false, refused: error.message });
+      }
+    }
+    const passed = results.filter((r) => r.ok).length;
+    return confirm
+      ? { dryRun: false, decided: passed, refused: results.length - passed, results }
+      : {
+          dryRun: true,
+          wouldDecide: passed,
+          wouldRefuse: results.length - passed,
+          results,
+          note: 'Nothing was written: send confirm: true.',
+        };
+  },
+});
 
-    // The key acts as the admin who made it, with that admin's role and state now.
-    const [admin] = await deps.db
-      .select({
-        role: adminUsers.role,
-        disabledAt: adminUsers.disabledAt,
-        lockedUntil: adminUsers.lockedUntil,
-      })
-      .from(adminUsers)
-      .where(eq(adminUsers.id, principal.createdBy))
-      .limit(1);
-    const allowed =
-      admin !== undefined &&
-      admin.disabledAt === null &&
-      (admin.lockedUntil === null || admin.lockedUntil.getTime() <= now.getTime()) &&
-      hasPermission(admin.role, 'trading.status') &&
-      hasPermission(admin.role, resolveReviewPermission(request));
-    if (!allowed) {
+const adminFeedCompetitions = tool({
+  name: 'admin_feed_competitions',
+  title: 'Competitions and their feed switches',
+  description:
+    'Football competitions with their feed policy: enabled (fixtures come in), autoOpen (betting opens by itself once the kickoff is confirmed), autoResults, extraTime, pricingSource, and whether the policy is configured at all. Filter with q (part of the name or slug). The ids are what admin_switch_set takes.',
+  scope: 'admin',
+  input: z
+    .object({
+      q: z.string().trim().max(60).optional(),
+      limit: z.number().int().min(1).max(200).default(50),
+    })
+    .strict(),
+  run: async ({ deps }, { q, limit }) => {
+    const rows = await listCompetitionPolicies(deps.db, { sportId: 'football' });
+    const needle = q?.toLowerCase();
+    const matches = rows.filter(
+      (row) =>
+        needle === undefined ||
+        row.slug.toLowerCase().includes(needle) ||
+        Object.values(row.name as Record<string, unknown>).some(
+          (name) => typeof name === 'string' && name.toLowerCase().includes(needle),
+        ),
+    );
+    return {
+      total: matches.length,
+      competitions: matches.slice(0, limit).map((row) => ({
+        id: row.competitionId,
+        slug: row.slug,
+        name: row.name,
+        configured: row.configured,
+        enabled: row.enabled,
+        autoOpen: row.autoOpen,
+        autoResults: row.autoResults,
+        extraTime: row.extraTime,
+        pricingSource: row.pricingSource,
+      })),
+    };
+  },
+});
+
+/** Most items one admin_betting_open call takes. */
+export const AGENT_OPEN_MAX = 50;
+
+const adminBettingOpen = tool({
+  name: 'admin_betting_open',
+  title: 'Open betting on matches waiting in Odds approval',
+  description: `Opens betting on open odds_approval review items (matches waiting for a trader), as the admin who made this key (that admin's role must allow trading.status). Each item passes exactly the back office's bulk open (every 1X2 price within 3% of the bookmakers' no-vig consensus after our margin, ratings or market calibration, kickoff far enough away, betting still closed) and the automatic opening's kickoff rules: kickoff confirmed (K2), no open kickoff question, no earlier change of its betting by a person. Re-price items are not opened. Without confirm: true nothing is written: every check runs and the answer says, per item, whether it would open or why not, with the kickoff status. Each opening is audited with this key's name; each item counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: 'trading_write',
+  write: true,
+  input: z
+    .object({
+      itemIds: z.array(z.uuid()).min(1).max(AGENT_OPEN_MAX),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now, principal, log }, args) => {
+    const itemIds = [...new Set(args.itemIds)];
+    if ((await actingAdminRole(deps, principal, now, ['trading.status'])) === null) {
       throw new ToolError(
-        'The admin who made this key may not take this decision now (role, disabled or locked).',
+        'The admin who made this key may not open betting now (role, disabled or locked).',
       );
     }
+    // The kickoff status of each item's event, for the answer (checked again under the lock).
+    const items = await Promise.all(itemIds.map((id) => getReviewItem(deps.db, id)));
+    const eventOf = new Map<string, string>();
+    for (const item of items) {
+      if (item === null || item.kind !== 'odds_approval') continue;
+      const payload = parseReviewPayload('odds_approval', item.payload);
+      if (payload !== null) eventOf.set(item.id, payload.eventId);
+    }
+    const kickoffs = await kickoffStatuses(deps.db, [...new Set(eventOf.values())], now);
 
-    const plan = { id: item.id, kind: item.kind, title: item.title, decision: request.decision };
+    if (args.confirm && !takeAgentWrite(principal.keyId, now.getTime(), itemIds.length)) {
+      throw new ToolError(
+        `At most ${AGENT_WRITES_PER_HOUR} writes an hour: ${agentWritesLeft(principal.keyId, now.getTime())} left, ${itemIds.length} asked.`,
+      );
+    }
+    const actor = { adminId: principal.createdBy, ip: null };
+    const agent = { keyId: principal.keyId, name: principal.name };
+    const messages: LiveMessage[] = [];
+    const results = [];
+    for (const [index, itemId] of itemIds.entries()) {
+      const item = items[index] ?? null;
+      const eventId = eventOf.get(itemId);
+      const base = {
+        itemId,
+        title: item?.title ?? null,
+        kickoff: eventId === undefined ? null : (kickoffs.get(eventId) ?? null),
+      };
+      try {
+        const done = await openItemWithinTolerance(deps, {
+          itemId,
+          actor,
+          now,
+          agent,
+          dryRun: !args.confirm,
+          extraCheck: (tx, id) => agentOpenGuards(tx, id, now),
+        });
+        messages.push(...done.messages);
+        results.push({ ...base, ok: true, eventId: done.eventId });
+      } catch (error) {
+        if (!(error instanceof DomainError) || error.status >= 500) throw error;
+        results.push({
+          ...base,
+          ok: false,
+          refused: { code: error.code, message: error.message, details: error.details ?? null },
+        });
+      }
+    }
+    if (args.confirm) await publishLiveWith(deps, log ?? console, messages);
+    const passed = results.filter((r) => r.ok).length;
+    return args.confirm
+      ? { dryRun: false, opened: passed, refused: results.length - passed, results }
+      : {
+          dryRun: true,
+          wouldOpen: passed,
+          wouldRefuse: results.length - passed,
+          results,
+          note: 'Nothing was written: send confirm: true.',
+        };
+  },
+});
+
+/**
+ * The switches a `settings_write` key may flip (owner, 3 Dec 2026), as a list of what is allowed:
+ * a competition's enabled and auto open, a source on or off, API-Football's and the mr-x board's
+ * (Hulusport's) prices on or off (`mrx_pricing`: the MCP names the boards mr-x and mr-z). Never results (autoResults), the score basis, a pricing source, factory markets,
+ * Narobet's switches, or any money, payment, limit, tax or bonus setting.
+ */
+export const AGENT_SWITCHES = [
+  'competition_enabled',
+  'competition_auto_open',
+  'source_enabled',
+  'apifootball_pricing',
+  'mrx_pricing',
+] as const;
+type AgentSwitch = (typeof AGENT_SWITCHES)[number];
+
+/** The back office's permission for a switch change (the routes' rule: turning off is a kill switch). */
+function switchPermission(name: AgentSwitch, on: boolean): StaffPermission {
+  switch (name) {
+    case 'competition_enabled':
+      return competitionPolicyPermission({ enabled: on });
+    case 'competition_auto_open':
+      return competitionPolicyPermission({ autoOpen: on });
+    case 'source_enabled':
+      return 'trading.status';
+    case 'apifootball_pricing':
+    case 'mrx_pricing':
+      return on ? 'settings.edit' : 'trading.status';
+  }
+}
+
+interface SwitchState {
+  target: { id: string | null; name: string };
+  on: boolean;
+}
+
+async function switchState(
+  exec: DbExecutor,
+  name: AgentSwitch,
+  id: string | undefined,
+): Promise<SwitchState> {
+  switch (name) {
+    case 'competition_enabled':
+    case 'competition_auto_open': {
+      const competitionId = z.uuid().safeParse(id);
+      if (!competitionId.success) throw new ToolError('Give the competition id (a UUID) in id.');
+      const [row] = await exec
+        .select({ slug: competitions.slug })
+        .from(competitions)
+        .where(eq(competitions.id, competitionId.data))
+        .limit(1);
+      if (row === undefined) throw new ToolError('No competition has that id.');
+      const policy = await getCompetitionPolicy(exec, competitionId.data);
+      return {
+        target: { id: competitionId.data, name: row.slug },
+        on: name === 'competition_enabled' ? policy.enabled : policy.autoOpen,
+      };
+    }
+    case 'source_enabled': {
+      if (id === undefined || id.trim() === '') throw new ToolError('Give the source id in id.');
+      const source = await getSource(exec, id);
+      if (source === null) throw new ToolError('No source has that id.');
+      return { target: { id: source.id, name: source.name }, on: source.enabled };
+    }
+    case 'apifootball_pricing':
+      return {
+        target: { id: null, name: 'API-Football prices' },
+        on: (await getApiFootballPricing(exec)).enabled,
+      };
+    case 'mrx_pricing':
+      return {
+        target: { id: null, name: 'mr-x prices' },
+        on: (await getHulusportPricing(exec)).enabled,
+      };
+  }
+}
+
+async function flipSwitch(
+  tx: DbTransaction,
+  name: AgentSwitch,
+  id: string | null,
+  on: boolean,
+  actor: { adminId: string; ip: null },
+): Promise<void> {
+  switch (name) {
+    case 'competition_enabled':
+      await setCompetitionPolicy(tx, id!, { enabled: on }, actor);
+      return;
+    case 'competition_auto_open':
+      await setCompetitionPolicy(tx, id!, { autoOpen: on }, actor);
+      return;
+    case 'source_enabled':
+      await setSourceEnabled(tx, id!, on, actor);
+      return;
+    case 'apifootball_pricing':
+      await setApiFootballPricing(tx, on, actor);
+      return;
+    case 'mrx_pricing':
+      await setHulusportPricing(tx, on, actor);
+      return;
+  }
+}
+
+const adminSwitchSet = tool({
+  name: 'admin_switch_set',
+  title: 'Flip a feed switch',
+  description: `Turns one feed switch on or off, as the admin who made this key, with the back office's permission for it (turning on needs settings.edit except a source; turning off is a trader's kill switch, trading.status). The switches: competition_enabled and competition_auto_open (id: a competition id from admin_feed_competitions), source_enabled (id: a source id from admin_feed_health), apifootball_pricing and mrx_pricing (the mr-x board's prices; no id). Never results, prices themselves, money or other settings. Without confirm: true nothing is written: it says what is on now and what would change. Each change is audited with this key's name and counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: 'settings_write',
+  write: true,
+  input: z
+    .object({
+      switch: z.enum(AGENT_SWITCHES),
+      id: z.string().trim().max(100).optional(),
+      on: z.boolean(),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now, principal }, args) => {
+    const name = args.switch;
+    const permission = switchPermission(name, args.on);
+    if ((await actingAdminRole(deps, principal, now, [permission])) === null) {
+      throw new ToolError(
+        `The admin who made this key may not change this switch now (needs ${permission}; or disabled or locked).`,
+      );
+    }
+    const before = await switchState(deps.db, name, args.id);
+    const plan = { switch: name, target: before.target, from: before.on, to: args.on };
+    if (before.on === args.on) return { dryRun: !args.confirm, changed: false, ...plan };
     if (!args.confirm) {
-      return { dryRun: true, wouldDecide: plan, note: 'Nothing was written: send confirm: true.' };
+      return { dryRun: true, wouldChange: plan, note: 'Nothing was written: send confirm: true.' };
     }
     if (!takeAgentWrite(principal.keyId, now.getTime())) {
-      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} decisions an hour: try again later.`);
+      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} writes an hour: try again later.`);
     }
-    const outcome = await refusalsAsToolErrors(() =>
-      resolveReviewInTx(deps, {
-        id: item.id,
-        input: request,
-        actor: { adminId: principal.createdBy, ip: null },
-        now,
-        agent: { keyId: principal.keyId, name: principal.name },
+    const actor = { adminId: principal.createdBy, ip: null };
+    await refusalsAsToolErrors(() =>
+      inTx(deps, async (tx) => {
+        await flipSwitch(tx, name, before.target.id, args.on, actor);
+        await writeAudit(tx, {
+          actorType: 'admin',
+          actorId: principal.createdBy,
+          action: 'agent.switch_set',
+          targetType: name.startsWith('competition') ? 'competition' : 'setting',
+          targetId: before.target.id ?? name,
+          metadata: {
+            switch: name,
+            from: before.on,
+            to: args.on,
+            via: 'agent',
+            agentKeyId: principal.keyId,
+            agentKeyName: principal.name,
+          },
+          ip: null,
+        });
       }),
     );
-    return { dryRun: false, decided: plan, item: reviewView(outcome.item) };
+    const after = await switchState(deps.db, name, before.target.id ?? undefined);
+    return { dryRun: false, changed: after.on !== before.on, ...plan, now: after.on };
   },
 });
 
@@ -750,19 +1253,23 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   adminMoneyWaiting,
   adminFeedReview,
   adminFeedReviewItem,
+  adminFeedCompetitions,
   adminFeedReviewResolve,
+  adminFeedReviewResolveMany,
+  adminBettingOpen,
+  adminSwitchSet,
 ];
 
-/** The tools a key with these scopes may list and call (`feed_write` only together with `admin`). */
+/** The tools a key with these scopes may list and call (a writing scope only together with `admin`). */
 export function toolsFor(scopes: readonly AgentScope[]): AgentTool[] {
+  const usable = (scope: AgentScope) =>
+    scopes.includes(scope) && (!isAgentWriteScope(scope) || scopes.includes('admin'));
   return AGENT_TOOLS.filter(
-    (t) =>
-      t.scope === null ||
-      (scopes.includes(t.scope) && (t.scope !== 'feed_write' || scopes.includes('admin'))),
+    (t) => t.scope === null || (typeof t.scope === 'string' ? [t.scope] : t.scope).some(usable),
   );
 }
 
-/** A tool as tools/list describes it: closed world; read only unless it is the writing tool. */
+/** A tool as tools/list describes it: closed world; read only unless it is a writing tool. */
 export function toolListing(t: AgentTool) {
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(t.input, { io: 'input' }) as Record<
     string,
