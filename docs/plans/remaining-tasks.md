@@ -1,4 +1,17 @@
-# Remaining tasks (read this first; updated 4 Dec 2026)
+# Remaining tasks (read this first; updated 5 Dec 2026)
+
+**Newest, 5 Dec morning (queue of 28 read; key fixed 2: EFL Cup league 48 mapped, Alanyaspor v
+Samsunspor market price).** Code fixes proposed, waiting for the owner's go: **H1** K2 counts fresh
+statements that are later than our start (within 48 h) as support, and F4d/F6c close the item and the
+conflict (start kept, D2/D3 unchanged): TV-moved matches whose start comes from openfootball open
+(Birmingham v Watford, Lincoln v Norwich). **H2** "Apply kickoff" can take any source's time and
+records the person's confirmation (C3), so K1 does not re-close on API-Football's placeholder (LaLiga
+J16). **H3** a scheduled event whose start passed takes a fresh source's future time (Tranmere loop).
+**H4** a fresh postponed/cancelled status closes betting (no void) until a person decides (Rayo v
+Athletic). **H5** the key can set a competition's price source (Primeira Liga is `model` though
+API-Football has 9-10 books). **H6** API-Football by-date leagues 3, 848, 207 (Europa, Conference,
+Swiss: no fixture source since The Odds API went off; F5r withdraws their matches). Owner: cancel
+Rayo v Athletic; Primeira Liga price source to market; Saudi decision.
 
 **Newest, 4 Dec evening (agent key on the queue of 33; no code).** The key approved Millwall v
 Sheffield United's market price and moved Tranmere v Salford to Sat 5 Dec 15:00 (API-Football

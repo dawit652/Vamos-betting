@@ -42,12 +42,11 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 4 Dec evening, first account,
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec morning, first account,
    `claude/eager-cerf-ox9vkq`: the server runs `98fe5f0`; nothing pushed is waiting; no migration, next free 0092.
-   Queue (remaining-tasks, top): football-data en2/es1 return about midnight UTC, then open Birmingham v Watford
-   (8 Dec 20:00) and Lincoln v Norwich (13 Dec 14:00). Next: Fix E (twin events, duplicate teams), then the
-   past-start kickoff loop. **Owner:** cancel Rayo v Athletic (betting open); Saudi decision (add API-Football
-   league 307 or switch it off).
+   Queue read 5 Dec (remaining-tasks, top): code fixes H1-H6 proposed, waiting for the owner's go; then Fix E
+   (twin events, duplicate teams). **Owner:** cancel Rayo v Athletic (betting open); Primeira Liga price source
+   to market; Saudi decision (add API-Football league 307 or switch it off).
 
 ## Overview
 
