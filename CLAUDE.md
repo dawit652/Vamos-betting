@@ -43,10 +43,10 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec late night,
-   first account, `claude/eager-cerf-ox9vkq`: the server runs `e35c5ea` (Fix E + E2). Pushed, not
-   yet deployed: Fix F (API-Football odds pages follow the API's count; `pages_missing` alarm), the
-   P4 test fix and the shop **Fixture** sheet (`/fixture`); no migration, next free 0092. **Owner:**
-   deploy; decide a cashback rule if wanted (none exists); Settings → Winnings tax → Rate 0.
+   first account, `claude/eager-cerf-ox9vkq`: the server runs `e56a4af` (Fix F: API-Football odds
+   pages follow the API's count, `pages_missing` alarm; the P4 test fix; the shop **Fixture** sheet
+   `/fixture`). Nothing pushed beyond it but docs; next free migration 0092. Next: owner's choice.
+   **Owner:** decide a cashback rule if wanted (none exists); Settings → Winnings tax → Rate 0.
 
 ## Overview
 

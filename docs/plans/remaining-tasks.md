@@ -1,6 +1,6 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
-**Newest, 5 Dec late night (shop Fixture sheet; pushed with Fix F, no migration).** The owner
+**Newest, 5 Dec late night (shop Fixture sheet; deployed with Fix F as `e56a4af`).** The owner
 sent three photos of a competitor's agent sales page. Nahubet's sales dashboard (30 Nov) already has
 every card in them, with the same rules. Built: **Fixture** in the shop app's top menu (cashiers). It
 lists a day's sellable football with Game ID and the odds of 1 X 2 OV25 UN25 GG NG, and prints on the
@@ -9,7 +9,7 @@ pick. **Owner to decide:** a cashback product (rule, amount, who pays) before a 
 can exist. Details: `docs/plans/agent-shops.md`, "Fixture sheet". The P4 kickoff property fix is in
 the same push.
 
-**Newest, 5 Dec night (Fix F: odds pages; pushed, its own deploy, no migration).** Owner: "why only 5
+**5 Dec night (Fix F: odds pages; deployed as `e56a4af`).** Owner: "why only 5
 premier league matches". Every API-Football odds source read a fixed 3 or 4 pages; after a midweek
 round the Premier League had 4 and LaLiga 4, so page 4 (nine Premier League matches of 12-14 Dec)
 got no prices and never opened. Now page 1 gives the page count and the run reads from the last page
