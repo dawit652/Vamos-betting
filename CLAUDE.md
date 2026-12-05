@@ -43,10 +43,10 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: H1-H5, Saudi (API-Football 307), no-tax betslip + scores in My Bets pushed, not
-   deployed (server runs `98fe5f0`); no migration, next free 0092. After the deploy and `feed-apifootball-setup.sh`:
-   key enables `apifootball-odds-sa1`, maps the 307 label to `saudi-pro-league`, Primeira Liga to market, LaLiga
-   J16 kickoffs. Next: Fix E. **Owner:** deploy; Settings → Winnings tax → Rate 0.
+   `claude/eager-cerf-ox9vkq`: H1-H5, Saudi (API-Football 307), no-tax betslip + scores in My Bets deployed
+   (server runs `a2c2117`); no migration, next free 0092. Done by key: Primeira Liga on market, LaLiga J16
+   kickoffs. After the owner runs `feed-apifootball-setup.sh`: key enables `apifootball-odds-sa1`, maps the 307
+   label to `saudi-pro-league`. Next: Fix E. **Owner:** setup script; Settings → Winnings tax → Rate 0.
 
 ## Overview
 

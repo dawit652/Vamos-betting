@@ -1,6 +1,7 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
-**Newest, 5 Dec (owner: no tax at placement, shown win = paid win, scores on settled bets).**
+**Newest, 5 Dec (owner: no tax at placement, shown win = paid win, scores on settled bets;
+deployed as `a2c2117`).**
 Tax is the `tax` setting, frozen into each bet's terms (and each jackpot round's) at placement:
 the owner sets Back office → Settings → Winnings tax → Rate 0 (the agent key never edits money
 settings); bets placed before keep and pay the tax their ticket showed. The betslip shows the tax
@@ -10,17 +11,19 @@ property tests: the quote equals the settlement of the same bet with every leg w
 tax a win pays floor(stake × odds) + bonus, capped. My Bets: each match line shows the score once
 it has one ("Arsenal 2-1 Man City"; `BetLegView.score`, already on Check coupon).
 
-**5 Dec evening (the owner's open questions, decided at their request; pushed with H1-H5,
-not deployed).** **Saudi:** API-Football league 307 is ours (`leagueIds` of `apifootball-bydate` and
+**5 Dec evening (the owner's open questions, decided at their request; deployed with H1-H5
+as `a2c2117`).** **Saudi:** API-Football league 307 is ours (`leagueIds` of `apifootball-bydate` and
 the odds source `apifootball-odds-sa1`; docs/deployment.md, "Saudi Pro League"): Ethiopian demand,
 odds covered, little quota (1,075 of 7,500 used when checked), and the mr-z board's `nb-307` caps a
 match at ETB 20,000. After the deploy: rerun `infra/scripts/feed-apifootball-setup.sh`; the key
 enables `apifootball-odds-sa1` and maps `Saudi-Arabia - Pro League [307]` to `saudi-pro-league` (not
 `nb-307`). **Rayo v Athletic:** not cancelled; after the deploy K5v closes its betting (football-data
-says cancelled) and F4p takes a new date within 7 days (else the key). **After the deploy** the key
-also sets Primeira Liga to market and takes the LaLiga J16 kickoffs. **Fix E:** go (its own deploy).
+says cancelled) and F4p takes a new date within 7 days (else the key). **Done with the key after the deploy:**
+Primeira Liga on market; LaLiga J16 kickoffs taken (13 Dec: Real Sociedad v Getafe 17:30 UTC, Real
+Madrid v Osasuna 20:00; Espanyol v Celta 14 Dec 20:00; API-Football's 16:00 is its placeholder).
+Getafe v Levante (J17) left open: LaLiga has not scheduled it (Getafe's Copa del Rey tie). **Fix E:** go (its own deploy).
 
-**5 Dec (code fixes H1-H5 done, pushed, not deployed; no migration).** **H1** a later time
+**5 Dec (code fixes H1-H5, deployed as `a2c2117`; no migration).** **H1** a later time
 (within 48 h) supports our start while a listed source still states it (openfootball's static row):
 K2 confirms, F4d keeps the start and closes the item (Birmingham v Watford, Lincoln v Norwich). **H2**
 `apply_kickoff` takes `kickoff`, any time a source of ours gives, and records the admin's
