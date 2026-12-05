@@ -10,11 +10,10 @@ logo go to the kept team, audited `scrape.team.merged`; of a twin match the copy
 cancelled (no money moves), bets on both copies or a live copy are refused; a moved event's open
 review items follow its new fixture key (docs/scraper.md N5). **Deployed as `eca4321`; done with the key:** Brann → SK Brann,
 FK Crvena Zvezda and FK Crvena Zvezda Belgrade → Red Star Belgrade; the never-listed twin copies
-88770 and 90940 cancelled (no bets). **Fix E2 (pushed, not deployed):** a board team may be kept over
-another board team: the four twins where both teams came from boards (UEFA, 10 Dec). After its
-deploy the key merges Jagiellonia Bialystok → Jagiellonia, FC Viktoria Plzen → Plzen, NK SAMPION
-CELJE → Celje, AGF Aarhus → Aarhus (dry run first); without it, G2 retires those never-listed
-copies 24 hours before kickoff if nobody bet on them.
+88770 and 90940 cancelled (no bets). **Fix E2 (deployed as `e35c5ea`):** a board team may be kept over
+another board team; the key then merged Jagiellonia Bialystok → Jagiellonia, FC Viktoria Plzen →
+Plzen, NK SAMPION CELJE → Celje, AGF Aarhus → Aarhus (copies 19412, 77590, 70381, 21743 cancelled,
+no bets). No `fixture_missing` item is open; the six twins of 10 Dec are one match each.
 
 **Newest, 5 Dec (owner: no tax at placement, shown win = paid win, scores on settled bets;
 deployed as `a2c2117`).**

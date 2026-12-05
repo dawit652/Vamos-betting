@@ -43,11 +43,10 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: the server runs `eca4321` (Fix E: duplicate teams, merge panel,
-   `admin_teams_merge`); the key merged Brann and Red Star (twins 88770, 90940 cancelled). Fix E2 (a
-   board team kept over another board team) is pushed, NOT deployed: then the key merges Jagiellonia,
-   Plzen, Celje, Aarhus (remaining-tasks.md top). No migration, next free 0092. **Owner:** Settings →
-   Winnings tax → Rate 0.
+   `claude/eager-cerf-ox9vkq`: the server runs `e35c5ea` (Fix E + E2: duplicate teams, merge panel,
+   `admin_teams_merge`, board over board). The key merged the six twins of 10 Dec (Brann, Red Star,
+   Jagiellonia, Plzen, Celje, Aarhus; six copies cancelled, no bets). No migration, next free 0092.
+   Next: owner's choice. **Owner:** Settings → Winnings tax → Rate 0.
 
 ## Overview
 
