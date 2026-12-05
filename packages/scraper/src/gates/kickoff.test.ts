@@ -761,11 +761,13 @@ describe('properties', () => {
     expect(confirmedWith).toBeGreaterThan(5);
   });
 
-  it('P4 one upstream needs the lead or a person', () => {
+  it('P4 one supporting upstream needs the lead or a person', () => {
     let confirmed = 0;
     fc.assert(
       fc.property(inputArb, ({ statements, now, person: p }) => {
-        const voices = statements.filter(agrees).map((s) => ({
+        // H1: a later time supports the start like an agreeing one, so it is a voice for C1 too
+        // (`supports` over-approximates: the rule also needs a source stating the start).
+        const voices = statements.filter(supports).map((s) => ({
           sourceId: s.sourceId,
           upstream: s.upstream,
         }));
@@ -1012,6 +1014,16 @@ describe('H1 (owner, 5 Dec 2026): a later time within LATER_SUPPORT_MAX_MS suppo
       { now: FAR },
     );
     expect(a).toMatchObject({ confirmed: true, basis: 'C1', reasons: [], earlier: [] });
+  });
+
+  it('our time and a later one from another upstream are two voices: C1 before the lead window', () => {
+    // P4's counterexample (5 Dec 2026): one fresh source states our start, another an hour later.
+    const ours = st({ source: 's1', upstream: 'u1' });
+    const later = st({ source: 's3', upstream: ' u2', offset: HOUR_MS });
+    const now = START - KICKOFF_CONFIRM_LEAD_MS - 1;
+    expect(assess([later, ours], { now })).toMatchObject({ confirmed: true, basis: 'C1' });
+    // The same upstream under another spelling is one voice: outside the lead window, no basis.
+    expect(assess([{ ...later, upstream: ' U1 ' }, ours], { now }).confirmed).toBe(false);
   });
 
   it('C1 from later times while a source states our start, at most LATER_SUPPORT_MAX_MS later', () => {
