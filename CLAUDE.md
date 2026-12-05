@@ -42,11 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: the server runs `e35c5ea` (Fix E + E2: duplicate teams, merge panel,
-   `admin_teams_merge`, board over board). The key merged the six twins of 10 Dec (Brann, Red Star,
-   Jagiellonia, Plzen, Celje, Aarhus; six copies cancelled, no bets). No migration, next free 0092.
-   Next: owner's choice. **Owner:** Settings → Winnings tax → Rate 0.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec night, first
+   account, `claude/eager-cerf-ox9vkq`: the server runs `e35c5ea` (Fix E + E2). Pushed, not yet
+   deployed: Fix F (API-Football odds pages follow the API's count: page 1, then last page back;
+   `pages_missing` alarm; no migration, next free 0092). After its deploy the nine Premier League
+   matches of 12-14 Dec get prices and open by themselves. Next: owner's choice. **Owner:**
+   Settings → Winnings tax → Rate 0.
 
 ## Overview
 

@@ -106,6 +106,12 @@ export const SHAPE_MIN_BASELINE_RUNS = 3;
 /** Accepted records below this share of the baseline mark a page as broken. */
 export const SHAPE_MIN_RATIO = 0.5;
 /**
+ * F3: the run issue of a source that left pages unread (its pages called for more requests than
+ * a run may make): matches on them get nothing. The run opens `source_broken` (reason
+ * `pages_missing`) and texts the owner once; the next run that reads every page closes it.
+ */
+export const PAGES_MISSING_ISSUE = 'pages_missing';
+/**
  * S5: a source that keeps answering but has shown nothing new since a match it lists ended, this
  * long after that match's earliest possible end, is "stale" (frozen or lagging) and a person is told.
  */

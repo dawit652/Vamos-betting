@@ -137,9 +137,13 @@ const ODDS = {
 };
 
 describe('apifootball odds mode', () => {
-  it('plans the fixtures page then the odds pages, in full, on the odds schedule', () => {
-    const plan = build().plan(NOW);
-    expect(plan.map((p) => p.url)).toEqual([FIXTURES_URL, oddsUrl(1), oddsUrl(2), oddsUrl(3)]);
+  it('plans the fixtures page then odds page 1, in full, on the odds schedule', () => {
+    const adapter = build();
+    const plan = adapter.plan(NOW);
+    // F2: page 1 says how many pages there are; the others are follow-ups (at most 6 pages).
+    expect(plan.map((p) => p.url)).toEqual([FIXTURES_URL, oddsUrl(1)]);
+    expect(adapter.maxFollowUps).toBe(5);
+    expect(build({ ...config, maxPages: 3 }).maxFollowUps).toBe(2);
     expect(plan.every((p) => p.purpose === 'odds' && p.revalidate === false)).toBe(true);
     expect(plan[0]?.auth).toEqual({
       header: 'x-apisports-key',
@@ -244,20 +248,80 @@ describe('apifootball odds mode', () => {
     ).toBe('unknown_request');
   });
 
-  it('warns when the league has more odds pages than are read', () => {
-    const adapter = build({ ...config, pages: 2 });
-    safeParse(adapter, doc(FIXTURES_URL, FIXTURES));
-    const last = safeParse(
-      adapter,
-      doc(oddsUrl(2), {
-        ...ODDS,
-        parameters: { league: '39', season: '2026', page: '2' },
-        paging: { current: 2, total: 3 },
-      }),
-    );
-    expect(last.issues.find((i) => i.code === 'pages_missing')?.context).toMatchObject({
-      total: 3,
-      pages: 2,
+  describe('F2: the odds pages a run reads', () => {
+    /** An odds page of `total` holding these fixture ids (no books: only the walk is tested). */
+    const page = (n: number, total: number, ids: number[]) => ({
+      ...ODDS,
+      parameters: { league: '39', season: '2026', page: String(n) },
+      paging: { current: n, total },
+      results: ids.length,
+      response: ids.map((id) => oddsItem(id, '2026-11-21T15:00:00Z', '2026-11-21T13:00:00Z', [])),
+    });
+    const next = (outcome: { followUps?: { url: string }[] }) =>
+      outcome.followUps?.map((f) => f.url);
+
+    it('reads page 1, then from the last page back until the matches to come are covered', () => {
+      // The fixtures page names 5001 and 5003 as to come (5002 kicked off an hour ago).
+      const adapter = build();
+      safeParse(adapter, doc(FIXTURES_URL, FIXTURES));
+      // Page 1: last week's matches only; 4 pages, so the walk starts at the last one.
+      expect(next(safeParse(adapter, doc(oddsUrl(1), page(1, 4, [4980, 4981]))))).toEqual([
+        oddsUrl(4),
+      ]);
+      // Page 4 starts above 5001: step back.
+      expect(next(safeParse(adapter, doc(oddsUrl(4), page(4, 4, [5003, 5004]))))).toEqual([
+        oddsUrl(3),
+      ]);
+      // Page 3 starts at or below 5001: every match to come was read; page 2 (past) is not.
+      const third = safeParse(adapter, doc(oddsUrl(3), page(3, 4, [4999, 5000, 5001, 5002])));
+      expect(third.followUps).toBeUndefined();
+      expect(third.issues.map((i) => i.code)).not.toContain('pages_missing');
+    });
+
+    it('stops at page 1 when the league has one page, or nothing named is still to come', () => {
+      const one = build();
+      safeParse(one, doc(FIXTURES_URL, FIXTURES));
+      expect(safeParse(one, doc(oddsUrl(1), page(1, 1, [5001]))).followUps).toBeUndefined();
+
+      const over = build();
+      const played = { ...FIXTURES, response: [FIXTURES.response[1]] };
+      safeParse(over, doc(FIXTURES_URL, played));
+      expect(safeParse(over, doc(oddsUrl(1), page(1, 3, [4999]))).followUps).toBeUndefined();
+    });
+
+    it('steps back to page 2 at most, never to page 1 again', () => {
+      const adapter = build();
+      safeParse(adapter, doc(FIXTURES_URL, FIXTURES));
+      expect(next(safeParse(adapter, doc(oddsUrl(1), page(1, 2, [4990]))))).toEqual([oddsUrl(2)]);
+      // Page 2 starts above 5001, but page 1 was read: done.
+      expect(safeParse(adapter, doc(oddsUrl(2), page(2, 2, [5003]))).followUps).toBeUndefined();
+    });
+
+    it('reads at most maxPages odds pages: needing more is an alarm', () => {
+      const adapter = build({ ...config, maxPages: 2 });
+      safeParse(adapter, doc(FIXTURES_URL, FIXTURES));
+      expect(next(safeParse(adapter, doc(oddsUrl(1), page(1, 5, [4970]))))).toEqual([oddsUrl(5)]);
+      const last = safeParse(adapter, doc(oddsUrl(5), page(5, 5, [5003])));
+      expect(last.followUps).toBeUndefined();
+      const missing = last.issues.find((i) => i.code === 'pages_missing');
+      expect(missing).toMatchObject({ severity: 'error' });
+      expect(missing?.context).toEqual({ total: 5, read: 2, limit: 2, next: 4 });
+    });
+
+    it('a page that is not stored calls for no other page', () => {
+      const adapter = build();
+      safeParse(adapter, doc(FIXTURES_URL, FIXTURES));
+      const garbled = {
+        ...page(1, 3, []),
+        response: [
+          oddsItem(5001, '2026-11-28T15:00:00Z', '2026-11-23T10:00:00Z', [
+            { id: 4, name: 'Pinnacle', bets: [winner('one', 'two', 'three')] },
+          ]),
+        ],
+      };
+      const outcome = safeParse(adapter, doc(oddsUrl(1), garbled));
+      expect(outcome.issues.find((i) => i.fatal)?.code).toBe('wrong_price_format');
+      expect(outcome.followUps).toBeUndefined();
     });
   });
 
@@ -265,5 +329,8 @@ describe('apifootball odds mode', () => {
     expect(ApiFootballConfigSchema.safeParse({ ...config, league: undefined }).success).toBe(false);
     expect(ApiFootballConfigSchema.safeParse({ ...config, leagueIds: [39] }).success).toBe(false);
     expect(ApiFootballConfigSchema.safeParse(config).success).toBe(true);
+    // The stored configurations of the first odds sources carry `pages`: still accepted, unused.
+    expect(ApiFootballConfigSchema.safeParse({ ...config, pages: 3 }).success).toBe(true);
+    expect(ApiFootballConfigSchema.safeParse({ ...config, maxPages: 0 }).success).toBe(false);
   });
 });

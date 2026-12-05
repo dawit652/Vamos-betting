@@ -1,5 +1,13 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
+**Newest, 5 Dec night (Fix F: odds pages; pushed, its own deploy, no migration).** Owner: "why only 5
+premier league matches". Every API-Football odds source read a fixed 3 or 4 pages; after a midweek
+round the Premier League had 4 and LaLiga 4, so page 4 (nine Premier League matches of 12-14 Dec)
+got no prices and never opened. Now page 1 gives the page count and the run reads from the last page
+back until every match to come is read (at most `maxPages`, 6); needing more opens `source_broken`
+(reason `pages_missing`) and texts the owner once. About a quarter fewer requests at 5 Dec's page
+counts. Details: `docs/plans/feed-gaps-2026-11-23.md`, "F". Nothing to run after the deploy.
+
 **Newest, 5 Dec late (Fix E = P3 duplicate teams; pushed, its own deploy, no migration).** Guard:
 add_team refuses `team_exists` (the same normalised name) and `team_similar` (same country: the
 name without legal form, or one team whose name holds all its words; the candidates are named,

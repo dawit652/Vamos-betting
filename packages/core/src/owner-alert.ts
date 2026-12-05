@@ -19,12 +19,15 @@ const NAME_MAX_LENGTH = 40;
 export type OwnerAlertInput =
   /** The result ladder's shadow recorder failed (it records only; results are unchanged). */
   | { alarm: 'ladder_shadow_failed' }
-  /** A source's pages no longer parse as before, or its configuration is invalid. */
+  /**
+   * A source's pages no longer parse as before, its configuration is invalid, or it left pages
+   * unread (more than a run may read: their matches get nothing).
+   */
   | {
       alarm: 'source_broken';
       sourceId: string;
       sourceName: string;
-      reason: 'shape' | 'invalid_config';
+      reason: 'shape' | 'invalid_config' | 'pages_missing';
     }
   /** A source answers but has shown nothing new while listed matches ended. */
   | { alarm: 'source_stale'; sourceId: string; sourceName: string; daysUnchanged: number }
@@ -184,7 +187,9 @@ function build(input: OwnerAlertInput): OwnerAlert {
         message:
           input.reason === 'invalid_config'
             ? `${name}: its configuration is invalid, so it is not read. The other sources carry on.`
-            : `${name}: its pages no longer read as before. Nothing from them is stored; the league runs on its other sources.`,
+            : input.reason === 'pages_missing'
+              ? `${name}: pages left unread, so matches on them get no prices and stay closed. The pages read are used.`
+              : `${name}: its pages no longer read as before. Nothing from them is stored; the league runs on its other sources.`,
       };
     }
     case 'source_stale': {

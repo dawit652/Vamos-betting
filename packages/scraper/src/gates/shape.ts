@@ -1,4 +1,9 @@
-import { SHAPE_BASELINE_RUNS, SHAPE_MIN_BASELINE_RUNS, SHAPE_MIN_RATIO } from '../constants';
+import {
+  PAGES_MISSING_ISSUE,
+  SHAPE_BASELINE_RUNS,
+  SHAPE_MIN_BASELINE_RUNS,
+  SHAPE_MIN_RATIO,
+} from '../constants';
 import type { ParseIssue, ParseStats } from '../types';
 import { listOf } from './internal';
 import { buildReviews, type GateReview } from './review';
@@ -103,4 +108,36 @@ export function sourceBrokenReview(
   );
   if (review === undefined) throw new Error('internal: source_broken review missing');
   return { ...review, kind: 'source_broken' };
+}
+
+/**
+ * F3: the review of a run that left pages unread (PAGES_MISSING_ISSUE): what it read was stored,
+ * but the matches on the pages it could not read get nothing. Same subject as S1, so one open item
+ * per source covers both; the next run that reads in full closes it.
+ */
+export function pagesMissingReview(
+  sourceId: string,
+  runId: string,
+  detail: { total: number | null; read: number; limit: number },
+): GateReview<'source_broken'> {
+  const [review] = buildReviews(
+    `source|${sourceId}`,
+    [{ kind: 'source_broken', rule: 'S1', reason: PAGES_MISSING_ISSUE }],
+    () => ({
+      sourceId,
+      runId,
+      reason: PAGES_MISSING_ISSUE,
+      recordsAccepted: 0,
+      baseline: null,
+      pagesTotal: detail.total,
+      pagesRead: detail.read,
+      pagesLimit: detail.limit,
+    }),
+  );
+  if (review === undefined) throw new Error('internal: source_broken review missing');
+  return {
+    ...review,
+    kind: 'source_broken',
+    title: 'Pages left unread: some matches get no prices',
+  };
 }

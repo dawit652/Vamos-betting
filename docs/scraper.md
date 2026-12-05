@@ -124,7 +124,14 @@ they are read by the next kickoff in the source's own price rows (every 10 min w
 (economy, minimal, stop: computed each scheduler pass from the `api_credits_*` columns of the
 key's runs this month). A key with a daily request limit (API-Football's odds, fix 4 Dec 2026) is
 guarded by today's limit alone (reset 00:00 UTC; under 20% left economy, 10% minimal, 1% stop),
-never by the monthly pace, and has no budget alarms (its own alarm is `rate_limit_low`). Its alarms are `source_broken` items with the reasons `budget_low`,
+never by the monthly pace, and has no budget alarms (its own alarm is `rate_limit_low`). API-Football's
+odds pages (F1-F3, 5 Dec 2026; with a fixed 3 pages the Premier League's page 4, nine matches of the next
+round, was never read): its list runs in fixture-id order with the past week first, so a run reads page 1
+for `paging.total`, then from the last page back (follow-up requests: `ParseOutcome.followUps`, at most
+the adapter's `maxFollowUps` a run) until a page starts at or below the lowest fixture id the fixtures
+page names as still to come. At most `maxPages` (6) odds pages a run; a league that needs more opens
+`source_broken` with the reason `pages_missing` and texts the owner once; the next run that reads every
+page closes it. Its alarms are `source_broken` items with the reasons `budget_low`,
 `budget_exhausted`, `unauthorized` and `unexpected_cost` (runbook
 `docs/runbooks/odds-credits-low.md`); the back-office `/feed` page shows each key's credits
 and mode. The licensed-mode switch it once had (rule L3) was removed on the owner's decision.

@@ -110,8 +110,16 @@ export const ApiFootballConfigSchema = z
     season: z.number().int().min(2000).max(2100).optional(),
     /** Odds mode: the league's season is a calendar year (Brasileirão), not August to May. */
     calendarYear: z.boolean().default(false),
-    /** Odds mode: odds pages read each run (10 matches a page, the past week's included). */
-    pages: z.number().int().min(1).max(10).default(3),
+    /**
+     * Odds mode: no longer read (F2: a run follows the API's own page count); kept so the stored
+     * configurations of the first odds sources still load.
+     */
+    pages: z.number().int().min(1).max(10).optional(),
+    /**
+     * Odds mode: the most odds pages one run reads (10 matches a page): page 1, then from the last
+     * page back until every match to come is read (F2). Needing more raises an alarm.
+     */
+    maxPages: z.number().int().min(1).max(20).default(6),
     /** Odds mode: matches this many days ahead at most. */
     horizonDays: z.number().int().min(1).max(14).default(14),
     /** Odds mode: a match's odds last refreshed longer ago than this are not used. */
@@ -228,7 +236,7 @@ export function createApiFootballAdapter(
       league: config.league!,
       season: config.season,
       calendarYear: config.calendarYear,
-      pages: config.pages,
+      maxPages: config.maxPages,
       horizonDays: config.horizonDays,
       maxOddsAgeMinutes: config.maxOddsAgeMinutes,
       readRateLimit: readApiFootballRateLimit,

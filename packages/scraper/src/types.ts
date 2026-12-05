@@ -230,6 +230,13 @@ export interface ParseOutcome {
   marketOdds: MarketOddsObservation[];
   issues: ParseIssue[];
   stats: ParseStats;
+  /**
+   * Requests this page calls for in the same run, for an API whose answers alone say how many
+   * pages there are (API-Football's odds, rule F2). The runner fetches them after the planned
+   * requests, in order, never a URL twice and at most the adapter's `maxFollowUps` in one run; a
+   * page that fails, or is not stored (broken), adds none.
+   */
+  followUps?: FetchPlanItem[];
 }
 
 /**
@@ -281,6 +288,8 @@ export interface SourceAdapter {
    */
   readonly fastResults?: boolean;
   parse(doc: RawDocument): ParseOutcome;
+  /** The most requests the pages of one run may add (`ParseOutcome.followUps`); absent: none. */
+  readonly maxFollowUps?: number;
   /** A metered API: what it says each response cost, and what one request should cost. */
   readonly usage?: ApiUsageReader;
   /**

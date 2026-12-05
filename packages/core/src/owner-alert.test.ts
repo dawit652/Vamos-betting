@@ -18,6 +18,12 @@ const SAMPLES: readonly OwnerAlertInput[] = [
     sourceName: 'Football Data',
     reason: 'invalid_config',
   },
+  {
+    alarm: 'source_broken',
+    sourceId: 'src-a',
+    sourceName: 'API-Football odds: Premier League (on trial until its switch is on)',
+    reason: 'pages_missing',
+  },
   { alarm: 'source_stale', sourceId: 'src-b', sourceName: 'OpenLigaDB', daysUnchanged: 2 },
   { alarm: 'budget_low', creditKey: 'theoddsapi' },
   { alarm: 'alias_suspicious', count: 2, examples: ['salzburg -> FC Salzburg Frauen (women)'] },
@@ -141,6 +147,11 @@ describe('buildOwnerAlert', () => {
     ).toBe(
       'Football Data: its pages no longer read as before. Nothing from them is stored; the league runs on its other sources.',
     );
+    expect(
+      text({ alarm: 'source_broken', sourceId: 's', sourceName: 'Odds', reason: 'pages_missing' }),
+    ).toBe(
+      'Odds: pages left unread, so matches on them get no prices and stay closed. The pages read are used.',
+    );
     expect(text({ alarm: 'sms_receipt_rejected', smsId: 'x' })).toMatch(/stays credited/);
     expect(text({ alarm: 'ladder_shadow_failed' })).toMatch(/nothing was changed/);
   });
@@ -172,7 +183,7 @@ describe('buildOwnerAlert', () => {
       key({ alarm: 'source_stale', sourceId: 'a', sourceName: 'A', daysUnchanged: 9 }),
     );
     const keys = SAMPLES.map(key);
-    expect(new Set(keys).size).toBe(keys.length - 1); // the two source_broken samples share one
+    expect(new Set(keys).size).toBe(keys.length - 2); // the three source_broken samples share one
   });
 
   it('carries no personal data: no ids of SMS, phones or amounts', () => {

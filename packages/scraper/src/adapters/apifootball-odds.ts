@@ -15,6 +15,7 @@ import {
   type ParseCollector,
 } from './common';
 import { decimalToMilli } from './odds-price';
+import { PAGES_MISSING_ISSUE } from '../constants';
 
 /**
  * API-Football's pre-match odds as bookmaker prices (`market_odds`), the `odds` mode of the
@@ -25,10 +26,18 @@ import { decimalToMilli } from './odds-price';
  * 10 matches a page (`paging.total` pages, past matches of the week included), each with `league`,
  * `fixture` (id, date, timestamp: no team names), `update` (when its odds were last refreshed) and
  * `bookmakers` (id, name, bets: id, name, values: value, odd as text). So each run reads the
- * league's fixtures first (team names, from today to `horizonDays` ahead) and then `pages` odds
- * pages, all on the odds schedule and always in full (`revalidate: false`). The fixtures page
- * yields no records: it only names the matches of the odds pages that follow it in the same run
- * (the adapter is built for one run).
+ * league's fixtures first (team names, from today to `horizonDays` ahead) and then the odds pages,
+ * all on the odds schedule and always in full (`revalidate: false`). The fixtures page yields no
+ * records: it only names the matches of the odds pages that follow it in the same run (the adapter
+ * is built for one run).
+ *
+ * The odds pages (F2, 5 Dec 2026: with a fixed 3 pages the Premier League's page 4, nine matches of
+ * the next round, was never read): the list is in fixture-id order with the past week first, so
+ * the pages a run needs move through the week. Page 1 (planned) gives `paging.total`; the run then
+ * reads from the last page back (each page a follow-up) until a page starts at or below the lowest
+ * fixture id the fixtures page names as still to come: every match to come is read, and the pages
+ * of past matches between page 1 and the first page of matches to come are not. At most
+ * `maxPages` odds pages a run; a league that needs more raises PAGES_MISSING_ISSUE (an alarm).
  *
  * - Match Winner (bet 1: Home, Draw, Away) is the 1X2; Goals Over/Under (bet 5: "Over 2.5", "Under
  *   2.5") gives the over/under on half lines from 0.5 to 5.5 (others, such as 7.5 at 1.00, are
@@ -52,7 +61,8 @@ export interface ApiFootballOddsOptions {
   /** The season (its first year); undefined: worked out from the date (apiFootballSeason). */
   season: number | undefined;
   calendarYear: boolean;
-  pages: number;
+  /** The most odds pages one run reads, page 1 included (F2). */
+  maxPages: number;
   horizonDays: number;
   maxOddsAgeMinutes: number;
   readRateLimit: (headers: Readonly<Record<string, string>>) => RateLimitReading | null;
@@ -203,6 +213,63 @@ export function createApiFootballOddsAdapter(options: ApiFootballOddsOptions): S
   /** The matches the fixtures page of this run named, by fixture id. */
   const named = new Map<number, Named>();
   let fixturesRead = false;
+  /** F2: the page count page 1 reported, and the lowest fixture id of each odds page read. */
+  let pageTotal: number | null = null;
+  const pagesRead = new Map<number, number | null>();
+  const auth = { header: options.authHeader, secret: options.secret };
+  const oddsPage = (season: number, page: number): FetchPlanItem => ({
+    url: `https://${host}/odds?league=${league}&season=${season}&page=${page}`,
+    purpose: 'odds',
+    auth,
+    revalidate: false,
+  });
+
+  /** The lowest fixture id named as still to come within the horizon; null when none is. */
+  function lowestToCome(fetchedAt: Date): number | null {
+    const horizon = fetchedAt.getTime() + options.horizonDays * DAY_MS;
+    let lowest: number | null = null;
+    for (const [id, match] of named) {
+      const at = match.kickoff.getTime();
+      if (at <= fetchedAt.getTime() || at > horizon) continue;
+      if (lowest === null || id < lowest) lowest = id;
+    }
+    return lowest;
+  }
+
+  /**
+   * F2: the odds page to read after this one, or null. Page 1 learns the count and jumps to the
+   * last page; each later page steps back one until it starts at or below the lowest fixture to
+   * come (the list is in fixture-id order). Never page 1 again, never a page twice.
+   */
+  function nextOddsPage(
+    season: number,
+    page: number,
+    reported: number | null,
+    items: unknown[],
+    fetchedAt: Date,
+  ): { next: FetchPlanItem | null; missing: Record<string, number | null> | null } {
+    let lowestOnPage: number | null = null;
+    for (const raw of items) {
+      const id = isObject(raw) && isObject(raw.fixture) ? idOf(raw.fixture.id) : null;
+      if (id !== null && (lowestOnPage === null || id < lowestOnPage)) lowestOnPage = id;
+    }
+    pagesRead.set(page, lowestOnPage);
+    if (page === 1) pageTotal = reported;
+    const none = { next: null, missing: null };
+    if (pageTotal === null || pageTotal <= 1) return none;
+    const toCome = lowestToCome(fetchedAt);
+    if (toCome === null) return none;
+    if (page !== 1 && lowestOnPage !== null && lowestOnPage <= toCome) return none;
+    const next = page === 1 ? pageTotal : page - 1;
+    if (next <= 1 || pagesRead.has(next)) return none;
+    if (pagesRead.size >= options.maxPages) {
+      return {
+        next: null,
+        missing: { total: pageTotal, read: pagesRead.size, limit: options.maxPages, next },
+      };
+    }
+    return { next: oddsPage(season, next), missing: null };
+  }
 
   /** A price, counting unreadable ones (a wrong format) apart from impossible ones (1.00). */
   function milliOf(value: unknown, tally: Tally): number | null {
@@ -423,28 +490,20 @@ export function createApiFootballOddsAdapter(options: ApiFootballOddsOptions): S
     plan(now: Date): FetchPlanItem[] {
       const season = options.season ?? apiFootballSeason(now, options.calendarYear);
       const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
-      const auth = { header: options.authHeader, secret: options.secret };
-      const base = `https://${host}`;
-      const items: FetchPlanItem[] = [
+      return [
         {
-          url: `${base}/fixtures?league=${league}&season=${season}&from=${isoDay(today)}&to=${isoDay(
-            today + options.horizonDays * DAY_MS,
-          )}&timezone=UTC`,
+          url: `https://${host}/fixtures?league=${league}&season=${season}&from=${isoDay(
+            today,
+          )}&to=${isoDay(today + options.horizonDays * DAY_MS)}&timezone=UTC`,
           purpose: 'odds',
           auth,
           revalidate: false,
         },
+        // F2: page 1 says how many pages there are; the pages after it are follow-ups.
+        oddsPage(season, 1),
       ];
-      for (let page = 1; page <= options.pages; page += 1) {
-        items.push({
-          url: `${base}/odds?league=${league}&season=${season}&page=${page}`,
-          purpose: 'odds',
-          auth,
-          revalidate: false,
-        });
-      }
-      return items;
     },
+    maxFollowUps: Math.max(0, options.maxPages - 1),
     parse(doc: RawDocument): ParseOutcome {
       const { collector, usable } = startParse(descriptor.id, doc);
       if (!usable) return collector.outcome();
@@ -494,17 +553,30 @@ export function createApiFootballOddsAdapter(options: ApiFootballOddsOptions): S
         return collector.outcome();
       }
       const paging = isObject(json.paging) ? json.paging : {};
-      const total = typeof paging.total === 'number' ? paging.total : null;
-      if (request.page === options.pages && total !== null && total > options.pages) {
+      const reported =
+        typeof paging.total === 'number' && Number.isSafeInteger(paging.total) && paging.total >= 1
+          ? paging.total
+          : null;
+      readOdds(json.response, collector, doc.fetchedAt);
+      // A page that is not stored (fatal) says nothing about the pages after it.
+      if (collector.isFatal) return collector.outcome();
+      const { next, missing } = nextOddsPage(
+        request.season,
+        request.page ?? 1,
+        reported,
+        json.response,
+        doc.fetchedAt,
+      );
+      if (missing !== null) {
         collector.issue(
-          'warning',
-          'pages_missing',
-          `the league has ${total} odds pages and ${options.pages} are read: raise "pages"`,
-          { total, pages: options.pages },
+          'error',
+          PAGES_MISSING_ISSUE,
+          `the matches to come span more odds pages than the ${options.maxPages} a run reads: raise "maxPages"`,
+          missing,
         );
       }
-      readOdds(json.response, collector, doc.fetchedAt);
-      return collector.outcome();
+      const outcome = collector.outcome();
+      return next === null ? outcome : { ...outcome, followUps: [next] };
     },
   };
 }

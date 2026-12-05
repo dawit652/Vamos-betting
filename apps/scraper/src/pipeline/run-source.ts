@@ -35,6 +35,7 @@ import {
   normalizeName,
   resolveCompetition,
   resolveTeam,
+  pagesMissingReview,
   safeParse,
   sourceBrokenReview,
   suggestCompetitions,
@@ -42,8 +43,10 @@ import {
   toRawDocument,
   MARKET_ODDS_LINK_WINDOW_MS,
   MARKET_ODDS_MAX_AGE_MS,
+  PAGES_MISSING_ISSUE,
   SHAPE_BASELINE_RUNS,
   type AliasIndex,
+  type FetchPlanItem,
   type FetchResult,
   type MarketOddsObservation,
   type Observation,
@@ -106,6 +109,22 @@ const RANK: Record<'ok' | 'broken' | 'failed' | 'blocked', number> = {
   blocked: 3,
 };
 type Outcome = keyof typeof RANK;
+
+/** The counts a pages_missing issue carries (F3), read defensively: an issue is JSON. */
+function pagesMissingDetail(issue: ScrapeRunIssueJson): {
+  total: number | null;
+  read: number;
+  limit: number;
+} {
+  const context: Record<string, unknown> = issue.context ?? {};
+  const count = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    total: count(context.total),
+    read: count(context.read) ?? 0,
+    limit: count(context.limit) ?? 0,
+  };
+}
 
 interface ResolvedIds {
   competitionId: string | null;
@@ -495,8 +514,14 @@ async function execute(
           answered: 0,
           reading: null as RateLimitReading | null,
         };
+  /** The planned requests, then the follow-ups their pages called for (F1), each URL once. */
+  const queue: FetchPlanItem[] = [...plan];
+  const queued = new Set(queue.map((item) => item.url));
+  const followUpLimit = adapter.maxFollowUps ?? 0;
+  let followUps = 0;
   try {
-    for (const item of plan) {
+    for (let index = 0; index < queue.length; index += 1) {
+      const item = queue[index]!;
       counts.requests += 1;
       const result: FetchResult = await ctx.fetcher.fetch(item, {
         allowedHosts: adapter.allowedHosts,
@@ -695,6 +720,27 @@ async function execute(
       counts.results += stored.results;
       pagesParsed += 1;
       currentUrl = null;
+      // F1: the pages a stored page calls for, after the planned ones (a broken page adds none).
+      for (const next of parsed.followUps ?? []) {
+        if (queued.has(next.url)) continue;
+        if (followUps >= followUpLimit) {
+          issues.push({
+            severity: 'error',
+            code: PAGES_MISSING_ISSUE,
+            message: `the pages call for more than the ${followUpLimit} requests a run may add`,
+            context: {
+              url: next.url,
+              total: null,
+              read: pagesParsed,
+              limit: plan.length + followUpLimit,
+            },
+          });
+          break;
+        }
+        queued.add(next.url);
+        queue.push(next);
+        followUps += 1;
+      }
     }
   } catch (error) {
     // A bug or an archive/database failure: the run failed, whatever was committed stays valid.
@@ -707,14 +753,42 @@ async function execute(
 
   const status: ScrapeRunStatus = outcome;
   const errorText = issues.find((i) => i.fatal || i.code === 'run_crashed')?.message ?? null;
+  /** F3: pages left unread; the first such issue of the run speaks for it. */
+  const pagesMissing = issues.find((i) => i.code === PAGES_MISSING_ISSUE);
   await ctx.db.transaction(async (tx) => {
-    // Only a run that parsed a page shows the source parses again; a 304 shows nothing.
-    if (status === 'ok' && pagesParsed > 0) {
+    // Only a run that parsed a page shows the source parses again; a 304 shows nothing. A run
+    // that left pages unread is not whole: its item stays open.
+    if (status === 'ok' && pagesParsed > 0 && pagesMissing === undefined) {
       await closeReviewItemsBySubject(tx, subjectKey, {
         kinds: ['source_broken'],
         resolution: 'the source parses as before again',
         now: ctx.clock(),
       });
+    }
+    if (pagesMissing !== undefined) {
+      const review = pagesMissingReview(source.id, run.id, pagesMissingDetail(pagesMissing));
+      const opened = await openReviewItem(tx, {
+        kind: review.kind,
+        subjectKey: review.subjectKey,
+        severity: review.severity,
+        title: review.title,
+        payload: review.payload,
+        now: ctx.clock(),
+      });
+      // Once per episode, like a broken page.
+      if (opened.created) {
+        await enqueueOwnerAlert(
+          tx,
+          ctx.config.ownerAlerts,
+          {
+            alarm: 'source_broken',
+            sourceId: source.id,
+            sourceName: source.name,
+            reason: 'pages_missing',
+          },
+          ctx.clock(),
+        );
+      }
     }
     await finishRun(tx, run.id, {
       status,

@@ -8,7 +8,6 @@
     "secret": "SCRAPER_SECRET_API_FOOTBALL",
     "sport": "football",
     "mode": "odds",
-    "league": 66,
-    "pages": 4
+    "league": 66
   }
 }
