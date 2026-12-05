@@ -48,6 +48,8 @@ import {
 } from '@/lib/feed';
 import { formatDateTime, formatEtb, humanize } from '@/lib/format';
 import { boardAlias } from '@/lib/board-alias';
+import { describeError } from '@/lib/errors';
+import { similarTeamCandidates, type SimilarTeam } from '@/lib/feed-merge';
 
 type Resolve = (body: Record<string, unknown>) => Promise<void>;
 
@@ -162,6 +164,12 @@ function AddTeam({ raw, resolve }: { raw: string; resolve: Resolve }) {
   const [shortName, setShortName] = useState('');
   const [country, setCountry] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // A refused add: the similar clubs and the body to send again with `force`.
+  const [similar, setSimilar] = useState<{
+    message: string;
+    candidates: SimilarTeam[];
+    body: Record<string, unknown>;
+  } | null>(null);
   return (
     <div>
       <h3>Add as a new club</h3>
@@ -200,15 +208,44 @@ function AddTeam({ raw, resolve }: { raw: string; resolve: Resolve }) {
             return;
           }
           setError(null);
-          await resolve({
+          setSimilar(null);
+          const body = {
             decision: 'add_team',
             name: am.trim() === '' ? { en: name } : { en: name, am: am.trim() },
             shortName: short,
             ...(code === '' ? {} : { countryCode: code }),
-          });
+          };
+          try {
+            await resolve(body);
+          } catch (e) {
+            const candidates = similarTeamCandidates(e);
+            if (candidates === null) throw e;
+            setSimilar({ message: describeError(e), candidates, body });
+          }
         }}
       />
       {error !== null && <Notice>{error}</Notice>}
+      {similar !== null && (
+        <div>
+          <Notice>{similar.message}</Notice>
+          <ul>
+            {similar.candidates.map((c) => (
+              <li key={c.id}>
+                {c.name}
+                {c.shortName !== c.name ? ` (${c.shortName})` : ''}
+                {c.countryCode !== null ? `, ${c.countryCode}` : ''}
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">
+            Map the name to one of these instead, or create the club anyway if it is another club.
+          </p>
+          <ActionButton
+            label="Create anyway"
+            onAction={() => resolve({ ...similar.body, force: true })}
+          />
+        </div>
+      )}
     </div>
   );
 }

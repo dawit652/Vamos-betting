@@ -40,6 +40,8 @@ export const FEED_ROUTE_PERMISSIONS = {
   'GET /admin/feed/aliases': 'trading.view',
   'POST /admin/feed/aliases': 'trading.status',
   'DELETE /admin/feed/aliases/:id': 'trading.status',
+  'GET /admin/feed/teams': 'trading.view',
+  'POST /admin/feed/teams/merge': 'trading.status',
   'PUT /admin/feed/sources/:id': 'trading.status',
   'GET /admin/feed/competitions': 'trading.view',
   'PUT /admin/feed/competitions/:id': 'settings.edit',
@@ -573,6 +575,81 @@ export const RemoveAliasResponse = z.object({ removed: AliasView });
 export type RemoveAliasResponse = z.infer<typeof RemoveAliasResponse>;
 
 // ---------------------------------------------------------------------------
+// Duplicate teams (Fix E, P3; docs/scraper.md "Duplicate teams").
+
+/** GET /admin/feed/teams: football teams whose name, short name or alias contains `q`. */
+export const TeamSearchQuery = z.object({
+  q: z.string().trim().min(1).max(120),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type TeamSearchQuery = z.infer<typeof TeamSearchQuery>;
+
+export const TeamSearchRowView = z.object({
+  id: z.string(),
+  name: z.string(),
+  shortName: z.string(),
+  countryCode: z.string().nullable(),
+  /** A team a board match created: it can be merged into a catalogue team, never kept. */
+  board: z.boolean(),
+  /** Events not yet resulted that are still open (scheduled, postponed, live). */
+  openEvents: Count,
+  events: Count,
+  aliases: Count,
+  /** The alias that matched when none of the team's own names did. */
+  matchedAlias: z.string().nullable(),
+});
+export type TeamSearchRowView = z.infer<typeof TeamSearchRowView>;
+
+/** Exact names first, then the teams with the most open events. */
+export const TeamSearchResponse = z.object({ total: Count, teams: z.array(TeamSearchRowView) });
+export type TeamSearchResponse = z.infer<typeof TeamSearchResponse>;
+
+/**
+ * POST /admin/feed/teams/merge (audited): the duplicate's events, sources, aliases, names,
+ * ratings and logo move to the kept team; of a twin pair (the same match under both teams) the
+ * copy nobody bet on is cancelled. `dryRun: true` runs the whole merge and rolls it back: the
+ * preview. 404 `team`; 409 `merge_keep_board`, `merge_teams_met`, `merge_twin_has_bets`,
+ * `merge_twin_live`; 422 `merge_same_team`, `merge_other_sport`.
+ */
+export const MergeTeamsRequest = z.strictObject({
+  keepTeamId: Id,
+  dropTeamId: Id,
+  dryRun: z.boolean().default(false),
+});
+export type MergeTeamsRequest = z.infer<typeof MergeTeamsRequest>;
+
+export const MergedTwinView = z.object({
+  /** The copy, cancelled: every market void, no money moves. */
+  cancelledEventId: z.string(),
+  cancelledGameId: z.string(),
+  keptEventId: z.string(),
+  keptGameId: z.string(),
+});
+export type MergedTwinView = z.infer<typeof MergedTwinView>;
+
+export const MergeTeamsResponse = z.object({
+  dryRun: z.boolean(),
+  keep: z.object({ id: z.string(), name: z.string(), shortName: z.string() }),
+  drop: z.object({ id: z.string(), name: z.string(), shortName: z.string(), board: z.boolean() }),
+  eventsMoved: Count,
+  /** A board team keeps its board events (they never use our teams). */
+  boardEventsLeft: Count,
+  twins: z.array(MergedTwinView),
+  observationsMoved: Count,
+  marketOddsMoved: Count,
+  aliasesMoved: Count,
+  /** The duplicate's names, now aliases of the kept team for every source. */
+  aliasesAdded: z.array(z.string()),
+  /** Names that already map to a third team: left as they are for a person to check. */
+  aliasesSkipped: z.array(z.string()),
+  ratingsCopied: z.boolean(),
+  logoMoved: z.boolean(),
+  /** A catalogue duplicate is deleted; a board team stays for its board events. */
+  dropDeleted: z.boolean(),
+});
+export type MergeTeamsResponse = z.infer<typeof MergeTeamsResponse>;
+
+// ---------------------------------------------------------------------------
 // Review queue payloads. Each kind's `payload` has the shape below; the wire
 // type of a payload is an object, and the UI reads it with parseReviewPayload.
 
@@ -891,6 +968,8 @@ export const ResolveReviewRequest = z.discriminatedUnion('decision', [
     /** ISO 3166-1 alpha-2, or with a subdivision as the catalogue has it (GB-ENG). */
     countryCode: TeamCountryCode.optional(),
     sourceId: Id.optional(),
+    /** Fix E: create it although a similar team exists (409 team_similar), after checking. */
+    force: z.boolean().optional(),
   }),
   z.strictObject({ decision: z.literal('open_betting') }),
   z.strictObject({ decision: z.literal('apply_result'), note: Note.optional() }),

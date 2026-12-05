@@ -801,6 +801,27 @@ jk bb as ac ca cd ud sv fsv vfb vfl tsg ssc`, with a number just before one at t
   full-time upstreams protect the competition's results (R2); never after a person dismissed the name or removed an
   alias of the spelling. Only a source's fetch applies it. It writes an alias and nothing else: events, prices
   and results follow through re-resolution and the gates as for any alias.
+- **N5 Duplicate teams (owner's P3, 5 Dec 2026; `packages/db/src/scrape/team-merge.ts`).** One club is one
+  catalogue team.
+  - **Guard.** Adding a team (the review queue's add_team, by a person or the agent key) is refused with
+    `team_exists` when its normalised name or short name already is a team's name, short name or alias, and with
+    `team_similar` when a team of the same country (or one without a country) has the same name with the legal
+    form taken off (N2b), or else exactly one such team's name holds all the new name's words, or the other way
+    round ("Jagiellonia" and "Jagiellonia Bialystok"). The refusal names the candidates: map the name to one, or
+    send `force` when it really is another club. A board team is never a candidate.
+  - **Merge** (Back office → Feed → Aliases → Merge duplicate teams; the agent's `admin_teams_merge`;
+    `trading.status`; audited `scrape.team.merged`): the duplicate's events, source listings, price rows,
+    aliases, names (as aliases for every source), ratings (when the kept team has none) and logo move to the
+    kept team. A catalogue duplicate is deleted. A board team keeps its own board matches and stays for them;
+    its names now resolve to the catalogue team, so the board rule (a match with a team of our own catalogue is
+    never created) holds for that club. A board team is never the kept team. Refused when the two teams played
+    each other (two clubs).
+  - **Twin events.** When the same match exists under both teams (one competition, the same home and away team
+    after the merge, both open, kickoffs at most 48 hours apart: `TWIN_WINDOW_MS`), the copy nobody bet on (no bet
+    leg, no jackpot game) is cancelled (every market void, no money moves), its fixture key is freed
+    (`…|merged:<id>`) and its review items close. The copy with bets stays, else the one a source listed last,
+    else the older one. Both with bets, or a copy already live: refused, a person decides. A dry run (Preview in
+    the back office, the agent without `confirm`) runs the whole merge and rolls it back.
 - **T1 Time zones.** `zonedToUtc` uses an explicit IANA zone. A local time that
   does not exist (DST gap) or is ambiguous (DST overlap) is rejected with an
   issue; the record is dropped. Never guessed.

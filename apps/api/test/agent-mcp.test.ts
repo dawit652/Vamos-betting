@@ -198,6 +198,7 @@ describe('the MCP protocol', () => {
       'admin_feed_review',
       'admin_feed_review_item',
       'admin_feed_competitions',
+      'admin_feed_teams',
     ]);
     for (const t of tools) {
       expect(t.inputSchema.type, t.name).toBe('object');

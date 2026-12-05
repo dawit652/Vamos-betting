@@ -9,6 +9,10 @@ import {
   CreateAliasRequest,
   CreateAliasResponse,
   RemoveAliasResponse,
+  MergeTeamsRequest,
+  MergeTeamsResponse,
+  TeamSearchQuery,
+  TeamSearchResponse,
   FEED_RESOLVE_DECISION_KINDS,
   FEED_SPORTS,
   FeedCompetitionsResponse,
@@ -80,6 +84,7 @@ import {
   boardOddsSummary,
   countReviewItemsByKind,
   DomainError,
+  findTeams,
   getBoardPricing,
   getApiFootballPricing,
   apiFootballPriceSummary,
@@ -98,6 +103,7 @@ import {
   listReviewItems,
   listSources,
   marketsWithSelections,
+  mergeTeams,
   nextMarketOddsKickoffs,
   recentAcceptedCounts,
   recordEventPriced,
@@ -122,6 +128,7 @@ import {
   type DbExecutor,
   type DbTransaction,
   type LiveMessage,
+  type MergeTeamsOutcome,
   type ScrapeReviewItem,
   type StaffActor,
   type SourceHealth,
@@ -139,10 +146,12 @@ import {
   heldKeyOf,
   isCalibrated,
   kickoffEvidenceOptions,
+  legalFormStripped,
   MIN_LEAD_MS,
   MIN_RATING_MATCHES,
   NAROBET_FRESHNESS_STEPS,
   NAROBET_PRICES_MAX_AGE_FAR_MS,
+  nameTokens,
   normalizeName,
   ratingsKey,
   REPRICE_SUBJECT_SUFFIX,
@@ -1239,6 +1248,35 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
   );
 
   // -------------------------------------------------------------------------
+  // Duplicate teams (Fix E, P3).
+
+  /** Football teams by name, short name or alias, with their open events: read before a merge. */
+  app.get('/admin/feed/teams', { config: { staff: 'trading.view' } }, async (request) => {
+    const query = parseInput(TeamSearchQuery, request.query);
+    return wire(
+      TeamSearchResponse,
+      await findTeams(deps.db, { q: query.q, normalize: normalizeName, limit: query.limit }),
+    );
+  });
+
+  /**
+   * Merges a duplicate team into the kept one (mergeTeamsInTx); `dryRun` previews it. Alias
+   * writes need trading.status, and so does this: a cancelled twin copy never has a bet.
+   */
+  app.post('/admin/feed/teams/merge', { config: { staff: 'trading.status' } }, async (request) => {
+    const input = parseInput(MergeTeamsRequest, request.body);
+    const outcome = await mergeTeamsInTx(deps, {
+      keepTeamId: input.keepTeamId,
+      dropTeamId: input.dropTeamId,
+      dryRun: input.dryRun,
+      actor: staffActor(request),
+      now: deps.clock(),
+    });
+    if (!input.dryRun) await publishLive(app, outcome.messages);
+    return wire(MergeTeamsResponse, mergeView(outcome, input.dryRun));
+  });
+
+  // -------------------------------------------------------------------------
   // Competition policy.
 
   /** Every market family with the weekly job's state and the stored history test (task A12). */
@@ -1460,6 +1498,99 @@ export async function reviewDetailView(deps: AppDeps, id: string) {
   return {
     item: reviewView(item),
     comparison: await reviewMarketComparison(deps.db, item, deps.clock()),
+  };
+}
+
+/** Thrown inside a team merge's transaction to roll a dry run back; carries the outcome. */
+class MergeDryRun extends Error {
+  constructor(readonly outcome: MergeTeamsOutcome) {
+    super('dry run');
+  }
+}
+
+/**
+ * Fix E (P3; docs/scraper.md "Duplicate teams"): merges a duplicate team into the kept one in one
+ * transaction (mergeTeams: events, sources, aliases, names, ratings and logo move to the kept
+ * team; of a twin pair the copy nobody bet on is cancelled; audited scrape.team.merged). Shared by
+ * POST /admin/feed/teams/merge and the agent MCP's admin_teams_merge tool, which names its key
+ * (`agent`: audited agent.teams_merged with its evidence). With `dryRun` everything runs and is
+ * rolled back, and no live message is due. The caller has checked trading.status and publishes the
+ * messages after the commit. Throws mergeTeams' DomainErrors (404, 409, 422) to refuse.
+ */
+export async function mergeTeamsInTx(
+  deps: AppDeps,
+  input: {
+    keepTeamId: string;
+    dropTeamId: string;
+    dryRun: boolean;
+    actor: StaffActor;
+    now: Date;
+    agent?: { keyId: string; name: string; evidence: string };
+  },
+): Promise<MergeTeamsOutcome> {
+  const keepTeamId = parseUuid(input.keepTeamId, 'Team');
+  const dropTeamId = parseUuid(input.dropTeamId, 'Team');
+  const { actor, agent } = input;
+  return inTx(deps, async (tx) => {
+    const outcome = await mergeTeams(
+      tx,
+      { keepTeamId, dropTeamId, normalize: normalizeName, now: input.now },
+      actor,
+    );
+    if (agent !== undefined) {
+      await writeAudit(tx, {
+        actorType: 'admin',
+        actorId: actor.adminId,
+        action: 'agent.teams_merged',
+        targetType: 'team',
+        targetId: keepTeamId,
+        metadata: {
+          dropTeamId,
+          eventsMoved: outcome.eventsMoved,
+          twinsCancelled: outcome.twins.map((t) => t.cancelledGameId),
+          via: 'agent',
+          agentKeyId: agent.keyId,
+          agentKeyName: agent.name,
+          agentEvidence: agent.evidence,
+        },
+        ip: null,
+      });
+    }
+    if (input.dryRun) throw new MergeDryRun(outcome);
+    return outcome;
+  }).catch((error: unknown) => {
+    if (error instanceof MergeDryRun) return { ...error.outcome, messages: [] };
+    throw error;
+  });
+}
+
+/** A merge outcome on the wire (MergeTeamsResponse). */
+export function mergeView(outcome: MergeTeamsOutcome, dryRun: boolean): MergeTeamsResponse {
+  return {
+    dryRun,
+    keep: { id: outcome.keep.id, name: outcome.keep.name.en, shortName: outcome.keep.shortName },
+    drop: {
+      id: outcome.drop.id,
+      name: outcome.drop.name.en,
+      shortName: outcome.drop.shortName,
+      board: outcome.drop.board,
+    },
+    eventsMoved: outcome.eventsMoved,
+    boardEventsLeft: outcome.boardEventsLeft,
+    twins: outcome.twins.map((t) => ({
+      cancelledEventId: t.cancelledEventId,
+      cancelledGameId: String(t.cancelledGameId),
+      keptEventId: t.keptEventId,
+      keptGameId: String(t.keptGameId),
+    })),
+    observationsMoved: outcome.observationsMoved,
+    marketOddsMoved: outcome.marketOddsMoved,
+    aliasesMoved: outcome.aliasesMoved,
+    aliasesAdded: outcome.aliasesAdded,
+    aliasesSkipped: outcome.aliasesSkipped,
+    ratingsCopied: outcome.ratingsCopied,
+    logoMoved: outcome.logoMoved,
+    dropDeleted: outcome.dropDeleted,
   };
 }
 
@@ -1718,6 +1849,9 @@ export async function resolveReviewInTx(
             aliasNorm: normalizeName(payload.raw),
             sourceId,
             normalize: normalizeName,
+            relax: legalFormStripped,
+            tokens: nameTokens,
+            force: input.force === true,
           },
           actor,
         );

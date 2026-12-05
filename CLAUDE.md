@@ -43,10 +43,10 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec, first account,
-   `claude/eager-cerf-ox9vkq`: H1-H5, Saudi (API-Football 307), no-tax betslip + scores in My Bets deployed
-   (server runs `a2c2117`); no migration, next free 0092. Done by key: Primeira Liga on market, LaLiga J16
-   kickoffs, `apifootball-odds-sa1` on, the 307 label mapped to `saudi-pro-league`. Next: Fix E (owner: go).
-   **Owner:** Settings → Winnings tax → Rate 0.
+   `claude/eager-cerf-ox9vkq`: the server runs `a2c2117` (H1-H5, Saudi, no-tax betslip, scores). Fix E
+   (duplicate teams: guard, merge panel, `admin_teams_merge`; no migration, next free 0092) is pushed,
+   NOT deployed yet: owner deploys, then the key merges the six twins and the CL duplicates (dry run
+   first; remaining-tasks.md top). **Owner:** Settings → Winnings tax → Rate 0.
 
 ## Overview
 
@@ -100,7 +100,7 @@ Node 22 and pnpm 10. Run these from the repository root.
 - **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Hulusport's, Narobet's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
 - **AI agent MCP** (owner, 1 to 4 Dec 2026: "Claude Code approve odds and other fixes"; docs/deployment.md,
   "AI agent access"): `/agent/mcp` reads; writing needs opt-in scopes (with `admin`, never on an older
-  key): `feed_write` (names, teams, dismiss items that move no money), `trading_write` (open betting
+  key): `feed_write` (names, teams, merge duplicate teams, dismiss items that move no money), `trading_write` (open betting
   only with the bulk open's checks plus K2, approve price moves, take or confirm kickoffs, set team
   ratings by hand), `results_write` (apply
   results), `settings_write` (allowlisted feed switches, a competition's price source included). Each write acts as the key's admin with that

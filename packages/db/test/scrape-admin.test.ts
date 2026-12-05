@@ -28,6 +28,7 @@ import {
   upsertSource,
 } from '../src/index';
 import { auditLog, scrapeReviewItems, teamAliases, teams } from '../src/schema/index';
+import { scrapeBoardTeams } from '../src/schema/scrape';
 import { dropTestDatabase, errorText, pgCode } from './helpers';
 import {
   addSource,
@@ -703,6 +704,70 @@ describe('addTeamWithAlias', () => {
     ).catch((e: unknown) => e);
     expect(dupAlias).toMatchObject({ status: 409, code: 'team_exists' });
     expect(await ctx.handle.db.select().from(teams)).toHaveLength(before.length);
+  });
+
+  describe('a similar name (Fix E, P3)', () => {
+    const LEGAL = new Set(['fc', 'sk', 'nk', 'fk']);
+    const tokens = (n: string) => (n === '' ? [] : n.split(' '));
+    const relax = (n: string) => {
+      const words = tokens(n);
+      while (words.length > 1 && LEGAL.has(words[0]!)) words.shift();
+      while (words.length > 1 && LEGAL.has(words[words.length - 1]!)) words.pop();
+      return words.join(' ');
+    };
+    const add = (name: string, countryCode: string | null, extra: { force?: boolean } = {}) =>
+      tx((t) =>
+        addTeamWithAlias(
+          t,
+          {
+            ...base,
+            countryCode,
+            name: { en: name },
+            shortName: name.slice(0, 40),
+            aliasNorm: norm(name),
+            relax,
+            tokens,
+            ...extra,
+          },
+          STAFF,
+        ),
+      );
+
+    it('refuses the same name without its legal form, unless forced', async () => {
+      const brann = await add('Brann', 'NO');
+      const refused = await add('SK Brann', 'NO').catch((e: unknown) => e);
+      expect(refused).toMatchObject({
+        status: 409,
+        code: 'team_similar',
+        details: { candidates: [expect.objectContaining({ id: brann.teamId })] },
+      });
+      const forced = await add('SK Brann', 'NO', { force: true });
+      expect(forced.teamId).not.toBe(brann.teamId);
+    });
+
+    it('refuses the one team whose name holds every word, never one of another country', async () => {
+      const jag = await add('Jagiellonia Bialystok', 'PL');
+      expect(await add('Jagiellonia', 'PL').catch((e: unknown) => e)).toMatchObject({
+        code: 'team_similar',
+        details: { candidates: [expect.objectContaining({ id: jag.teamId })] },
+      });
+      await expect(add('Jagiellonia', 'CZ')).resolves.toMatchObject({ teamId: expect.any(String) });
+    });
+
+    it('lets a common word through, and never proposes a board team', async () => {
+      await add('Dynamo Kyiv', 'UA');
+      await add('Dynamo Dresden', 'DE');
+      await expect(add('Dynamo', null)).resolves.toMatchObject({ teamId: expect.any(String) });
+
+      const [board] = await ctx.handle.db
+        .insert(teams)
+        .values({ sportId: 'football', name: { en: 'Celje' }, shortName: 'Celje (b0a1)' })
+        .returning({ id: teams.id });
+      await ctx.handle.db
+        .insert(scrapeBoardTeams)
+        .values({ board: 'narobet', rawName: 'Celje', teamId: board!.id });
+      await expect(add('NK Celje', 'SI')).resolves.toMatchObject({ teamId: expect.any(String) });
+    });
   });
 });
 

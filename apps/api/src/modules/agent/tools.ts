@@ -27,6 +27,7 @@ import {
 } from '@vamos/core';
 import {
   DomainError,
+  findTeams,
   getApiFootballPricing,
   getCompetitionPolicy,
   getDashboard,
@@ -51,7 +52,7 @@ import {
   type LiveMessage,
 } from '@vamos/db';
 import { adminUsers, cashierShops, competitions } from '@vamos/db/schema';
-import { MIN_LEAD_MS } from '@vamos/scraper';
+import { MIN_LEAD_MS, normalizeName } from '@vamos/scraper';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
@@ -59,6 +60,8 @@ import type { AppDeps } from '../../deps';
 import { inTx, publishLiveWith } from '../admin/common';
 import {
   feedHealthView,
+  mergeTeamsInTx,
+  mergeView,
   openItemWithinTolerance,
   resolveReviewInTx,
   setTeamRatingsByHand,
@@ -768,6 +771,12 @@ const AgentDecisionFields = {
     .optional(),
   shortName: z.string().max(200).optional(),
   countryCode: z.string().max(20).optional(),
+  force: z
+    .boolean()
+    .optional()
+    .describe(
+      'add_team: create it although the refusal named a similar team, only once you checked it is another club',
+    ),
 };
 const AgentDecision = z.object(AgentDecisionFields).strict();
 type AgentDecision = z.infer<typeof AgentDecision>;
@@ -833,6 +842,7 @@ async function decideReviewItem(
               shortName: args.shortName,
               countryCode: args.countryCode,
               sourceId: args.sourceId,
+              force: args.force,
             }
           : args.decision === 'apply_kickoff'
             ? { decision: args.decision, kickoff: args.kickoff }
@@ -905,7 +915,7 @@ async function decideReviewItem(
 }
 
 const REVIEW_DECISIONS_TEXT =
-  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item: the earliest proposed, or kickoff, any time a source of ours gives for the match; it also records the admin's confirmation of that start, K2's C3, so betting is not closed again on what the sources said before) and dismisses an odds approval or a kickoff change (one that reports an earlier kickoff only with evidence that ours is right); results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
+  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode; refused as team_similar when a catalogue team has a similar name: map to it, or force: true once you checked it is another club) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item: the earliest proposed, or kickoff, any time a source of ours gives for the match; it also records the admin's confirmation of that start, K2's C3, so betting is not closed again on what the sources said before) and dismisses an odds approval or a kickoff change (one that reports an earlier kickoff only with evidence that ours is right); results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
 
 const adminFeedReviewResolve = tool({
   name: 'admin_feed_review_resolve',
@@ -1479,6 +1489,85 @@ const adminTeamRatingsSet = tool({
   },
 });
 
+const adminFeedTeams = tool({
+  name: 'admin_feed_teams',
+  title: 'Find teams (duplicates)',
+  description:
+    'Football teams whose name, short name or alias contains q, with country, openEvents (not resulted and still open), events, aliases, matchedAlias (when only an alias matched) and board (true: a team a board match created, which can be merged into a catalogue team but is never the one kept). Exact names first, then the most open events. Use it to find the same club twice (e.g. "Brann" and "SK Brann") before admin_teams_merge, which takes these ids.',
+  scope: 'admin',
+  input: z
+    .object({
+      q: z.string().trim().min(1).max(60),
+      limit: z.number().int().min(1).max(50).default(20),
+    })
+    .strict(),
+  run: async ({ deps }, { q, limit }) => findTeams(deps.db, { q, normalize: normalizeName, limit }),
+});
+
+const adminTeamsMerge = tool({
+  name: 'admin_teams_merge',
+  title: 'Merge duplicate teams',
+  description: `Merges a duplicate team into the team that stays, as the back office's Feed → Aliases → Merge teams does, as the admin who made this key (trading.status). The duplicate's events, source listings, aliases, names (they become aliases of the kept team for every source), ratings (when the kept team has none) and logo move to the kept team, and the duplicate is deleted; a board team stays for its board matches, and is never the one kept. Where both teams have the same match (twin events), the copy nobody bet on is cancelled (every market void, no money moves). Refused when both copies have bets or the copy is live (a person decides), when the two teams played each other (two clubs), or when the kept team is a board team. Only for the same club twice: check it with admin_feed_teams and name the evidence (country, city, the sources' names or ids). Up to 20 pairs, each in its own transaction; without confirm: true nothing is written (the dry run shows what would move and which twin would be cancelled). Audited with this key's name and evidence; each pair counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: 'feed_write',
+  write: true,
+  input: z
+    .object({
+      items: z
+        .array(
+          z.object({ keepTeamId: z.uuid(), dropTeamId: z.uuid(), evidence: Evidence }).strict(),
+        )
+        .min(1)
+        .max(20),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now, principal, log }, args) => {
+    distinct(
+      args.items.map((i) => i.dropTeamId),
+      'duplicate team',
+    );
+    if ((await actingAdminRole(deps, principal, now, ['trading.status'])) === null) {
+      throw new ToolError(
+        'The admin who made this key may not merge teams now (needs trading.status; or disabled or locked).',
+      );
+    }
+    if (args.confirm && !takeAgentWrite(principal.keyId, now.getTime(), args.items.length)) {
+      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} writes an hour: try again later.`);
+    }
+    const actor = { adminId: principal.createdBy, ip: null };
+    const messages: LiveMessage[] = [];
+    const results: Array<Record<string, unknown>> = [];
+    for (const item of args.items) {
+      results.push(
+        await perItem({ keepTeamId: item.keepTeamId, dropTeamId: item.dropTeamId }, async () => {
+          const outcome = await mergeTeamsInTx(deps, {
+            keepTeamId: item.keepTeamId,
+            dropTeamId: item.dropTeamId,
+            dryRun: !args.confirm,
+            actor,
+            now,
+            agent: { keyId: principal.keyId, name: principal.name, evidence: item.evidence },
+          });
+          messages.push(...outcome.messages);
+          const { dryRun: _dryRun, ...view } = mergeView(outcome, !args.confirm);
+          return view;
+        }),
+      );
+    }
+    if (args.confirm && messages.length > 0) await publishLiveWith(deps, log ?? console, messages);
+    const passed = results.filter((r) => r.ok === true).length;
+    return args.confirm
+      ? { dryRun: false, done: passed, refused: results.length - passed, results }
+      : {
+          dryRun: true,
+          wouldPass: passed,
+          wouldRefuse: results.length - passed,
+          results,
+          note: 'Nothing was written: send confirm: true.',
+        };
+  },
+});
+
 /** Thrown inside a transaction to roll a dry run back with its answer. */
 class RollBack extends Error {
   constructor(readonly answer: Record<string, unknown>) {
@@ -1517,6 +1606,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   adminKickoffConfirm,
   adminTeamRatingsSet,
   adminSwitchSet,
+  adminFeedTeams,
+  adminTeamsMerge,
 ];
 
 /** The tools a key with these scopes may list and call (a writing scope only together with `admin`). */

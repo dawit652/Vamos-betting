@@ -51,7 +51,14 @@ let ctx: TestContext;
 let db: Database;
 let adminId: string;
 const keys = {} as Record<
-  'read' | 'open' | 'switch' | 'supportOpen' | 'traderSwitch' | 'results',
+  | 'read'
+  | 'open'
+  | 'switch'
+  | 'supportOpen'
+  | 'traderSwitch'
+  | 'results'
+  | 'merge'
+  | 'supportMerge',
   string
 >;
 const ids = {} as Record<'league' | 'home' | 'away', string>;
@@ -141,6 +148,8 @@ beforeAll(async () => {
   keys.supportOpen = await key('support', ['admin', 'trading_write'], 'Support opens');
   keys.traderSwitch = await key('trader', ['admin', 'settings_write'], 'Trader switches');
   keys.results = await key('admin', ['admin', 'results_write'], 'Claude results');
+  keys.merge = await key('admin', ['admin', 'feed_write'], 'Claude merges');
+  keys.supportMerge = await key('support', ['admin', 'feed_write'], 'Support merges');
 }, 60_000);
 
 afterAll(async () => {
@@ -712,6 +721,87 @@ describe('admin_team_ratings_set (trading_write)', () => {
       items: [{ teamId: team, attack: 1.1, defence: 1, evidence: EVIDENCE }],
     });
     expect(support.isError).toBe(true);
+  });
+});
+
+describe('admin_feed_teams and admin_teams_merge (Fix E, feed_write)', () => {
+  const EVIDENCE = 'The same club: Bergen, Norway; API-Football team 319 "Brann" (league 103)';
+  const teamRow = async (id: string) =>
+    (await db.select().from(schema.teams).where(eq(schema.teams.id, id)))[0];
+  const eventStatus = async (id: string) =>
+    (await db.select().from(schema.events).where(eq(schema.events.id, id)))[0]!;
+
+  it('lists the merge only to a feed_write key, as writing', async () => {
+    expect(
+      (await toolNames(keys.merge)).find((t) => t.name === 'admin_teams_merge')?.readOnly,
+    ).toBe(false);
+    expect((await toolNames(keys.read)).map((t) => t.name)).not.toContain('admin_teams_merge');
+  });
+
+  it('finds the duplicate, previews the merge, then merges it audited with the key', async () => {
+    const keep = await insertTeam(db, 'football', 'SK Brann', { en: 'SK Brann' });
+    const drop = await insertTeam(db, 'football', 'Brann', { en: 'Brann' });
+    const opponent = await insertTeam(db, 'football', 'MOL', { en: 'Molde' });
+    const start = new Date(ctx.clock.now.getTime() + 72 * HOUR);
+    const kept = await insertEvent(db, {
+      sportId: 'football',
+      competitionId: ids.league,
+      homeTeamId: drop,
+      awayTeamId: opponent,
+      startTime: start,
+    });
+    const copy = await insertEvent(db, {
+      sportId: 'football',
+      competitionId: ids.league,
+      homeTeamId: keep,
+      awayTeamId: opponent,
+      startTime: start,
+    });
+
+    const found = await call(keys.read, 'admin_feed_teams', { q: 'brann' });
+    expect(found.structuredContent).toMatchObject({
+      total: 2,
+      teams: [
+        { id: drop, openEvents: 1 },
+        { id: keep, openEvents: 1 },
+      ],
+    });
+
+    const item = { keepTeamId: keep, dropTeamId: drop, evidence: EVIDENCE };
+    const dry = await call(keys.merge, 'admin_teams_merge', { items: [item] });
+    expect(dry.structuredContent).toMatchObject({
+      dryRun: true,
+      wouldPass: 1,
+      results: [{ ok: true, eventsMoved: 1, twins: [{ cancelledEventId: copy.id }] }],
+    });
+    expect((await eventStatus(copy.id)).status).toBe('scheduled');
+    expect(await teamRow(drop)).toBeDefined();
+
+    const done = await call(keys.merge, 'admin_teams_merge', { items: [item], confirm: true });
+    expect(done.structuredContent).toMatchObject({ dryRun: false, done: 1 });
+    expect((await eventStatus(kept.id)).homeTeamId).toBe(keep);
+    expect((await eventStatus(copy.id)).status).toBe('cancelled');
+    expect(await teamRow(drop)).toBeUndefined();
+    const [audit] = await audits('agent.teams_merged', keep);
+    expect(audit!.metadata).toMatchObject({
+      dropTeamId: drop,
+      agentKeyName: 'Claude merges',
+      agentEvidence: EVIDENCE,
+    });
+
+    // Again: the duplicate is gone, so the back office's 404 comes back per item.
+    const again = await call(keys.merge, 'admin_teams_merge', { items: [item], confirm: true });
+    expect(again.structuredContent).toMatchObject({ done: 0, results: [{ ok: false }] });
+  });
+
+  it("refuses a key whose admin's role cannot write aliases", async () => {
+    const a = await insertTeam(db, 'football', 'SPA', { en: 'Support Alpha' });
+    const b = await insertTeam(db, 'football', 'SPB', { en: 'Support Alpha FC' });
+    const out = await call(keys.supportMerge, 'admin_teams_merge', {
+      items: [{ keepTeamId: a, dropTeamId: b, evidence: EVIDENCE }],
+    });
+    expect(out.isError).toBe(true);
+    expect(await teamRow(b)).toBeDefined();
   });
 });
 

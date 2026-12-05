@@ -82,9 +82,12 @@ Rules: `docs/scraper.md` (cadence, F5, R5, R5a, R6, R6a, R12, O7).
 - **P2 Teams by API-Football team id** inside a mapped competition: the fixture gives both team
   ids; link a team that already carries the id, and propose (not create) a team for a new id. Same
   guard as L1 (country, never a team of another country).
-- **P3 Duplicate teams.** A guard that refuses a second team with the same normalized name and
-  country, and a back-office "merge teams" action (events, aliases and ratings move to the kept
-  team, audited). The 5 big-club Champions League matches closed on 2 Dec point at duplicates.
+- **P3 Duplicate teams. Done 5 Dec 2026 (Fix E, docs/scraper.md N5).** The add-team guard refuses
+  the same name (`team_exists`) and a similar one of the same country (`team_similar`, `force` to
+  override); Back office → Feed → Aliases → Merge duplicate teams (and the agent's
+  `admin_teams_merge`) moves events, sources, aliases, names, ratings and logo to the kept team,
+  audited, and cancels the twin copy of a match nobody bet on. The 5 big-club Champions League
+  matches closed on 2 Dec pointed at duplicates.
 - **P4 A later kickoff is not a finding against a result.** When the real kickoff is later than
   ours, betting closed before the match started, so no bet can be late: R6a should not hold for it
   and Q2c should close its `kickoff_change` item once the match has a result, bets or not. An
@@ -142,4 +145,4 @@ about 120 stayed. What kept coming back, and the fix on the branch:
   bets, betting closed), and football-data.org `SCHEDULED` records (time not fixed) are skipped.
   API-Football's own placeholder (a whole round at 16:00 UTC, status NS) cannot be told from a real
   time: it can still close betting early (K1, F4d), never late.
-- **Not done yet:** P3 twin events and duplicate teams (merge), P10 old results by fixture id.
+- **Not done yet:** P10 old results by fixture id (P3 done 5 Dec: Fix E).

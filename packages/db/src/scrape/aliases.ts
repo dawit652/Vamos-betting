@@ -141,6 +141,16 @@ export interface NewTeamInput {
   sourceId: string | null;
   /** The scraper's normalizeName: names and aliases are compared through it. */
   normalize: (name: string) => string;
+  /**
+   * Fix E (P3): the scraper's legalFormStripped and nameTokens. With them a new team is also
+   * refused (`team_similar`) when a catalogue team has the same name without its legal form
+   * ("SK Brann" and "Brann") or is the only one whose name holds every word of the other's
+   * ("Jagiellonia" and "Jagiellonia Bialystok"), unless the two are in different countries.
+   */
+  relax?: (normalized: string) => string;
+  tokens?: (normalized: string) => string[];
+  /** Create it anyway after checking the similar team is another club (never an exact name). */
+  force?: boolean;
 }
 
 /**
@@ -148,7 +158,9 @@ export interface NewTeamInput {
  * it, audited. The team has no ratings: O1 keeps its matches closed until they are
  * learned or reviewed. `shortName` is the per-sport unique key (the team's slug): a clash
  * gets a numeric suffix. Refused with 409 `team_exists` when a team of the sport already
- * has the new name or the raw name as its name, short name or alias (map the item instead).
+ * has the new name or the raw name as its name, short name or alias (map the item instead), and
+ * with 409 `team_similar` (its candidates in the details) when a catalogue team has a similar name
+ * (`relax`, `tokens`; Fix E), unless `force`.
  */
 export async function addTeamWithAlias(
   tx: DbTransaction,
@@ -162,12 +174,28 @@ export async function addTeamWithAlias(
       .filter((n) => n !== ''),
   );
   const existing = await tx
-    .select({ id: teams.id, shortName: teams.shortName, name: teams.name })
+    .select({
+      id: teams.id,
+      shortName: teams.shortName,
+      name: teams.name,
+      countryCode: teams.countryCode,
+      board: sql<boolean>`EXISTS (SELECT 1 FROM scrape_board_teams b WHERE b.team_id = ${teams.id})`,
+    })
     .from(teams)
     .where(eq(teams.sportId, input.sportId));
   for (const team of existing) {
     const known = [team.shortName, ...localizedNames(team.name)].map((n) => input.normalize(n));
     if (known.some((n) => wanted.has(n))) throw teamExists(team.id);
+  }
+  if (input.force !== true && input.relax !== undefined && input.tokens !== undefined) {
+    const similar = similarTeams(existing, wanted, input);
+    if (similar.length > 0) {
+      throw domainConflict(
+        'team_similar',
+        'A team with a similar name exists: map the name to it, or create the team anyway if it is another club',
+        { candidates: similar },
+      );
+    }
   }
   const aliases = await tx
     .select({ teamId: teamAliases.teamId, aliasNorm: teamAliases.aliasNorm })
@@ -211,6 +239,57 @@ export async function addTeamWithAlias(
     actor,
   );
   return { teamId: team.id, shortName, aliasId: alias.id };
+}
+
+interface SimilarCandidate {
+  id: string;
+  name: LocalizedName;
+  shortName: string;
+  countryCode: string | null;
+}
+
+/**
+ * Fix E (P3): catalogue teams (never a board's own) a new team would duplicate. Every team whose
+ * name without its legal form is the new one's; else the single team whose name holds every word
+ * of the new name, or whose every word the new name holds (several such teams: a common word such
+ * as "dynamo", no candidate). A team of another country is never a candidate.
+ */
+function similarTeams(
+  existing: ReadonlyArray<SimilarCandidate & { board: boolean }>,
+  wanted: ReadonlySet<string>,
+  input: Pick<NewTeamInput, 'normalize' | 'countryCode'> & {
+    relax?: (normalized: string) => string;
+    tokens?: (normalized: string) => string[];
+  },
+): SimilarCandidate[] {
+  const relax = input.relax!;
+  const tokens = input.tokens!;
+  const wantedRelaxed = new Set([...wanted].map(relax));
+  const wantedWords = [...wanted].map((n) => new Set(tokens(relax(n))));
+  const sameCountry = (code: string | null): boolean =>
+    code === null || input.countryCode === null || code === input.countryCode;
+  const pool = existing.filter((t) => !t.board && sameCountry(t.countryCode));
+  const view = ({ id, name, shortName, countryCode }: SimilarCandidate): SimilarCandidate => ({
+    id,
+    name,
+    shortName,
+    countryCode,
+  });
+  const relaxed = pool.filter((t) =>
+    [t.shortName, ...localizedNames(t.name)].some((n) =>
+      wantedRelaxed.has(relax(input.normalize(n))),
+    ),
+  );
+  if (relaxed.length > 0) return relaxed.map(view);
+  const contains = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+    b.size > 0 && [...b].every((w) => a.has(w));
+  const subset = pool.filter((t) =>
+    localizedNames(t.name).some((n) => {
+      const words = new Set(tokens(relax(input.normalize(n))));
+      return wantedWords.some((w) => contains(words, w) || contains(w, words));
+    }),
+  );
+  return subset.length === 1 ? subset.map(view) : [];
 }
 
 const teamExists = (existingTeamId: string) =>

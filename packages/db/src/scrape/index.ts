@@ -148,6 +148,16 @@ export {
   type BoardResultSighting,
 } from './board-events';
 export {
+  findTeams,
+  mergeTeams,
+  TWIN_WINDOW_MS,
+  type FindTeamsOptions,
+  type MergedTwin,
+  type MergeTeamsInput,
+  type MergeTeamsOutcome,
+  type TeamSearchRow,
+} from './team-merge';
+export {
   addCompetitionAlias,
   addTeamAlias,
   addTeamWithAlias,

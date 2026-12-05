@@ -1,5 +1,17 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
+**Newest, 5 Dec late (Fix E = P3 duplicate teams; pushed, its own deploy, no migration).** Guard:
+add_team refuses `team_exists` (the same normalised name) and `team_similar` (same country: the
+name without legal form, or one team whose name holds all its words; the candidates are named,
+`force` / "Create anyway" overrides; board teams are never candidates). Merge: Back office → Feed →
+Aliases → Merge duplicate teams (Preview = dry run, then Merge; trading.status) and the key's
+`admin_feed_teams` + `admin_teams_merge` (feed_write): events, sources, aliases, names, ratings and
+logo go to the kept team, audited `scrape.team.merged`; of a twin match the copy nobody bet on is
+cancelled (no money moves), bets on both copies or a live copy are refused; a moved event's open
+review items follow its new fixture key (docs/scraper.md N5). **After the deploy (key, dry run
+first, then confirm):** merge the six twins (Jagiellonia, Plzen, Celje, Brann, AGF Aarhus, Red Star
+/ FK Crvena Zvezda) and the Champions League duplicates, keeping the catalogue team.
+
 **Newest, 5 Dec (owner: no tax at placement, shown win = paid win, scores on settled bets;
 deployed as `a2c2117`).**
 Tax is the `tax` setting, frozen into each bet's terms (and each jackpot round's) at placement:
