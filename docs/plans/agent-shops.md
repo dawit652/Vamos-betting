@@ -704,6 +704,41 @@ Open it from **Dashboard** in the top menu (`/dashboard`).
   `shop-owner.test.ts`, `apps/shop/src/lib/dashboard.test.ts`, and
   `e2e/tests/shop-tickets.spec.ts` and `shop-owner.spec.ts`.
 
+## Fixture sheet, and the second set of photos (owner, 5 Dec 2026)
+
+The owner sent three more photos of the same competitor's agent sales page and asked for its
+features. Compared card by card, the dashboard above already has all of them, with the same rules.
+The credit balance, for example, goes down with each ticket sold and each cash deposit at the desk,
+and comes back with a cancellation, a paid winning ticket and a cash withdrawal at the desk.
+
+Two things were missing:
+
+- **Download fixture** (the photos' side menu), built. Open it from **Fixture** in the top menu
+  (`/fixture`, cashiers only).
+  - **What it lists:** the football the shop can sell on a chosen day (today and the six days after
+    it), soonest first and grouped by league. Each match shows its Game ID and the odds of every pick
+    code the Sell page's "Game ID pick" box takes: 1, X, 2, OV25, UN25, GG and NG. Customers write
+    "Game ID pick" on a slip and the cashier types it in.
+  - **Which prices:** the same lookup as a typed pick (`loadEventPickOptions`, shared with the USSD
+    menus).
+    - A price the sale would refuse is left out: not open, or below the agent's minimum odds.
+    - A match with nothing to sell is not listed.
+    - The sheet shows when the odds were read and says that a ticket takes the price at sale.
+  - **Printing:** on the receipt printer (this device's print settings; a match in two or three short
+    lines), or on an A4 page as one table. From the print dialog the A4 page can also be saved as a
+    PDF. The cashier can leave leagues out before printing.
+  - **Code:** `GET /shop/desk/fixture?day=` (`ShopFixtureResponse`, at most 300 matches,
+    `truncated` beyond; 422 `invalid_day` outside today to 30 days ahead);
+    `apps/shop/src/app/fixture/page.tsx`; `apps/shop/src/lib/fixture.ts`.
+  - **Tests:** `apps/api/test/shop-tickets.test.ts`, `apps/shop/src/lib/fixture.test.ts`,
+    `e2e/tests/shop-tickets.spec.ts`.
+- **Cashback paid** (the Payouts card and a part of Total out), not built. Nahubet has no cashback
+  product, so the owner first decides its rule: which tickets get it (for example a multiple lost by
+  one leg), how much, and whether Nahubet or the agent pays. Then the dashboard gets the card and
+  Total out gets its part.
+
+The photos' light/dark theme switch and version label are cosmetic and were not built.
+
 ## Rules for every session of this work
 
 - **Build on top of the server's branch.** Before every push:

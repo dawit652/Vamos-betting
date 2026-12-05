@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CashierShiftView, CashierShopView, CashOperationView, OpenShiftRequest } from './cashier';
+import { isCalendarDate, LocalizedNameSchema } from './catalog';
 import { IsoDateTime, Santim } from './common';
 import { AgentCashierView, AgentView, ShopDeviceView } from './retail';
 
@@ -208,3 +209,52 @@ export const ShopDashboardResponse = z.object({
   totals: z.object({ in: Santim, out: Santim, net: Santim }),
 });
 export type ShopDashboardResponse = z.infer<typeof ShopDashboardResponse>;
+
+/** The most matches one fixture sheet lists (the soonest first). */
+export const SHOP_FIXTURE_MAX = 300;
+
+/**
+ * GET /shop/desk/fixture (a cashier): the fixture sheet of an Addis Ababa day (owner, 5 Dec 2026,
+ * from a competitor's shop app: "Download fixture"), today (the default) up to EVENT_DAY_MAX_AHEAD
+ * days ahead. 422 `invalid_day` outside that range.
+ */
+export const ShopFixtureQuery = z.object({
+  day: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .refine(isCalendarDate, { message: 'Not a calendar date' })
+    .optional(),
+});
+export type ShopFixtureQuery = z.infer<typeof ShopFixtureQuery>;
+
+export const ShopFixtureMatch = z.object({
+  gameId: z.string(),
+  startTime: z.string(),
+  /** The competition (its slug groups the sheet by league). */
+  competitionSlug: z.string(),
+  competition: LocalizedNameSchema,
+  /** The competition's country or region. */
+  category: LocalizedNameSchema,
+  home: LocalizedNameSchema,
+  away: LocalizedNameSchema,
+  /** Odds in milli, one per code of `picks`, in that order; null: the shop cannot sell it now. */
+  odds: z.array(z.number().int().nullable()),
+});
+export type ShopFixtureMatch = z.infer<typeof ShopFixtureMatch>;
+
+/**
+ * The football the shop can sell that day (not started, open for betting), soonest first, each
+ * match with its Game ID and the odds of every pick code the Sell page's "Game ID pick" box takes,
+ * read at `readAt`: the same prices a typed pick resolves to, and only those the shop may sell
+ * (its minimum odds). Prices move: a ticket takes the price at sale. At most SHOP_FIXTURE_MAX
+ * matches; `truncated` when the day has more.
+ */
+export const ShopFixtureResponse = z.object({
+  day: z.string(),
+  readAt: IsoDateTime,
+  /** The pick codes, in column order. */
+  picks: z.array(z.string()),
+  matches: z.array(ShopFixtureMatch),
+  truncated: z.boolean(),
+});
+export type ShopFixtureResponse = z.infer<typeof ShopFixtureResponse>;

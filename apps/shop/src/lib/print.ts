@@ -81,3 +81,12 @@ export function printReceipt(): void {
   }
   window.print();
 }
+
+/**
+ * Prints a full page sheet (the fixture on A4): its own `@page` rules in globals.css, so a page
+ * size an earlier receipt print set must not apply to it.
+ */
+export function printSheet(): void {
+  document.getElementById(STYLE_ID)?.remove();
+  window.print();
+}

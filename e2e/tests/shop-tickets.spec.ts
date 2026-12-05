@@ -10,9 +10,9 @@ import { loginApi, loginInBrowser, staffApiOf } from '../support/staff';
  * and the pick `1`, lands on the printable ticket (number and barcode, the original printed once),
  * cancels it inside the cancel window and sees CANCELLED; then sells a ticket from a 6-digit
  * booking code, which the ticket prints, and a visitor's slip ID with its stake in one press of
- * Sell and print (owner, 24 Nov 2026); then the sales dashboard; last, this device's print
- * settings. The agent, shop, cashier and balance are created here, so the spec needs no other
- * spec's data.
+ * Sell and print (owner, 24 Nov 2026); then the sales dashboard and the fixture sheet; last,
+ * this device's print settings. The agent, shop, cashier and balance are created here, so the
+ * spec needs no other spec's data.
  */
 
 const SHOP_URL = (
@@ -332,6 +332,42 @@ test('a cashier sells a ticket by Game ID, prints it with a barcode and cancels 
     await shop.getByTestId('dashboard-from').fill('2020-01-01');
     await shop.getByTestId('dashboard-apply').click();
     await expect(shop.getByText('Choose at most 366 days.')).toBeVisible();
+
+    // The fixture sheet (owner, 5 Dec 2026): a day's matches with their Game ID and odds, printed
+    // on the receipt printer or on an A4 page; leagues can be left out.
+    const [later] = await soonestEvents(counter.request, 1, {
+      minLeadMs: 4 * 60_000,
+      maxLeadMs: 2 * 24 * 3_600_000,
+      timeoutMs: 90_000,
+      sport: 'football',
+    });
+    const addisDay = (ms: number) => new Date(ms + 3 * 3_600_000).toISOString().slice(0, 10);
+    const dayIndex =
+      (Date.parse(addisDay(Date.parse(later!.startTime))) - Date.parse(addisDay(Date.now()))) /
+      86_400_000;
+    await shop
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: /^Fixture/ })
+      .click();
+    await shop.getByTestId(`fixture-day-${dayIndex}`).click();
+    const fixture = shop.getByTestId('fixture-sheet');
+    const gameRow = `[data-testid="fixture-match"][data-game-id="${later!.gameId}"]`;
+    await expect(fixture.locator(gameRow)).toContainText(later!.home.name.en);
+    const leagues = shop.getByTestId('fixture-leagues');
+    await leagues.getByRole('button', { name: /^None/ }).click();
+    await expect(shop.getByTestId('fixture-print')).toBeDisabled();
+    await expect(fixture).toHaveCount(0);
+    await leagues.getByRole('button', { name: /^All/ }).click();
+    await shop.getByTestId('fixture-layout-a4').click();
+    await expect(fixture.locator('table')).toBeVisible();
+    await expect(fixture.locator(gameRow)).toHaveCount(1);
+    const fixturePrints = await shop.evaluate(
+      () => (window as unknown as { __prints: number }).__prints,
+    );
+    await shop.getByTestId('fixture-print').click();
+    await expect
+      .poll(() => shop.evaluate(() => (window as unknown as { __prints: number }).__prints))
+      .toBe(fixturePrints + 1);
 
     // This device's print settings: bigger and bold, saved here, used by every print.
     await shop

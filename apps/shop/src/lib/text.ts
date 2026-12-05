@@ -59,6 +59,7 @@ export const TEXT = {
   navSell: 'Sell · ሽያጭ',
   navPay: 'Pay · ክፍያ',
   navPrinter: 'Printer · ህትመት',
+  navFixture: 'Fixture · የጨዋታ ዝርዝር',
   navOverview: 'Overview · አጠቃላይ',
   navDashboard: 'Dashboard · ዳሽቦርድ',
   navPassword: 'Password · የይለፍ ቃል',
@@ -510,6 +511,36 @@ export const TEXT = {
       { en: string; am: string }
     >
   >,
+
+  fixtureTitle: 'Fixture · የጨዋታ ዝርዝር',
+  fixtureIntro:
+    'The matches of a day with their Game ID and odds, to print for customers. They write "Game ID pick" on a slip and you type it on the Sell page.',
+  fixtureDay: 'Day · ቀን',
+  fixtureToday: 'Today · ዛሬ',
+  fixtureTomorrow: 'Tomorrow · ነገ',
+  fixtureLayout: 'Print on · ማተሚያ',
+  fixtureLayouts: {
+    roll: 'Receipt printer',
+    a4: 'A4 page (print or save as PDF)',
+  } as Readonly<Record<'roll' | 'a4', string>>,
+  fixturePrint: 'Print · አትም',
+  fixtureRefresh: 'Refresh odds · አድስ',
+  fixtureLeagues: 'Leagues to print · የሚታተሙ ሊጎች',
+  fixtureAll: 'All · ሁሉም',
+  fixtureNone: 'None · ምንም',
+  fixtureEmpty: 'No match to sell on this day. · በዚህ ቀን የሚሸጥ ጨዋታ የለም።',
+  fixtureNothingChosen: 'Choose at least one league to print.',
+  fixtureTruncated: 'Only the first 300 matches of the day are listed.',
+  fixtureHeading: 'FIXTURE · የጨዋታ ዝርዝር',
+  fixtureHowTo: 'Write the Game ID and your pick, e.g. 81492 1 · የጨዋታ ቁጥሩን እና ምርጫዎን ይጻፉ',
+  fixtureLegend:
+    'OV25 / UN25: over / under 2.5 goals. GG / NG: both teams score, yes / no. · OV25 / UN25: ከ2.5 ጎል በላይ / በታች። GG / NG: ሁለቱም ቡድኖች ያገባሉ / አያገቡም።',
+  fixturePrices:
+    'Odds can change: the ticket takes the price at sale. · ዋጋዎች ሊቀየሩ ይችላሉ፤ ትኬቱ በሽያጭ ጊዜ ያለውን ዋጋ ይወስዳል።',
+  fixtureReadAt: 'Odds as at',
+  fixtureGameId: 'Game ID',
+  fixtureTime: 'Time',
+  fixtureMatch: 'Match',
 
   networkError: 'The server could not be reached. Check the internet connection.',
   genericError: 'Something went wrong. Try again.',

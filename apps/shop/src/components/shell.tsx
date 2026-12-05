@@ -23,6 +23,7 @@ export function Shell({ children }: { children: ReactNode }) {
         ['/sell', TEXT.navSell],
         ['/pay', TEXT.navPay],
         ['/dashboard', TEXT.navDashboard],
+        ['/fixture', TEXT.navFixture],
         ['/printer', TEXT.navPrinter],
         ['/password', TEXT.navPassword],
       ];

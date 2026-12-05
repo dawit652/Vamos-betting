@@ -37,6 +37,8 @@ describe('route guard', () => {
   it('keeps agent owners on /owner and /password, and cashiers off /owner', () => {
     expect(redirectFor('/', 'ready', false, 'agent_owner')).toBe('/owner');
     expect(redirectFor('/printer', 'ready', false, 'agent_owner')).toBe('/owner');
+    expect(redirectFor('/fixture', 'ready', false, 'agent_owner')).toBe('/owner');
+    expect(redirectFor('/fixture', 'ready', false, 'cashier')).toBeNull();
     expect(redirectFor('/login', 'ready', false, 'agent_owner')).toBe('/owner');
     expect(redirectFor('/owner', 'ready', false, 'agent_owner')).toBeNull();
     expect(redirectFor('/password', 'ready', false, 'agent_owner')).toBeNull();

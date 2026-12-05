@@ -1,5 +1,14 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
+**Newest, 5 Dec late night (shop Fixture sheet; pushed with Fix F, no migration).** The owner
+sent three photos of a competitor's agent sales page. Nahubet's sales dashboard (30 Nov) already has
+every card in them, with the same rules. Built: **Fixture** in the shop app's top menu (cashiers). It
+lists a day's sellable football with Game ID and the odds of 1 X 2 OV25 UN25 GG NG, and prints on the
+receipt printer or an A4 page (or saves it as a PDF). The prices come from the same lookup as a typed
+pick. **Owner to decide:** a cashback product (rule, amount, who pays) before a "Cashback paid" card
+can exist. Details: `docs/plans/agent-shops.md`, "Fixture sheet". The P4 kickoff property fix is in
+the same push.
+
 **Newest, 5 Dec night (Fix F: odds pages; pushed, its own deploy, no migration).** Owner: "why only 5
 premier league matches". Every API-Football odds source read a fixed 3 or 4 pages; after a midweek
 round the Premier League had 4 and LaLiga 4, so page 4 (nine Premier League matches of 12-14 Dec)

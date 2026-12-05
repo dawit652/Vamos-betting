@@ -798,3 +798,147 @@ textarea {
 .dash-negative {
   color: var(--danger);
 }
+
+/*
+ * The fixture sheet (Fixture page): on the receipt printer it is a `.receipt` (the print rules
+ * above apply), on A4 a page of its own with a table.
+ */
+.fixture-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.fixture-leagues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+}
+
+.fixture-leagues label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fixture-league-buttons {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.fixture-roll {
+  margin-top: 16px;
+}
+
+.fixture-roll .fixture-league {
+  text-align: left;
+}
+
+.fixture-league-title {
+  font-weight: 700;
+  margin: 8px 0 2px;
+  border-bottom: var(--print-rule-width) solid #000;
+}
+
+.fixture-match {
+  padding: 3px 0;
+  break-inside: avoid;
+}
+
+.fixture-match + .fixture-match {
+  border-top: var(--print-rule-width) dotted #000;
+}
+
+.fixture-match-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fixture-odds {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5ch;
+}
+
+.fixture-page {
+  margin-top: 16px;
+  padding: 12px;
+  background: #fff;
+  color: #000;
+  border: 1px dashed var(--line);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.fixture-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+
+.fixture-page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fixture-page th,
+.fixture-page td {
+  border: 1px solid #999;
+  padding: 2px 5px;
+}
+
+.fixture-page thead {
+  display: table-header-group;
+}
+
+.fixture-page tr {
+  break-inside: avoid;
+}
+
+.fixture-page-league th {
+  background: #eee;
+  text-align: left;
+}
+
+.fixture-page p {
+  margin: 6px 0 0;
+}
+
+@page fixturePage {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+.fixture-page {
+  page: fixturePage;
+}
+
+@media print {
+  /* Only the sheet prints: everything else on its page is left out. */
+  body:has(.fixture-page) *:not(.fixture-page):not(:has(.fixture-page)):not(.fixture-page *) {
+    display: none !important;
+  }
+
+  body:has(.fixture-page),
+  body :has(.fixture-page) {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: #fff;
+    page: fixturePage;
+  }
+
+  .fixture-page {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+  }
+}

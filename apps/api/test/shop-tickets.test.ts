@@ -13,6 +13,7 @@ import {
   ShopDashboardResponse,
   ShopDeskResponse,
   ShopDeviceAskResponse,
+  ShopFixtureResponse,
   ShopPicksResponse,
   ShopSessionResponse,
   ShopShiftResponse,
@@ -335,6 +336,75 @@ describe('shop tickets through the shop app', () => {
     expect(items.find((e) => e.id === match.eventId)?.mainMarket?.selections.length).toBe(3);
 
     const anonymous = await ctx.app.inject({ method: 'GET', url: '/shop/desk/matches' });
+    expect(anonymous.statusCode).toBe(401);
+  });
+
+  it("prints the fixture sheet: a day's sellable matches with each pick code's odds", async () => {
+    const league = await db.execute<{ id: string }>(
+      sql`select id from competitions where slug = 'shop-league'`,
+    );
+    const home = await insertTeam(db, 'football', 'FXA', { en: 'Fixture Home' });
+    const away = await insertTeam(db, 'football', 'FXB', { en: 'Fixture Away' });
+    const tomorrow = await insertEvent(db, {
+      sportId: 'football',
+      competitionId: league.rows[0]!.id,
+      homeTeamId: home,
+      awayTeamId: away,
+      startTime: minutes(24 * 60),
+    });
+    await insertMarket(db, tomorrow.id, '1x2', null, ONE_X_TWO);
+    await insertMarket(db, tomorrow.id, 'ou', '2.5', [
+      ['over', 1900],
+      ['under', 1800],
+    ]);
+    await insertMarket(db, tomorrow.id, 'btts', null, [
+      ['yes', 1700],
+      ['no', 2050],
+    ]);
+    const { agent, desk } = await agentDesk('Fixture Agent', '100000');
+
+    const today = await asDesk(desk, 'GET', '/shop/desk/fixture');
+    expect(today.statusCode, today.body).toBe(200);
+    const sheet = ShopFixtureResponse.parse(today.json());
+    expect(sheet).toMatchObject({
+      day: '2026-11-20',
+      readAt: ctx.clock.now.toISOString(),
+      truncated: false,
+    });
+    expect(sheet.picks).toEqual(['1', 'X', '2', 'OV25', 'UN25', 'GG', 'NG']);
+    // The match in play is not sold at a shop, tomorrow's is on its own day.
+    expect(sheet.matches.map((m) => m.gameId)).toEqual([String(match.gameId)]);
+    expect(sheet.matches[0]).toMatchObject({
+      competitionSlug: 'shop-league',
+      competition: { en: 'Shop League' },
+      category: { en: 'Ethiopia' },
+      home: { en: 'Alpha' },
+      away: { en: 'Beta' },
+      odds: [1850, 3400, 4200, null, null, null, null],
+    });
+
+    const next = await asDesk(desk, 'GET', '/shop/desk/fixture?day=2026-11-21');
+    expect(next.statusCode, next.body).toBe(200);
+    expect(ShopFixtureResponse.parse(next.json()).matches).toMatchObject([
+      { gameId: String(tomorrow.gameId), odds: [1850, 3400, 4200, 1900, 1800, 1700, 2050] },
+    ]);
+
+    // A price below the agent's minimum odds cannot be sold, so it is not printed.
+    const limits = await asStaff(ctx, admin, 'PUT', `/admin/agents/${agent.id}/ticket-limits`, {
+      minLegOddsMilli: 1_900,
+    });
+    expect(limits.statusCode, limits.body).toBe(200);
+    const strict = ShopFixtureResponse.parse(
+      (await asDesk(desk, 'GET', '/shop/desk/fixture?day=2026-11-21')).json(),
+    );
+    expect(strict.matches[0]?.odds).toEqual([null, 3400, 4200, 1900, null, null, 2050]);
+
+    for (const day of ['2026-11-19', '2026-12-21']) {
+      const refused = await asDesk(desk, 'GET', `/shop/desk/fixture?day=${day}`);
+      expect(refused.statusCode, day).toBe(422);
+      expect(code(refused.body)).toBe('invalid_day');
+    }
+    const anonymous = await ctx.app.inject({ method: 'GET', url: '/shop/desk/fixture' });
     expect(anonymous.statusCode).toBe(401);
   });
 

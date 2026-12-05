@@ -2,6 +2,9 @@
 
 export type SessionStatus = 'loading' | 'anonymous' | 'ready';
 
+/** A cashier's pages that send an agent owner to /owner (the desk, the printer, the fixture sheet). */
+const OWNER_KEPT_OFF = ['/', '/printer', '/fixture'];
+
 /** Pages a person can open without a session. */
 const PUBLIC_PATHS = ['/login', '/register-device'];
 
@@ -26,7 +29,7 @@ export function redirectFor(
   if (passwordChangeRequired) return pathname === '/password' ? null : '/password';
   // Owners work on /owner, /dashboard and /password; cashiers never see /owner.
   if (role === 'agent_owner') {
-    return isPublicPath(pathname) || pathname === '/' || pathname === '/printer' ? '/owner' : null;
+    return isPublicPath(pathname) || OWNER_KEPT_OFF.includes(pathname) ? '/owner' : null;
   }
   if (pathname === '/owner') return '/';
   return isPublicPath(pathname) ? '/' : null;

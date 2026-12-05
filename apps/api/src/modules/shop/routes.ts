@@ -36,12 +36,20 @@ import {
   AgentStatementListResponse,
   EventListQuery,
   type EventListResponse,
+  type EventSummary,
+  addisAbabaDate,
+  EVENT_DAY_MAX_AHEAD,
+  isEventDayInRange,
+  SHOP_FIXTURE_MAX,
+  ShopFixtureQuery,
+  ShopFixtureResponse,
 } from '@vamos/contracts';
 import {
   businessDaysBetween,
   businessDayWindow,
   isBusinessDate,
   parsePick,
+  picksForSport,
   retailBetRules,
 } from '@vamos/core';
 import {
@@ -55,6 +63,7 @@ import {
   cancelRetailTicket,
   getRetailTicket,
   listShiftTickets,
+  loadEventPickOptions,
   loadBookingCode,
   loadGameSettings,
   printRetailTicket,
@@ -694,6 +703,90 @@ export default async function shopRoutes(app: FastifyInstance): Promise<void> {
     requireDeskStaff(request);
     return listEvents(deps.db, SELLABLE_MATCHES, deps.clock(), {
       factoryMarkets: deps.config.features.factoryMarkets,
+    });
+  });
+
+  /**
+   * The fixture sheet (owner, 5 Dec 2026, from a competitor's shop app: "Download fixture"): the
+   * football of one Addis Ababa day that the Sell page can sell (the catalogue's upcoming matches
+   * of that day, soonest first), each match with its Game ID and the odds of every pick code, read
+   * now through the same lookup as a typed "Game ID pick". A price the sale would refuse (not open,
+   * or below the agent's minimum odds) is left out; a match with nothing to sell is not listed.
+   */
+  // Each sheet prices up to SHOP_FIXTURE_MAX matches: a day change or a refresh, not a loop.
+  const fixtureLimit = deskLimit('cashier-fixture', 30);
+  app.get('/shop/desk/fixture', fixtureLimit, async (request) => {
+    const staff = requireDeskStaff(request);
+    const query = parseInput(ShopFixtureQuery, request.query);
+    const now = deps.clock();
+    const day = query.day ?? addisAbabaDate(now);
+    if (!isEventDayInRange(day, now)) {
+      throw unprocessable(
+        'invalid_day',
+        `Choose today or a day up to ${EVENT_DAY_MAX_AHEAD} days ahead.`,
+      );
+    }
+    const shop = await deskShop(deps.db, staff);
+    const agent = await getAgent(deps.db, shop.agentId);
+    if (agent === null) throw notFound('Agent');
+    const settings = await cachedGameSettings(deps);
+    const minOddsMilli = agentTicketLimits(agent, settings.betRules).minLegOddsMilli;
+
+    const listed: EventSummary[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listEvents(
+        deps.db,
+        EventListQuery.parse({
+          sport: 'football',
+          filter: 'upcoming',
+          day,
+          limit: 100,
+          ...(cursor === undefined ? {} : { cursor }),
+        }),
+        now,
+        { factoryMarkets: deps.config.features.factoryMarkets },
+      );
+      listed.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined && listed.length < SHOP_FIXTURE_MAX);
+    const truncated = cursor !== undefined || listed.length > SHOP_FIXTURE_MAX;
+    const events = listed.slice(0, SHOP_FIXTURE_MAX);
+
+    const picks = picksForSport('football');
+    const options = await loadEventPickOptions(
+      deps.db,
+      events.map((event) => ({ eventId: event.id, sportId: event.sport })),
+      now,
+    );
+    const matches = events.flatMap((event) => {
+      const byPick = new Map((options.get(event.id) ?? []).map((option) => [option.pick, option]));
+      const odds = picks.map((pick) => {
+        const option = byPick.get(pick);
+        return option !== undefined && option.available && option.oddsMilli >= minOddsMilli
+          ? option.oddsMilli
+          : null;
+      });
+      if (odds.every((value) => value === null)) return [];
+      return [
+        {
+          gameId: event.gameId,
+          startTime: event.startTime,
+          competitionSlug: event.competition.slug,
+          competition: event.competition.name,
+          category: event.competition.category,
+          home: event.home.name,
+          away: event.away.name,
+          odds,
+        },
+      ];
+    });
+    return wire(ShopFixtureResponse, {
+      day,
+      readAt: now.toISOString(),
+      picks,
+      matches,
+      truncated,
     });
   });
 
