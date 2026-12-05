@@ -42,6 +42,7 @@ export const sportsbook = {
     fullTime: 'FT',
     htScore: 'HT {home}-{away}',
     versus: '{home} v {away}',
+    scoreLine: '{home} {homeScore}-{awayScore} {away}',
     vs: 'v',
     /** Live period codes from the feed; an unknown code is shown as it is. */
     period: {

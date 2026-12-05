@@ -35,11 +35,19 @@ export function BetLegLine({ leg, detailed = false }: { leg: BetLegView; detaile
           {league === null ? null : <span className="font-semibold">{league} · </span>}
           {leg.live ? t('account.myBets.live') : formatDateTime(leg.startTime, locale)}
         </p>
-        <p className="truncate font-semibold">
-          {t('sportsbook.match.versus', {
-            home: localName(leg.homeTeam, locale),
-            away: localName(leg.awayTeam, locale),
-          })}
+        <p className="truncate font-semibold" data-testid="bet-leg-match">
+          {/* The score once the match has one, e.g. "Arsenal 2-1 Man City" (owner, 5 Dec 2026). */}
+          {leg.score === undefined || leg.score === null
+            ? t('sportsbook.match.versus', {
+                home: localName(leg.homeTeam, locale),
+                away: localName(leg.awayTeam, locale),
+              })
+            : t('sportsbook.match.scoreLine', {
+                home: localName(leg.homeTeam, locale),
+                away: localName(leg.awayTeam, locale),
+                homeScore: leg.score.home,
+                awayScore: leg.score.away,
+              })}
         </p>
         <p className="text-xs text-muted">
           {localName(leg.marketName, locale)}:{' '}

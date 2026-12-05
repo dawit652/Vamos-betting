@@ -161,6 +161,11 @@ export const BetLegView = z.object({
   oddsMilli: z.number().int(),
   live: z.boolean(),
   state: LegStateSchema,
+  /**
+   * The match's score once it has one (in play, then final), e.g. 2-1; null before kick-off
+   * (owner, 5 Dec 2026: a settled bet shows each match's result). Optional for older servers.
+   */
+  score: z.object({ home: z.number().int(), away: z.number().int() }).nullable().optional(),
 });
 export type BetLegView = z.infer<typeof BetLegView>;
 

@@ -207,6 +207,9 @@ function SlipBody({ onPlaced }: { onPlaced: (placed: Placed) => void }) {
   const stake = stakeFromInput(stakeText);
   const quoteState = useSlipQuote(slip.legs, stake, slip.updateOdds);
   const { quote } = quoteState;
+  // The tax line only when the quote withholds tax; the steps to the payout only with tax or bonus.
+  const taxed = quote !== null && /[1-9]/.test(quote.taxAmount);
+  const breakdown = quote !== null && (taxed || quote.bonusPercentBps > 0);
 
   const [placing, setPlacing] = useState(false);
   const [placeError, setPlaceError] = useState<PlaceError | null>(null);
@@ -504,10 +507,14 @@ function SlipBody({ onPlaced }: { onPlaced: (placed: Placed) => void }) {
             label={t('sportsbook.betslip.totalOdds')}
             value={quote === null ? '–' : formatTotalOdds(quote.totalOddsMilli)}
           />
-          <SummaryRow
-            label={t('sportsbook.betslip.potentialWin')}
-            value={quote === null ? '–' : formatSantim(quote.grossReturn)}
-          />
+          {/* With no tax and no bonus the potential win is what the bet pays: shown once, as the
+              last line (owner, 5 Dec 2026: no tax at placement, no confusing amounts). */}
+          {quote !== null && breakdown ? (
+            <SummaryRow
+              label={t('sportsbook.betslip.potentialWin')}
+              value={formatSantim(quote.grossReturn)}
+            />
+          ) : null}
           {quote !== null && quote.bonusPercentBps > 0 ? (
             <SummaryRow
               label={t('sportsbook.betslip.bonus', {
@@ -517,13 +524,15 @@ function SlipBody({ onPlaced }: { onPlaced: (placed: Placed) => void }) {
               className="text-up"
             />
           ) : null}
+          {quote !== null && taxed ? (
+            <SummaryRow label={t('sportsbook.betslip.tax')} value={formatSantim(quote.taxAmount)} />
+          ) : null}
           <SummaryRow
-            label={t('sportsbook.betslip.tax')}
-            value={quote === null ? '–' : formatSantim(quote.taxAmount)}
-          />
-          <SummaryRow
-            label={t('sportsbook.betslip.netPayout')}
+            label={t(
+              breakdown ? 'sportsbook.betslip.netPayout' : 'sportsbook.betslip.potentialWin',
+            )}
             value={quote === null ? '–' : formatSantim(quote.netPayout, { currency: true })}
+            valueTestId="slip-payout"
             className="border-t border-line pt-2 text-base font-extrabold text-brand"
           />
         </dl>
@@ -671,15 +680,19 @@ function SummaryRow({
   label,
   value,
   className = '',
+  valueTestId,
 }: {
   label: string;
   value: string;
   className?: string;
+  valueTestId?: string;
 }) {
   return (
     <div className={`flex items-baseline justify-between gap-2 ${className}`}>
       <dt className="text-muted">{label}</dt>
-      <dd className="font-semibold tabular-nums">{value}</dd>
+      <dd className="font-semibold tabular-nums" data-testid={valueTestId}>
+        {value}
+      </dd>
     </div>
   );
 }

@@ -385,6 +385,8 @@ describe('POST /bets', () => {
           oddsMilli: 1850,
           live: false,
           state: 'open',
+          // No score before kick-off.
+          score: null,
         },
       ],
     });
@@ -452,6 +454,8 @@ describe('POST /bets', () => {
     expect(bet.acceptAfter).not.toBeNull();
     expect(new Date(bet.acceptAfter!).getTime()).toBeGreaterThan(NOW.getTime());
     expect(bet.legs[0]?.live).toBe(true);
+    // The match's score travels with the leg (owner, 5 Dec 2026: My Bets shows "Home 2-1 Away").
+    expect(bet.legs[0]?.score).toEqual({ home: 0, away: 0 });
   });
 
   it('replays the same request with the same key without a second stake', async () => {

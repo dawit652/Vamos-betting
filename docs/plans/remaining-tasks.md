@@ -1,6 +1,16 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
-**Newest, 5 Dec evening (the owner's open questions, decided at their request; pushed with H1-H5,
+**Newest, 5 Dec (owner: no tax at placement, shown win = paid win, scores on settled bets).**
+Tax is the `tax` setting, frozen into each bet's terms (and each jackpot round's) at placement:
+the owner sets Back office → Settings → Winnings tax → Rate 0 (the agent key never edits money
+settings); bets placed before keep and pay the tax their ticket showed. The betslip shows the tax
+line only when there is tax, and the potential win once when there is neither tax nor bonus
+(`slip-payout` test id, e2e moved to it). Quote and settlement share core `computePayout`; new
+property tests: the quote equals the settlement of the same bet with every leg won, and with no
+tax a win pays floor(stake × odds) + bonus, capped. My Bets: each match line shows the score once
+it has one ("Arsenal 2-1 Man City"; `BetLegView.score`, already on Check coupon).
+
+**5 Dec evening (the owner's open questions, decided at their request; pushed with H1-H5,
 not deployed).** **Saudi:** API-Football league 307 is ours (`leagueIds` of `apifootball-bydate` and
 the odds source `apifootball-odds-sa1`; docs/deployment.md, "Saudi Pro League"): Ethiopian demand,
 odds covered, little quota (1,075 of 7,500 used when checked), and the mr-z board's `nb-307` caps a

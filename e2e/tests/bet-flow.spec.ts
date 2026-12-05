@@ -110,8 +110,8 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
     const place = slip.getByRole('button', { name: `Place bet · ETB ${birr(STAKE)}` });
     // Place is enabled once the quote for these legs and this stake is in.
     await expect(place).toBeEnabled({ timeout: 15_000 });
-    const netPayout = slip.getByText('Net payout', { exact: true }).locator('xpath=../dd');
-    await expect(netPayout).toHaveText(/^ETB \d/);
+    // The last line is what the bet pays ("Potential win", or "Net payout" after tax or bonus).
+    await expect(slip.getByTestId('slip-payout')).toHaveText(/^ETB \d/);
     await place.click();
 
     await expect(slip.getByText('Bet placed')).toBeVisible({ timeout: 15_000 });

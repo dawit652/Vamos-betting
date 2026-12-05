@@ -92,9 +92,7 @@ async function placeSingle(
   await slip.getByLabel('If odds change').selectOption('any');
   const place = slip.getByRole('button', { name: `Place bet · ETB ${birr(stake.toString())}` });
   await expect(place).toBeEnabled({ timeout: 15_000 });
-  await expect(slip.getByText('Net payout', { exact: true }).locator('xpath=../dd')).toHaveText(
-    /^ETB \d/,
-  );
+  await expect(slip.getByTestId('slip-payout')).toHaveText(/^ETB \d/);
   await place.click();
 
   await expect(slip.getByText('Bet placed')).toBeVisible({ timeout: 15_000 });

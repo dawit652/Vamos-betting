@@ -38,6 +38,7 @@ export const sportsbook: Messages['sportsbook'] = {
     fullTime: 'ተጠናቋል',
     htScore: 'እረፍት {home}-{away}',
     versus: '{home} ከ {away}',
+    scoreLine: '{home} {homeScore}-{awayScore} {away}',
     vs: 'ከ',
     period: {
       '1H': '1ኛ አጋማሽ',

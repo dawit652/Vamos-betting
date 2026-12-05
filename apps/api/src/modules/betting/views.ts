@@ -196,12 +196,18 @@ export function couponLegView(
     marketName: marketName(selection),
     selectionName: selectionName(selection),
     oddsMilli,
-    score:
-      selection.scoreHome === null || selection.scoreAway === null
-        ? null
-        : { home: selection.scoreHome, away: selection.scoreAway },
+    score: scoreOf(selection),
     result,
   };
+}
+
+/** The match's score (in play, then final), or null before it has one. */
+function scoreOf(
+  selection: Pick<SelectionSnapshot, 'scoreHome' | 'scoreAway'>,
+): { home: number; away: number } | null {
+  return selection.scoreHome === null || selection.scoreAway === null
+    ? null
+    : { home: selection.scoreHome, away: selection.scoreAway };
 }
 
 export function betLegView(leg: UserBetLeg): BetLegView {
@@ -224,6 +230,7 @@ export function betLegView(leg: UserBetLeg): BetLegView {
     oddsMilli: leg.oddsMilli,
     live: leg.isLive,
     state: leg.state,
+    score: scoreOf(selection),
   };
 }
 
