@@ -1493,7 +1493,7 @@ const adminFeedTeams = tool({
   name: 'admin_feed_teams',
   title: 'Find teams (duplicates)',
   description:
-    'Football teams whose name, short name or alias contains q, with country, openEvents (not resulted and still open), events, aliases, matchedAlias (when only an alias matched) and board (true: a team a board match created, which can be merged into a catalogue team but is never the one kept). Exact names first, then the most open events. Use it to find the same club twice (e.g. "Brann" and "SK Brann") before admin_teams_merge, which takes these ids.',
+    'Football teams whose name, short name or alias contains q, with country, openEvents (not resulted and still open), events, aliases, matchedAlias (when only an alias matched) and board (true: a team a board match created, which is kept only over another board team). Exact names first, then the most open events. Use it to find the same club twice (e.g. "Brann" and "SK Brann") before admin_teams_merge, which takes these ids.',
   scope: 'admin',
   input: z
     .object({
@@ -1507,7 +1507,7 @@ const adminFeedTeams = tool({
 const adminTeamsMerge = tool({
   name: 'admin_teams_merge',
   title: 'Merge duplicate teams',
-  description: `Merges a duplicate team into the team that stays, as the back office's Feed → Aliases → Merge teams does, as the admin who made this key (trading.status). The duplicate's events, source listings, aliases, names (they become aliases of the kept team for every source), ratings (when the kept team has none) and logo move to the kept team, and the duplicate is deleted; a board team stays for its board matches, and is never the one kept. Where both teams have the same match (twin events), the copy nobody bet on is cancelled (every market void, no money moves). Refused when both copies have bets or the copy is live (a person decides), when the two teams played each other (two clubs), or when the kept team is a board team. Only for the same club twice: check it with admin_feed_teams and name the evidence (country, city, the sources' names or ids). Up to 20 pairs, each in its own transaction; without confirm: true nothing is written (the dry run shows what would move and which twin would be cancelled). Audited with this key's name and evidence; each pair counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  description: `Merges a duplicate team into the team that stays, as the back office's Feed → Aliases → Merge teams does, as the admin who made this key (trading.status). The duplicate's events, source listings, aliases, names (they become aliases of the kept team for every source), ratings (when the kept team has none) and logo move to the kept team, and the duplicate is deleted; a board team stays for its board matches, and is kept only over another board team. Where both teams have the same match (twin events), the copy nobody bet on is cancelled (every market void, no money moves). Refused when both copies have bets or the copy is live (a person decides), when the two teams played each other (two clubs), or when a board team would be kept over a catalogue team. Only for the same club twice: check it with admin_feed_teams and name the evidence (country, city, the sources' names or ids). Up to 20 pairs, each in its own transaction; without confirm: true nothing is written (the dry run shows what would move and which twin would be cancelled). Audited with this key's name and evidence; each pair counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
   scope: 'feed_write',
   write: true,
   input: z

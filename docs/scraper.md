@@ -812,10 +812,11 @@ jk bb as ac ca cd ud sv fsv vfb vfl tsg ssc`, with a number just before one at t
   - **Merge** (Back office → Feed → Aliases → Merge duplicate teams; the agent's `admin_teams_merge`;
     `trading.status`; audited `scrape.team.merged`): the duplicate's events, source listings, price rows,
     aliases, names (as aliases for every source), ratings (when the kept team has none) and logo move to the
-    kept team. A catalogue duplicate is deleted. A board team keeps its own board matches and stays for them;
-    its names now resolve to the catalogue team, so the board rule (a match with a team of our own catalogue is
-    never created) holds for that club. A board team is never the kept team. Refused when the two teams played
-    each other (two clubs).
+    kept team. A catalogue duplicate is deleted. A board team keeps its own board matches and stays for them
+    (a board finds its team by its own spelling first, so a merge never changes which board matches are
+    created); our sources find the kept team under its names. A board team is kept only over another board
+    team (both created by boards, e.g. two boards' spellings of one club), never over a catalogue team.
+    Refused when the two teams played each other (two clubs).
   - **Twin events.** When the same match exists under both teams (one competition, the same home and away team
     after the merge, both open, kickoffs at most 48 hours apart: `TWIN_WINDOW_MS`), the copy nobody bet on (no bet
     leg, no jackpot game) is cancelled (every market void, no money moves), its fixture key is freed

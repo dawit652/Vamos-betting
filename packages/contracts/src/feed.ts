@@ -589,7 +589,7 @@ export const TeamSearchRowView = z.object({
   name: z.string(),
   shortName: z.string(),
   countryCode: z.string().nullable(),
-  /** A team a board match created: it can be merged into a catalogue team, never kept. */
+  /** A team a board match created: it is kept only over another board team. */
   board: z.boolean(),
   /** Events not yet resulted that are still open (scheduled, postponed, live). */
   openEvents: Count,

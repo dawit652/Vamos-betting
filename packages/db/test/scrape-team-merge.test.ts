@@ -286,7 +286,36 @@ describe('merging duplicate teams (Fix E, P3)', () => {
     expect(await db.select().from(teams).where(eq(teams.id, board))).toHaveLength(1);
   });
 
-  it('refuses the same team, a board team to keep, and two teams that met', async () => {
+  it('keeps one board team over another: our events move, each keeps its board matches', async () => {
+    const opponent = await addTeam('Crystal Palace');
+    const keep = await addTeam('Jagiellonia');
+    const drop = await addTeam('Jagiellonia Bialystok');
+    await db.insert(scrapeBoardTeams).values([
+      { board: 'narobet', rawName: 'Jagiellonia', teamId: keep },
+      { board: 'hulusport', rawName: 'Jagiellonia Bialystok', teamId: drop },
+    ]);
+    const listedEvent = await addEvent(keep, opponent);
+    const copy = await addEvent(drop, opponent);
+    await listed(keep, opponent, 'jag-board-1');
+    const boardMatch = await addEvent(drop, await addTeam('Lech Poznan'), {
+      feedProvider: 'hulusport',
+    });
+
+    const out = await merge(keep, drop);
+
+    expect(out.drop.board).toBe(true);
+    expect(out.dropDeleted).toBe(false);
+    expect(out.boardEventsLeft).toBe(1);
+    expect(out.twins).toEqual([
+      expect.objectContaining({ cancelledEventId: copy.id, keptEventId: listedEvent.id }),
+    ]);
+    expect((await eventRow(copy.id)).status).toBe('cancelled');
+    expect((await eventRow(listedEvent.id)).status).toBe('scheduled');
+    expect((await eventRow(boardMatch.id)).homeTeamId).toBe(drop);
+    expect(out.aliasesAdded).toContain('jagiellonia bialystok');
+  });
+
+  it('refuses the same team, a board team to keep over a catalogue team, and two teams that met', async () => {
     const a = await addTeam('Aarhus');
     const b = await addTeam('AGF Aarhus');
     await expect(merge(a, a)).rejects.toMatchObject({ code: 'merge_same_team' });

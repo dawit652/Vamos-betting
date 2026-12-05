@@ -8,9 +8,13 @@ Aliases → Merge duplicate teams (Preview = dry run, then Merge; trading.status
 `admin_feed_teams` + `admin_teams_merge` (feed_write): events, sources, aliases, names, ratings and
 logo go to the kept team, audited `scrape.team.merged`; of a twin match the copy nobody bet on is
 cancelled (no money moves), bets on both copies or a live copy are refused; a moved event's open
-review items follow its new fixture key (docs/scraper.md N5). **After the deploy (key, dry run
-first, then confirm):** merge the six twins (Jagiellonia, Plzen, Celje, Brann, AGF Aarhus, Red Star
-/ FK Crvena Zvezda) and the Champions League duplicates, keeping the catalogue team.
+review items follow its new fixture key (docs/scraper.md N5). **Deployed as `eca4321`; done with the key:** Brann → SK Brann,
+FK Crvena Zvezda and FK Crvena Zvezda Belgrade → Red Star Belgrade; the never-listed twin copies
+88770 and 90940 cancelled (no bets). **Fix E2 (pushed, not deployed):** a board team may be kept over
+another board team: the four twins where both teams came from boards (UEFA, 10 Dec). After its
+deploy the key merges Jagiellonia Bialystok → Jagiellonia, FC Viktoria Plzen → Plzen, NK SAMPION
+CELJE → Celje, AGF Aarhus → Aarhus (dry run first); without it, G2 retires those never-listed
+copies 24 hours before kickoff if nobody bet on them.
 
 **Newest, 5 Dec (owner: no tax at placement, shown win = paid win, scores on settled bets;
 deployed as `a2c2117`).**

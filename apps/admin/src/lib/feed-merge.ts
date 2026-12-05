@@ -49,7 +49,7 @@ export function mergePreview(r: MergeTeamsResponse): MergePreview {
 }
 
 const MERGE_REFUSALS: Record<string, string> = {
-  merge_keep_board: 'A board team is never kept: keep the catalogue team instead.',
+  merge_keep_board: 'Keep the catalogue team: a board team is kept only over another board team.',
   merge_teams_met: 'These two teams played each other, so they are two different clubs.',
   merge_twin_has_bets: 'Both copies of a match have bets: a person has to decide that one.',
   merge_twin_live: 'A match of these teams is live: merge after it ends.',

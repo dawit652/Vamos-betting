@@ -19,7 +19,7 @@ import { validateAliasForm } from '@/lib/feed';
 import { mergePreview, mergeRefusalText, pairProblem } from '@/lib/feed-merge';
 import { formatDateTime } from '@/lib/format';
 
-/** Find teams by name and choose one; `disableBoard` greys out board teams (never kept). */
+/** Find teams by name and choose one; `disableBoard` greys out board teams (kept only over one). */
 function TeamPicker({
   legend,
   disableBoard,
@@ -98,7 +98,7 @@ function TeamPicker({
               <span className="muted small">
                 {t.openEvents} open / {t.events} events, {t.aliases} aliases
                 {t.matchedAlias !== null ? `, matched alias: ${t.matchedAlias}` : ''}
-                {disabled ? ' (a board team is never kept)' : ''}
+                {disabled ? ' (a board team is kept only over another board team)' : ''}
               </span>
             </span>
           </label>
@@ -173,7 +173,7 @@ function MergeTeamsPanel() {
       </p>
       <TeamPicker
         legend="Team that stays"
-        disableBoard
+        disableBoard={drop !== null && !drop.board}
         picked={keep}
         onPick={(t) => pick('keep', t)}
       />

@@ -26,7 +26,7 @@ const OPEN_STATES = ['scheduled', 'postponed', 'live'] as const;
 const BOARD_SHORT_TAG = / \([0-9a-f]{4}\)$/;
 
 export interface MergeTeamsInput {
-  /** The team that stays: a catalogue team (never a board team). */
+  /** The team that stays: a catalogue team, or a board team when the duplicate is one too. */
   keepTeamId: string;
   /** The duplicate: its matches, names and data move to the kept team. */
   dropTeamId: string;
@@ -233,7 +233,7 @@ async function pickCopy(
  * A twin pair (the same competition and teams, kickoffs within TWIN_WINDOW_MS, both without a
  * result) becomes one event: the copy nobody bet on is cancelled (resultEvent `cancelled`, every
  * market void, no money moves) and its review items are closed. Refused (nothing changes): the
- * same team twice, another sport, a board team to keep, two teams that met in a match, a twin pair
+ * same team twice, another sport, a board team to keep over a catalogue team, two teams that met, a twin pair
  * with bets on both, or a copy that is live.
  */
 export async function mergeTeams(
@@ -268,14 +268,16 @@ export async function mergeTeams(
     .select({ teamId: scrapeBoardTeams.teamId })
     .from(scrapeBoardTeams)
     .where(inArray(scrapeBoardTeams.teamId, [keepId, dropId]));
-  if (boardRows.some((r) => r.teamId === keepId)) {
+  const dropIsBoard = boardRows.some((r) => r.teamId === dropId);
+  // Over a catalogue team the catalogue team stays; one board team may stay over another (both
+  // keep their own board matches: a board finds its team by its own spelling first).
+  if (boardRows.some((r) => r.teamId === keepId) && !dropIsBoard) {
     throw domainConflict(
       'merge_keep_board',
-      'Keep a team of our catalogue: a team a board created can only be merged into one',
+      'Keep the team of our catalogue: a board team is kept only over another board team',
       { keepTeamId: keepId },
     );
   }
-  const dropIsBoard = boardRows.some((r) => r.teamId === dropId);
   const involvesDrop = or(eq(events.homeTeamId, dropId), eq(events.awayTeamId, dropId));
 
   // Our events of the dropped team (a board team's own board events stay on it).
@@ -524,7 +526,7 @@ export interface TeamSearchRow {
   name: string;
   shortName: string;
   countryCode: string | null;
-  /** A board match created it: it can be merged into a catalogue team, never kept. */
+  /** A board match created it: it is kept only over another board team. */
   board: boolean;
   /** Its events not yet resulted and still open (scheduled, postponed, live). */
   openEvents: number;
