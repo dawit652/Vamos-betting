@@ -45,8 +45,8 @@ this file is loaded in every session. So:
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec, first account,
    `claude/eager-cerf-ox9vkq`: H1-H5, Saudi (API-Football 307), no-tax betslip + scores in My Bets deployed
    (server runs `a2c2117`); no migration, next free 0092. Done by key: Primeira Liga on market, LaLiga J16
-   kickoffs. After the owner runs `feed-apifootball-setup.sh`: key enables `apifootball-odds-sa1`, maps the 307
-   label to `saudi-pro-league`. Next: Fix E. **Owner:** setup script; Settings → Winnings tax → Rate 0.
+   kickoffs, `apifootball-odds-sa1` on, the 307 label mapped to `saudi-pro-league`. Next: Fix E (owner: go).
+   **Owner:** Settings → Winnings tax → Rate 0.
 
 ## Overview
 

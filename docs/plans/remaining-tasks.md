@@ -15,8 +15,8 @@ it has one ("Arsenal 2-1 Man City"; `BetLegView.score`, already on Check coupon)
 as `a2c2117`).** **Saudi:** API-Football league 307 is ours (`leagueIds` of `apifootball-bydate` and
 the odds source `apifootball-odds-sa1`; docs/deployment.md, "Saudi Pro League"): Ethiopian demand,
 odds covered, little quota (1,075 of 7,500 used when checked), and the mr-z board's `nb-307` caps a
-match at ETB 20,000. After the deploy: rerun `infra/scripts/feed-apifootball-setup.sh`; the key
-enables `apifootball-odds-sa1` and maps `Saudi-Arabia - Pro League [307]` to `saudi-pro-league` (not
+match at ETB 20,000. Done 5 Dec: the owner reran `infra/scripts/feed-apifootball-setup.sh` (26 sources); the key
+enabled `apifootball-odds-sa1` and mapped `Saudi-Arabia - Pro League [307]` to `saudi-pro-league` (not
 `nb-307`). **Rayo v Athletic:** not cancelled; after the deploy K5v closes its betting (football-data
 says cancelled) and F4p takes a new date within 7 days (else the key). **Done with the key after the deploy:**
 Primeira Liga on market; LaLiga J16 kickoffs taken (13 Dec: Real Sociedad v Getafe 17:30 UTC, Real
