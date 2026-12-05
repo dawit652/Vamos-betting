@@ -710,11 +710,20 @@ Leagues, Belgium, Switzerland, Süper Lig and the rest) then had no fresh prices
 Today and Upcoming lists. API-Football replaces it (docs/plans/feed-gaps-2026-11-23.md, E1 and E2):
 
 1. After the deploy, on the server: `cd /opt/nahubet && bash infra/scripts/feed-apifootball-setup.sh`
-   (adds the fixtures and results source and the 24 league odds sources, switched off).
+   (adds the fixtures and results source and the 25 league odds sources, switched off).
 2. Back office → Feed: press **Enable** on each API-Football source, then **Use API-Football prices**.
    Switch The Odds API sources off (they raise no alert once off).
 3. Back office → Feed → Review → unknown names: map any league name it asks about once.
 4. With `narobet_pricing` on, matches Narobet also lists get its fresher price near kickoff.
+
+**Saudi Pro League** (decided 5 Dec 2026 at the owner's request): API-Football league 307 is one of
+ours (fixtures, results and the odds source `apifootball-odds-sa1`; it covers the 2026-27 season
+with odds). After the deploy, run step 1 again, then enable `apifootball-odds-sa1` (the agent key
+can: `admin_switch_set`, `source_enabled`) and map `Saudi-Arabia - Pro League [307]` to the Saudi
+Pro League (`saudi-pro-league`, never the board's `nb-307`) when the review queue asks. Until then
+Saudi matches come from the mr-z board (`nb-307`, at most ETB 20,000 per match). Once 307 is ours
+the board adds no Saudi matches and stops re-pricing them, so they are suspended when their prices
+go stale; bets already on them settle as before.
 
 ## API-Football payment reminder (owner, 1 Dec 2026)
 
