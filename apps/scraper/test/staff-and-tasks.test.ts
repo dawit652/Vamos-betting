@@ -23,6 +23,7 @@ import {
   URL_A,
   URL_B,
   type Harness,
+  placeBet,
 } from './helpers';
 
 let h: Harness;
@@ -38,6 +39,10 @@ async function readyItem(): Promise<{ id: string; payload: { score: Record<strin
   await h.run('src-a');
   await h.run('src-b');
   await promoteFixtures(h.ctx);
+  // D1: a person is asked about a result only when someone bet on the match.
+  for (const { id } of (await h.pool.query<{ id: string }>(`SELECT id FROM events`)).rows) {
+    await placeBet(h, id);
+  }
   h.at(new Date(KICKOFF.getTime() + 2 * HOUR));
   h.serve(URL_A, ofDoc([finishedOf([3, 1], [1, 0])]));
   h.serve(URL_B, jsonDoc([finishedJson([3, 1], [1, 0])]));

@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { computePayout } from './betslip';
+import { computePayout, quoteBet } from './betslip';
 import { birr } from './money';
 import { MAX_ODDS_MILLI, VOID_ODDS_MILLI } from './odds';
 import {
@@ -446,5 +446,82 @@ describe('forwardCorrection (D10: corrections go forward only)', () => {
         tax,
       }),
     ).toThrow(RangeError);
+  });
+});
+
+describe('what the betslip shows is what a winning bet pays (owner, 5 Dec 2026)', () => {
+  const wonOddsArb = fc.array(oddsArb, { minLength: 1, maxLength: 40 });
+  const noTax: TaxConfig = { rateBps: 0, base: 'net_winnings', exemptBelow: 0n };
+
+  it('the quote at placement equals the settlement when every leg wins, with or without tax', () => {
+    fc.assert(
+      fc.property(wonOddsArb, stakeArb, taxConfigArb, (odds, stake, taxConfig) => {
+        const quote = quoteBet({
+          stake,
+          legs: odds.map((oddsMilli, i) => ({ selectionId: `s${i}`, eventId: `e${i}`, oddsMilli })),
+          rules: DEFAULT_BET_RULES,
+          multiBonus,
+          tax: taxConfig,
+        });
+        const settled = settleBet({
+          stake,
+          legs: odds.map(won),
+          maxPayout,
+          multiBonus,
+          tax: taxConfig,
+        });
+        expect(settled.status).toBe('won');
+        expect(moneyFields(settled)).toEqual({
+          grossReturn: quote.grossReturn,
+          bonusPercentBps: quote.bonusPercentBps,
+          qualifyingLegs: quote.qualifyingLegs,
+          bonusAmount: quote.bonusAmount,
+          grossPayout: quote.grossPayout,
+          cappedByMaxPayout: quote.cappedByMaxPayout,
+          taxAmount: quote.taxAmount,
+          netPayout: quote.netPayout,
+        });
+      }),
+    );
+  });
+
+  it('with no tax a winning bet pays stake × odds (rounded down) plus its bonus, capped, in full', () => {
+    fc.assert(
+      fc.property(wonOddsArb, stakeArb, (odds, stake) => {
+        const settled = settleBet({
+          stake,
+          legs: odds.map(won),
+          maxPayout,
+          multiBonus,
+          tax: noTax,
+        });
+        const exact =
+          odds.reduce((acc, o) => acc * BigInt(o), stake) / 1000n ** BigInt(odds.length);
+        const uncapped = exact + settled.bonusAmount;
+        expect(settled.taxAmount).toBe(0n);
+        expect(settled.grossReturn).toBe(exact);
+        expect(settled.netPayout).toBe(settled.grossPayout);
+        expect(settled.grossPayout).toBe(uncapped < maxPayout ? uncapped : maxPayout);
+      }),
+    );
+  });
+
+  it('with no tax: ETB 100 at 1.85 pays ETB 185.00, and ETB 50 on 2.10 × 1.75 pays ETB 183.75', () => {
+    const single = settleBet({
+      stake: birr(100),
+      legs: [won(1850)],
+      maxPayout,
+      multiBonus: noBonus,
+      tax: noTax,
+    });
+    expect(single.netPayout).toBe(birr(185));
+    const double = settleBet({
+      stake: birr(50),
+      legs: [won(2100), won(1750)],
+      maxPayout,
+      multiBonus: noBonus,
+      tax: noTax,
+    });
+    expect(double.netPayout).toBe(18_375n);
   });
 });

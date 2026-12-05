@@ -1,9 +1,12 @@
 import {
+  DATE_ONLY_SHIFT_MAX_MS,
+  DAY_MS,
   FIXTURE_HORIZON_MS,
   KICKOFF_TOLERANCE_MS,
   MATCH_WINDOW_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_LEAD_MS,
+  PAST_START_MOVE_MAX_MS,
   SMALL_SHIFT_MS,
 } from '../constants';
 import type {
@@ -121,8 +124,14 @@ export interface FixtureUpdateKickoff {
   readonly feedRef: string;
   readonly from: Date;
   readonly to: Date;
-  /** F4a: independent upstreams agree; F4b: one source, small later shift, no bets, betting closed (K4). */
-  readonly rule: 'F4a' | 'F4b';
+  /**
+   * F4a: independent upstreams agree; F4b: one source, small later shift, no bets, betting closed
+   * (K4); F4d: sources disagree, the earliest fresh kickoff is earlier (D3, `earliestFreshKickoff`);
+   * F4e: a midnight start (a date without a time) takes the earliest time given, no bets, betting
+   * closed; F4p (H3): a start that passed without the match starting takes the future time every
+   * source gives, no bets, betting closed (`pastStartMove`).
+   */
+  readonly rule: 'F4a' | 'F4b' | 'F4d' | 'F4e' | 'F4p';
   readonly upstreams: readonly string[];
 }
 
@@ -335,7 +344,10 @@ function decideNew(
       },
     ]);
   }
-  if (latest - earliest > KICKOFF_TOLERANCE_MS) {
+  // F2m (G3): a disagreement that a majority of independent upstreams answers needs no person; the
+  // fixture is created at the earliest kickoff given all the same (D3: a wrong source can only
+  // close betting early, and F4d would move a later start there on the next pass).
+  if (latest - earliest > KICKOFF_TOLERANCE_MS && !majorityAgrees(observations)) {
     return conflict(subjectKey, [
       {
         kind: 'fixture_conflict',
@@ -459,8 +471,34 @@ function decideExisting(
     });
   // A move to an earlier time left undone keeps betting open too long: critical.
   const severity = earliest < startMs ? 'critical' : 'warning';
+  const dateOnly = dateOnlyMove(event, kickoffs, nowMs, policy);
+  if (dateOnly !== null) {
+    return {
+      action: 'update-kickoff',
+      eventId: event.eventId,
+      feedRef: event.feedRef,
+      from: new Date(startMs),
+      to: new Date(dateOnly),
+      rule: 'F4e',
+      upstreams: upstreamsOf(
+        observations.filter((o) => o.obs.kickoff.getTime() === dateOnly).map(voiceOf),
+      ),
+    };
+  }
   if (latest - earliest > KICKOFF_TOLERANCE_MS) return proposal('sources_disagree', severity);
   if (sameAsEvent(earliest)) return { action: 'none', reason: 'unchanged' };
+  const pastStart = pastStartMove(event, kickoffs, nowMs, policy);
+  if (pastStart !== null) {
+    return {
+      action: 'update-kickoff',
+      eventId: event.eventId,
+      feedRef: event.feedRef,
+      from: new Date(startMs),
+      to: new Date(pastStart),
+      rule: 'F4p',
+      upstreams: upstreamsOf(observations.map(voiceOf)),
+    };
+  }
   if (startMs <= nowMs + MIN_LEAD_MS) return proposal('event_about_to_start', severity);
   // "A new time before now + MIN_LEAD_MS is never applied" (at it neither: same bound as F2).
   if (earliest <= nowMs + MIN_LEAD_MS) return proposal('new_time_too_close', severity);
@@ -492,6 +530,87 @@ function decideExisting(
     return update('F4b');
   }
   return proposal('needs_independent_sources', severity);
+}
+
+/**
+ * Rule F4e (fix 4 Dec 2026): a start at exactly 00:00 UTC is a date a source gave without a time
+ * (football-data.org lists a match whose time is not fixed at midnight). Once no source agrees
+ * with the midnight any more (each gives a time), the event takes the earliest time given, from
+ * any number of sources, so betting can only close early. Only with no bets and betting closed
+ * (re-checked under the lock), its competition enabled, the new time within
+ * DATE_ONLY_SHIFT_MAX_MS of the midnight, and both the start and the new time later than now +
+ * MIN_LEAD_MS. A real midnight kickoff (Brazil) has a source agreeing with it, so it never moves
+ * here. Null when the rule does not apply.
+ */
+function dateOnlyMove(
+  event: ExistingEvent,
+  kickoffs: readonly number[],
+  nowMs: number,
+  policy: CompetitionPolicy,
+): number | null {
+  const startMs = event.startTime.getTime();
+  if (startMs % DAY_MS !== 0) return null;
+  if (event.hasBets !== false || event.bettingOpen !== false || policy.enabled !== true)
+    return null;
+  if (startMs <= nowMs + MIN_LEAD_MS) return null;
+  if (kickoffs.length === 0) return null;
+  if (kickoffs.some((ms) => Math.abs(ms - startMs) <= KICKOFF_TOLERANCE_MS)) return null;
+  const target = Math.min(...kickoffs);
+  if (Math.abs(target - startMs) > DATE_ONLY_SHIFT_MAX_MS) return null;
+  if (target <= nowMs + MIN_LEAD_MS) return null;
+  return target;
+}
+
+/**
+ * Rule F4p (H3, owner, 5 Dec 2026): the event's start passed and the match never started (the
+ * catalogue still holds it as scheduled), while every source now gives one later time (within
+ * KICKOFF_TOLERANCE_MS of each other): a match moved after its old date (Tranmere v Salford, 1 to 5
+ * Dec). Without this, F4 raised `event_about_to_start` on every pass and the sweep closed it as
+ * started. The event takes the earliest time given, from any number of sources, only with no bets
+ * and betting closed (re-checked under the lock), its competition enabled, and the new time later
+ * than now + MIN_LEAD_MS and at most PAST_START_MOVE_MAX_MS ahead. The move opens nothing: K2 still
+ * confirms the kickoff before betting opens. Null when the rule does not apply.
+ */
+function pastStartMove(
+  event: ExistingEvent,
+  kickoffs: readonly number[],
+  nowMs: number,
+  policy: CompetitionPolicy,
+): number | null {
+  const startMs = event.startTime.getTime();
+  if (startMs > nowMs) return null;
+  if (event.hasBets !== false || event.bettingOpen !== false || policy.enabled !== true)
+    return null;
+  if (kickoffs.length === 0) return null;
+  const target = Math.min(...kickoffs);
+  if (Math.max(...kickoffs) - target > KICKOFF_TOLERANCE_MS) return null;
+  if (target <= nowMs + MIN_LEAD_MS) return null;
+  if (target - nowMs > PAST_START_MOVE_MAX_MS) return null;
+  return target;
+}
+
+/**
+ * Rule F2m (G3, owner, 4 Dec 2026): the kickoffs of a new fixture disagree, but one kickoff (the
+ * observations within KICKOFF_TOLERANCE_MS after it) is given by at least MIN_INDEPENDENT_SOURCES
+ * independent upstreams, more than the others give together, and no source or upstream is on both
+ * sides. Typically the static openfootball file that missed a TV move while API-Football and
+ * football-data.org agree. The caller still creates at the earliest kickoff given (D3).
+ */
+function majorityAgrees(observations: readonly FixtureObs[]): boolean {
+  const all = countIndependent(observations.map(voiceOf));
+  for (const anchor of observations) {
+    const from = anchor.obs.kickoff.getTime();
+    const inGroup = (o: FixtureObs): boolean => {
+      const ms = o.obs.kickoff.getTime();
+      return ms >= from && ms - from <= KICKOFF_TOLERANCE_MS;
+    };
+    const agreeing = countIndependent(observations.filter(inGroup).map(voiceOf));
+    const others = countIndependent(observations.filter((o) => !inGroup(o)).map(voiceOf));
+    // A voice on both sides joins them in `all` (union-find), so the sum exceeds it.
+    if (agreeing + others !== all) continue;
+    if (agreeing >= MIN_INDEPENDENT_SOURCES && agreeing > others) return true;
+  }
+  return false;
 }
 
 function voiceOf(o: FixtureObs): { sourceId: string; upstream: string } {

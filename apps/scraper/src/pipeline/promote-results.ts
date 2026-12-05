@@ -1,4 +1,5 @@
 import {
+  eventInJackpot,
   getEventExposure,
   listCompetitionPolicies,
   listCurrentObservations,
@@ -7,6 +8,8 @@ import {
   listScrapedEvents,
   lockEvent,
   markRawKeep,
+  nobodyBetOn,
+  nothingAtStakeLocked,
   openReviewItem,
   closeReviewItemsBySubject,
   resultEvent,
@@ -17,6 +20,7 @@ import {
 import {
   clusterObservations,
   decideResult,
+  resultKickoffMove,
   DAY_MS,
   HOUR_MS,
   KICKOFF_TOLERANCE_MS,
@@ -24,8 +28,8 @@ import {
   MINUTE_MS,
   matchEvent,
   reviewsOf,
+  OVERDUE_AFTER_KICKOFF_MS,
   scoreContradicts,
-  UNVERIFIED_AFTER_MS,
   type CompetitionPolicy,
   type GateReview,
   type ResolvedObservation,
@@ -181,13 +185,18 @@ export async function promoteResults(
     summary.events += 1;
     try {
       const exposure = await getEventExposure(ctx.db, event.eventId);
+      const inJackpot = await eventInJackpot(ctx.db, event.eventId);
       const decision = decideResult({
         event,
         observations,
         policy,
         now,
         confirmMs,
-        exposure: { openBets: exposure.openBets, totalStake: BigInt(exposure.totalStake) },
+        exposure: {
+          openBets: exposure.openBets,
+          totalStake: BigInt(exposure.totalStake),
+          inJackpot,
+        },
       });
       if (decision.action === 'apply') {
         const done = await applyConfirmedResult(ctx, {
@@ -198,13 +207,23 @@ export async function promoteResults(
           sources: [...decision.sources],
           observations,
           via: 'auto',
+          // R1b settled on another kickoff with nothing at stake: still so under the lock.
+          nothingAtStake:
+            decision.kickoffMovedTo !== undefined && exposure.openBets === 0 && !inJackpot,
         });
         if (done.applied) summary.applied += 1;
         summary.published += done.published;
       } else if (decision.action === 'hold') {
-        await ctx.db.transaction((tx) =>
-          openResultReviews(tx, reviewsOf(decision), observations, now, event),
+        // D1 (owner, 4 Dec 2026): a match nobody bet on asks nobody about its result.
+        const quiet = !event.hasBets && (await nobodyBetOn(ctx.db, event.eventId));
+        const reviews = reviewsOf(decision).filter(
+          (review) => !(quiet && NOBODY_BET_QUIET_KINDS.has(review.kind)),
         );
+        if (reviews.length > 0) {
+          await ctx.db.transaction((tx) =>
+            openResultReviews(tx, reviews, observations, now, event),
+          );
+        }
         summary.held += 1;
       }
       // After everything the gate does, and only for what the gate did not apply.
@@ -221,6 +240,21 @@ export async function promoteResults(
   return summary;
 }
 
+/**
+ * Owner's decision D1 (4 Dec 2026): the result questions never asked about a match nobody bet on
+ * (`nobodyBetOn`: no bet leg of any status, online or shop ticket, and no jackpot game), as no money
+ * depends on its result. The gates still apply a result by themselves when the sources agree, so
+ * team ratings keep learning; a disagreement, a lone source, an unknown score basis or no score at
+ * all is left alone (Q2d closes the items opened before). A cancellation proposal still asks (R7).
+ */
+export const NOBODY_BET_QUIET_KINDS: ReadonlySet<string> = new Set([
+  'result_ready',
+  'result_unverified',
+  'result_conflict',
+  'score_basis_unknown',
+  'result_overdue',
+]);
+
 /** Open items that already ask a person to act on an event's result: nothing is overdue while one exists. */
 const RESULT_ITEM_KINDS = [
   'result_ready',
@@ -234,9 +268,12 @@ const RESULT_ITEM_KINDS = [
 /** A dismissed overdue item stays quiet this long; a match still unsettled after that is raised again. */
 const OVERDUE_SNOOZE_MS = 24 * HOUR_MS;
 
-/** When a match with no score from any source needs a person: R1's shortest match plus R6's waiting time. */
+/** The items an applied result always answers. */
+const APPLIED_CLOSES = ['result_ready', 'result_unverified', 'result_overdue'] as const;
+
+/** When a match with no score from any source needs a person (R12, OVERDUE_AFTER_KICKOFF_MS). */
 const overdueAtMs = (event: ScrapedEvent): number =>
-  event.startTime.getTime() + MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS;
+  event.startTime.getTime() + OVERDUE_AFTER_KICKOFF_MS;
 
 /** The ids of the events that an open result item (of the kinds above) is about. */
 async function eventsWithOpenResultItems(ctx: ScraperContext): Promise<Set<string>> {
@@ -300,6 +337,9 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
   );
   for (const event of overdue) {
     try {
+      // Q2d (G2): nobody bet on it and only a switched-off source has its result.
+      // D1 (owner, 4 Dec 2026): nobody bet on it, so nobody is asked for its score.
+      if (!event.hasBets && (await nobodyBetOn(ctx.db, event.eventId))) continue;
       await ctx.db.transaction(async (tx) => {
         const names = await teamNames(tx, [event.homeTeamId, event.awayTeamId]);
         const home = names.get(event.homeTeamId) ?? event.homeTeamId;
@@ -350,7 +390,7 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
       const reason =
         row === undefined || row.status !== 'scheduled' || row.resultedAt !== null
           ? 'the event has a result'
-          : row.startTime.getTime() + MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS > now.getTime()
+          : row.startTime.getTime() + OVERDUE_AFTER_KICKOFF_MS > now.getTime()
             ? 'the kickoff moved later'
             : asked.has(eventId)
               ? 'another item asks for the result'
@@ -425,6 +465,12 @@ export interface ApplyConfirmedInput {
   observations: readonly ResultObs[];
   via: 'auto' | 'staff';
   reviewItemId?: string;
+  /**
+   * R1b (G5): the result was accepted on another kickoff because nothing was at stake (no open bet,
+   * no jackpot game). Re-checked under the event's lock: a bet that came in meanwhile, while
+   * betting was still open, holds the result (the next pass asks a person).
+   */
+  nothingAtStake?: boolean;
 }
 
 /**
@@ -454,6 +500,9 @@ export async function applyConfirmedResult(
     if (event === undefined || locked.status !== 'scheduled' || event.resultedAt !== null) {
       return null;
     }
+    if (input.nothingAtStake === true && !(await nothingAtStakeLocked(tx, input.eventId))) {
+      return null;
+    }
     const resulted = await resultEvent(tx, input.eventId, {
       status: 'finished',
       score: {
@@ -478,7 +527,13 @@ export async function applyConfirmedResult(
     const hashes = await evidenceHashes(tx, input.observations, input.score);
     await markRawKeep(tx, hashes);
     await closeReviewItemsBySubject(tx, input.feedRef, {
-      kinds: ['result_ready', 'result_unverified', 'result_overdue'],
+      // The gates apply only with nothing against the score (no dissent, void status, kickoff
+      // or basis doubt left), so their older items about it are answered too (owner, 3 Dec 2026:
+      // such items stayed open for days). A person's confirmation closes only its own kinds.
+      kinds:
+        input.via === 'auto'
+          ? [...APPLIED_CLOSES, 'score_basis_unknown', 'result_conflict', 'cancellation_proposed']
+          : APPLIED_CLOSES,
       resolution: 'the result was applied',
       now,
     });
@@ -803,11 +858,19 @@ async function confirmOne(
         .join(', ')})`,
     };
   }
-  // R1: an observation of another kickoff is a pending reschedule or the wrong match.
+  // R1: an observation of another kickoff is a pending reschedule or the wrong match, unless every
+  // observation agrees on one other kickoff and settling on it is safe (R1b, G5).
   const startMs = event.startTime.getTime();
-  const mismatched = observations.filter(
-    (o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS,
-  );
+  const exposure = await getEventExposure(ctx.db, eventId);
+  const inJackpot = await eventInJackpot(ctx.db, eventId);
+  const moved =
+    resultKickoffMove(observations, event.startTime, { openBets: exposure.openBets, inJackpot }) !==
+    null;
+  const mismatched = moved
+    ? []
+    : observations.filter(
+        (o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS,
+      );
   if (mismatched.length > 0) {
     return {
       reason: `a current observation has another kickoff than the event (${mismatched
@@ -838,6 +901,7 @@ async function confirmOne(
       observations,
       via: 'staff',
       reviewItemId: item.id,
+      nothingAtStake: moved && exposure.openBets === 0 && !inJackpot,
     });
     return done.applied ? 'applied' : { reason: 'the event changed while the result was applied' };
   } catch (error) {

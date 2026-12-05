@@ -3,6 +3,7 @@ import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import { DomainError, domainForbidden, domainNotFound, domainUnprocessable } from '../errors';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { writeAudit } from '../platform/audit';
+import { recipientNameOf } from './withdrawals';
 import { lockUser } from '../rg/limits';
 import { kycProfiles, users } from '../schema/accounts';
 import { payoutAccounts } from '../schema/smsrail';
@@ -12,7 +13,9 @@ import { payoutAccounts } from '../schema/smsrail';
  * names one of these, never a typed account, and every one belongs to the
  * player (Vamos never pays a third party):
  * - a wallet (telebirr, M-PESA…) must be the player's registered phone,
- *   which was verified at sign-up, so it is verified at once;
+ *   which was verified at sign-up, so it is verified at once; it needs no
+ *   identity verification (owner, 30 Nov 2026) and carries the verified
+ *   name, else the registered name, else the phone number;
  * - a bank account must carry the player's KYC-verified name and is
  *   confirmed by an OTP to the registered phone (bound to this account, so a
  *   code captured while adding one account cannot confirm another); the
@@ -29,13 +32,14 @@ export function payoutAccountOtpBinding(payoutAccountId: string): string {
   return `payout_account:${payoutAccountId}`;
 }
 
-async function verifiedHolder(
+async function payoutHolder(
   exec: DbExecutor,
   userId: string,
-): Promise<{ phone: string; verifiedName: string }> {
+): Promise<{ phone: string; verifiedName: string; name: string; kycStatus: string }> {
   const [user] = await exec
     .select({
       phone: users.phone,
+      fullName: users.fullName,
       status: users.status,
       kycStatus: kycProfiles.status,
       verifiedName: kycProfiles.verifiedName,
@@ -50,13 +54,13 @@ async function verifiedHolder(
       status: user.status,
     });
   }
-  const verifiedName = user.verifiedName?.trim() ?? '';
-  if (user.kycStatus !== 'verified' || verifiedName.length === 0) {
-    throw domainForbidden('kyc_required', 'Verify your identity before adding a payout account.', {
-      kycStatus: user.kycStatus ?? 'unverified',
-    });
-  }
-  return { phone: user.phone, verifiedName };
+  const verifiedName = user.kycStatus === 'verified' ? (user.verifiedName?.trim() ?? '') : '';
+  return {
+    phone: user.phone,
+    verifiedName,
+    name: recipientNameOf(verifiedName, user.fullName, user.phone),
+    kycStatus: user.kycStatus ?? 'unverified',
+  };
 }
 
 export interface AddPayoutAccountResult {
@@ -69,7 +73,7 @@ export interface AddPayoutAccountResult {
 
 /**
  * Saves a payout account in the caller's transaction:
- * - 403 `kyc_required` / `account_disabled`;
+ * - 403 `account_disabled`; 403 `kyc_required` for a bank account without a verified name;
  * - 422 `invalid_payout_account` for an unknown institution or an account
  *   that does not fit it (a phone for a wallet, an account number for a bank);
  * - 422 `payout_account_not_own` for a wallet number other than the
@@ -94,7 +98,7 @@ export async function addPayoutAccount(
 ): Promise<AddPayoutAccountResult> {
   const { userId, now } = input;
   await lockUser(tx, userId);
-  const holder = await verifiedHolder(tx, userId);
+  const holder = await payoutHolder(tx, userId);
   const normalized = normalizePayoutDestination(input.institution, input.account);
   if (normalized === null) {
     throw domainUnprocessable(
@@ -111,8 +115,14 @@ export async function addPayoutAccount(
         'Wallet withdrawals are only paid to your registered phone number.',
       );
     }
-    accountName = holder.verifiedName;
+    accountName = holder.name;
   } else {
+    // A bank account is paid in the verified name only.
+    if (holder.verifiedName.length === 0) {
+      throw domainForbidden('kyc_required', 'Verify your identity before adding a bank account.', {
+        kycStatus: holder.kycStatus,
+      });
+    }
     accountName = (input.accountName ?? '').trim().slice(0, 120);
     if (!personNamesMatch(accountName, holder.verifiedName)) {
       throw domainUnprocessable(
@@ -269,7 +279,8 @@ export async function listPayoutAccounts(
 /**
  * Makes sure the player's own wallet (their registered phone: telebirr for
  * an Ethio Telecom number, M-PESA for a Safaricom one) is saved, so the
- * common case needs no setup. Null when the player is not KYC-verified yet.
+ * common case needs no setup. It needs no identity verification (owner,
+ * 30 Nov 2026). Null for an account that is not active.
  */
 export async function ensureOwnWalletPayoutAccount(
   tx: DbTransaction,
@@ -278,6 +289,8 @@ export async function ensureOwnWalletPayoutAccount(
   const [user] = await tx
     .select({
       phone: users.phone,
+      fullName: users.fullName,
+      status: users.status,
       kycStatus: kycProfiles.status,
       verifiedName: kycProfiles.verifiedName,
     })
@@ -285,7 +298,12 @@ export async function ensureOwnWalletPayoutAccount(
     .leftJoin(kycProfiles, eq(kycProfiles.userId, users.id))
     .where(eq(users.id, input.userId))
     .limit(1);
-  if (!user || user.kycStatus !== 'verified' || !user.verifiedName?.trim()) return null;
+  if (!user || user.status !== 'active') return null;
+  const name = recipientNameOf(
+    user.kycStatus === 'verified' ? (user.verifiedName?.trim() ?? '') : '',
+    user.fullName,
+    user.phone,
+  );
   const institution = user.phone.startsWith('+2517') ? 'mpesa' : 'telebirr';
   if (payoutDestination(institution) === null) return null;
   const existing = await tx
@@ -300,7 +318,16 @@ export async function ensureOwnWalletPayoutAccount(
       ),
     )
     .limit(1);
-  if (existing[0]) return existing[0];
+  if (existing[0]) {
+    // Saved before the player was verified (or renamed): it carries the best name known now.
+    if (existing[0].accountName === name) return existing[0];
+    const [renamed] = await tx
+      .update(payoutAccounts)
+      .set({ accountName: name, updatedAt: input.now })
+      .where(eq(payoutAccounts.id, existing[0].id))
+      .returning();
+    return renamed ?? existing[0];
+  }
   try {
     const result = await addPayoutAccount(tx, {
       userId: input.userId,

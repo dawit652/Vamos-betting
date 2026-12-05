@@ -8,7 +8,11 @@ import {
 } from '@vamos/scraper';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
-import { applyStaffConfirmations, promoteResults } from '../src/pipeline/promote-results';
+import {
+  applyConfirmedResult,
+  applyStaffConfirmations,
+  promoteResults,
+} from '../src/pipeline/promote-results';
 import {
   ARSENAL_CHELSEA_JSON,
   createHarness,
@@ -21,6 +25,7 @@ import {
   TEST_TIMEOUT,
   URL_B,
   type Harness,
+  placeBet,
 } from './helpers';
 
 /**
@@ -212,6 +217,10 @@ beforeAll(async () => {
   h.serve(CUP_URL, '[]');
   await runAll();
   expect((await promoteFixtures(h.ctx)).created).toBe(3);
+  // D1: a person is asked about a result only when someone bet on the match.
+  for (const { id } of (await h.pool.query<{ id: string }>(`SELECT id FROM events`)).rows) {
+    await placeBet(h, id);
+  }
   expect((await eventOf(...CUP1.short)).competition_id).toBe(fa);
 }, SETUP_TIMEOUT);
 afterAll(async () => {
@@ -331,6 +340,38 @@ describe('cup scores of unknown basis (S-4)', () => {
       expect(
         await h.count(`SELECT count(*) AS n FROM outbox_events WHERE type = 'event.resulted'`),
       ).toBe(2);
+      // A person's confirmation answers its own item only: the basis notice stays for them.
+      expect((await openItems(cup2.id)).map((i) => i.kind)).toEqual(['score_basis_unknown']);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'an automatic result also answers the older basis, conflict and cancellation items (owner, 3 Dec 2026)',
+    async () => {
+      const cup1 = await eventOf(...CUP1.short);
+      const [basis] = await openItems(cup1.id);
+      expect(basis!.kind).toBe('score_basis_unknown');
+      const {
+        rows: [item],
+      } = await h.pool.query<{ subject_key: string }>(
+        `SELECT subject_key FROM scrape_review_items WHERE id = $1`,
+        [basis!.id],
+      );
+      // The gates apply only with nothing against the score left (here as if The Odds API's
+      // unknown-basis score had gone and API-Football's 90 minutes had stood).
+      const done = await applyConfirmedResult(h.ctx, {
+        eventId: cup1.id,
+        feedRef: item!.subject_key,
+        score: { home: 2, away: 1, htHome: 1, htAway: 0 },
+        upstreams: ['api-sports'],
+        sources: ['apifootball-bydate'],
+        observations: [],
+        via: 'auto',
+      });
+      expect(done.applied).toBe(true);
+      expect(await eventOf(...CUP1.short)).toMatchObject({ status: 'finished', score_home: 2 });
+      expect(await openItems(cup1.id)).toEqual([]);
     },
     TEST_TIMEOUT,
   );

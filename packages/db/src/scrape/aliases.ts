@@ -1,8 +1,8 @@
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import { domainConflict, domainNotFound, domainUnprocessable } from '../errors';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
-import { competitions, teams, type LocalizedName } from '../schema/catalog';
-import { competitionAliases, teamAliases } from '../schema/scrape';
+import { categories, competitions, teams, type LocalizedName } from '../schema/catalog';
+import { competitionAliases, scrapeSources, teamAliases } from '../schema/scrape';
 import {
   actorLabel,
   auditScrape,
@@ -45,12 +45,23 @@ export interface AliasRecord {
 export interface AliasInputs {
   teams: Array<{ id: string; sportId: string; shortName: string; names: string[] }>;
   teamAliases: Array<{ aliasNorm: string; sourceId: string | null; teamId: string }>;
-  competitions: Array<{ id: string; slug: string; sportId: string; names: string[] }>;
+  competitions: Array<{
+    id: string;
+    slug: string;
+    sportId: string;
+    names: string[];
+    /** L1: the category, when it is one country's (has a country code); else null. */
+    countryCategoryId: string | null;
+  }>;
   competitionAliases: Array<{
     aliasNorm: string;
     sourceId: string | null;
     competitionId: string;
   }>;
+  /** L1: the competitions the targets of source-scoped team aliases have events in. */
+  teamCompetitions: Array<{ teamId: string; competitionId: string }>;
+  /** L2: each source's upstream. */
+  sourceUpstreams: Array<{ sourceId: string; upstream: string }>;
 }
 
 function assertAliasText(aliasNorm: string): void {
@@ -130,6 +141,16 @@ export interface NewTeamInput {
   sourceId: string | null;
   /** The scraper's normalizeName: names and aliases are compared through it. */
   normalize: (name: string) => string;
+  /**
+   * Fix E (P3): the scraper's legalFormStripped and nameTokens. With them a new team is also
+   * refused (`team_similar`) when a catalogue team has the same name without its legal form
+   * ("SK Brann" and "Brann") or is the only one whose name holds every word of the other's
+   * ("Jagiellonia" and "Jagiellonia Bialystok"), unless the two are in different countries.
+   */
+  relax?: (normalized: string) => string;
+  tokens?: (normalized: string) => string[];
+  /** Create it anyway after checking the similar team is another club (never an exact name). */
+  force?: boolean;
 }
 
 /**
@@ -137,7 +158,9 @@ export interface NewTeamInput {
  * it, audited. The team has no ratings: O1 keeps its matches closed until they are
  * learned or reviewed. `shortName` is the per-sport unique key (the team's slug): a clash
  * gets a numeric suffix. Refused with 409 `team_exists` when a team of the sport already
- * has the new name or the raw name as its name, short name or alias (map the item instead).
+ * has the new name or the raw name as its name, short name or alias (map the item instead), and
+ * with 409 `team_similar` (its candidates in the details) when a catalogue team has a similar name
+ * (`relax`, `tokens`; Fix E), unless `force`.
  */
 export async function addTeamWithAlias(
   tx: DbTransaction,
@@ -151,12 +174,28 @@ export async function addTeamWithAlias(
       .filter((n) => n !== ''),
   );
   const existing = await tx
-    .select({ id: teams.id, shortName: teams.shortName, name: teams.name })
+    .select({
+      id: teams.id,
+      shortName: teams.shortName,
+      name: teams.name,
+      countryCode: teams.countryCode,
+      board: sql<boolean>`EXISTS (SELECT 1 FROM scrape_board_teams b WHERE b.team_id = ${teams.id})`,
+    })
     .from(teams)
     .where(eq(teams.sportId, input.sportId));
   for (const team of existing) {
     const known = [team.shortName, ...localizedNames(team.name)].map((n) => input.normalize(n));
     if (known.some((n) => wanted.has(n))) throw teamExists(team.id);
+  }
+  if (input.force !== true && input.relax !== undefined && input.tokens !== undefined) {
+    const similar = similarTeams(existing, wanted, input);
+    if (similar.length > 0) {
+      throw domainConflict(
+        'team_similar',
+        'A team with a similar name exists: map the name to it, or create the team anyway if it is another club',
+        { candidates: similar },
+      );
+    }
   }
   const aliases = await tx
     .select({ teamId: teamAliases.teamId, aliasNorm: teamAliases.aliasNorm })
@@ -200,6 +239,57 @@ export async function addTeamWithAlias(
     actor,
   );
   return { teamId: team.id, shortName, aliasId: alias.id };
+}
+
+interface SimilarCandidate {
+  id: string;
+  name: LocalizedName;
+  shortName: string;
+  countryCode: string | null;
+}
+
+/**
+ * Fix E (P3): catalogue teams (never a board's own) a new team would duplicate. Every team whose
+ * name without its legal form is the new one's; else the single team whose name holds every word
+ * of the new name, or whose every word the new name holds (several such teams: a common word such
+ * as "dynamo", no candidate). A team of another country is never a candidate.
+ */
+function similarTeams(
+  existing: ReadonlyArray<SimilarCandidate & { board: boolean }>,
+  wanted: ReadonlySet<string>,
+  input: Pick<NewTeamInput, 'normalize' | 'countryCode'> & {
+    relax?: (normalized: string) => string;
+    tokens?: (normalized: string) => string[];
+  },
+): SimilarCandidate[] {
+  const relax = input.relax!;
+  const tokens = input.tokens!;
+  const wantedRelaxed = new Set([...wanted].map(relax));
+  const wantedWords = [...wanted].map((n) => new Set(tokens(relax(n))));
+  const sameCountry = (code: string | null): boolean =>
+    code === null || input.countryCode === null || code === input.countryCode;
+  const pool = existing.filter((t) => !t.board && sameCountry(t.countryCode));
+  const view = ({ id, name, shortName, countryCode }: SimilarCandidate): SimilarCandidate => ({
+    id,
+    name,
+    shortName,
+    countryCode,
+  });
+  const relaxed = pool.filter((t) =>
+    [t.shortName, ...localizedNames(t.name)].some((n) =>
+      wantedRelaxed.has(relax(input.normalize(n))),
+    ),
+  );
+  if (relaxed.length > 0) return relaxed.map(view);
+  const contains = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+    b.size > 0 && [...b].every((w) => a.has(w));
+  const subset = pool.filter((t) =>
+    localizedNames(t.name).some((n) => {
+      const words = new Set(tokens(relax(input.normalize(n))));
+      return wantedWords.some((w) => contains(words, w) || contains(w, words));
+    }),
+  );
+  return subset.length === 1 ? subset.map(view) : [];
 }
 
 const teamExists = (existingTeamId: string) =>
@@ -317,7 +407,14 @@ const competitionRecord = (row: typeof competitionAliases.$inferSelect): AliasRe
 
 /** Everything buildAliasIndex needs for one sport: the catalogue's names and every alias. */
 export async function loadAliasInputs(exec: DbExecutor, sportId: string): Promise<AliasInputs> {
-  const [teamRows, teamAliasRows, competitionRows, competitionAliasRows] = await Promise.all([
+  const [
+    teamRows,
+    teamAliasRows,
+    competitionRows,
+    competitionAliasRows,
+    teamCompetitionRows,
+    sourceRows,
+  ] = await Promise.all([
     exec
       .select({
         id: teams.id,
@@ -343,8 +440,11 @@ export async function loadAliasInputs(exec: DbExecutor, sportId: string): Promis
         slug: competitions.slug,
         sportId: competitions.sportId,
         name: competitions.name,
+        categoryId: competitions.categoryId,
+        countryCode: categories.countryCode,
       })
       .from(competitions)
+      .leftJoin(categories, eq(categories.id, competitions.categoryId))
       .where(eq(competitions.sportId, sportId))
       .orderBy(asc(competitions.id)),
     exec
@@ -356,12 +456,34 @@ export async function loadAliasInputs(exec: DbExecutor, sportId: string): Promis
       .from(competitionAliases)
       .where(eq(competitionAliases.sportId, sportId))
       .orderBy(asc(competitionAliases.aliasNorm), asc(competitionAliases.id)),
+    // L1: only the teams some source-scoped alias points to (a few hundred), each once per competition.
+    exec.execute<{ teamId: string; competitionId: string }>(sql`
+      SELECT DISTINCT x.team_id AS "teamId", x.competition_id AS "competitionId"
+      FROM (
+        SELECT home_team_id AS team_id, competition_id FROM events
+        UNION ALL
+        SELECT away_team_id AS team_id, competition_id FROM events
+      ) x
+      WHERE x.team_id IN (
+        SELECT team_id FROM team_aliases WHERE sport_id = ${sportId} AND source_id IS NOT NULL
+      )
+      ORDER BY 1, 2`),
+    exec
+      .select({ sourceId: scrapeSources.id, upstream: scrapeSources.upstream })
+      .from(scrapeSources)
+      .orderBy(asc(scrapeSources.id)),
   ]);
   return {
     teams: teamRows.map(({ name, ...team }) => ({ ...team, names: localizedNames(name) })),
     teamAliases: teamAliasRows,
-    competitions: competitionRows.map(({ name, ...c }) => ({ ...c, names: localizedNames(name) })),
+    competitions: competitionRows.map(({ name, categoryId, countryCode, ...c }) => ({
+      ...c,
+      names: localizedNames(name),
+      countryCategoryId: countryCode === null || countryCode === '' ? null : categoryId,
+    })),
     competitionAliases: competitionAliasRows,
+    teamCompetitions: teamCompetitionRows.rows,
+    sourceUpstreams: sourceRows,
   };
 }
 
@@ -414,4 +536,86 @@ export async function listAliases(
   return out
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
     .slice(0, limit);
+}
+
+/** L4 (docs/plans/name-learning.md): one alias as the file of mappings holds it. */
+export interface AliasExportRow {
+  kind: AliasKind;
+  sport: string;
+  aliasNorm: string;
+  /** A team's short name (unique in its sport) or a competition's slug. */
+  target: string;
+  sourceId: string | null;
+}
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * L4: every alias, its target named as the file of mappings names it (a team by its short name,
+ * unique in its sport by `teams_sport_short_name_uq`; a competition by its slug), in a fixed order.
+ */
+export async function exportAliases(exec: DbExecutor): Promise<AliasExportRow[]> {
+  const [teamRows, competitionRows] = await Promise.all([
+    exec
+      .select({
+        sport: teamAliases.sportId,
+        aliasNorm: teamAliases.aliasNorm,
+        sourceId: teamAliases.sourceId,
+        shortName: teams.shortName,
+      })
+      .from(teamAliases)
+      .innerJoin(teams, eq(teams.id, teamAliases.teamId)),
+    exec
+      .select({
+        sport: competitionAliases.sportId,
+        aliasNorm: competitionAliases.aliasNorm,
+        sourceId: competitionAliases.sourceId,
+        slug: competitions.slug,
+      })
+      .from(competitionAliases)
+      .innerJoin(competitions, eq(competitions.id, competitionAliases.competitionId)),
+  ]);
+  const rows: AliasExportRow[] = [];
+  for (const row of teamRows) {
+    rows.push({
+      kind: 'team',
+      sport: row.sport,
+      aliasNorm: row.aliasNorm,
+      target: row.shortName,
+      sourceId: row.sourceId,
+    });
+  }
+  for (const row of competitionRows) {
+    rows.push({
+      kind: 'competition',
+      sport: row.sport,
+      aliasNorm: row.aliasNorm,
+      target: row.slug,
+      sourceId: row.sourceId,
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      byText(a.kind, b.kind) ||
+      byText(a.sport, b.sport) ||
+      byText(a.aliasNorm, b.aliasNorm) ||
+      byText(a.sourceId ?? '', b.sourceId ?? ''),
+  );
+  return rows;
+}
+
+/** L4: whether someone removed an alias of this spelling and scope (audit `scrape.alias.removed`). */
+export async function aliasWasRemoved(
+  exec: DbExecutor,
+  kind: AliasKind,
+  aliasNorm: string,
+  sourceId: string | null,
+): Promise<boolean> {
+  const result = await exec.execute<{ n: number }>(sql`
+    SELECT count(*)::int AS n FROM audit_log
+    WHERE action = 'scrape.alias.removed'
+      AND target_type = ${kind === 'team' ? 'team_alias' : 'competition_alias'}
+      AND metadata->>'aliasNorm' = ${aliasNorm}
+      AND coalesce(metadata->>'sourceId', '') = ${sourceId ?? ''}`);
+  return (result.rows[0]?.n ?? 0) > 0;
 }

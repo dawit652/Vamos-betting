@@ -7,10 +7,19 @@ export const common: DeepPartial<Messages['common']> = {
     name: 'ናሁቤት',
     tagline: 'ቀሊል ናይ ስፖርት ውርርድ',
   },
+  nav: {
+    games: 'ጸወታታት',
+    bingo: 'ቢንጎ',
+    comingSoon: 'ብቐረባ ይመጽእ',
+    comingSoonBody: '{name} ብቐረባ ናብ ናሁቤት ይመጽእ።',
+  },
   demo: {
     banner: 'ናይ ፈተና ኩነታት – ናይ ሓቂ ገንዘብ ኣይጥቀመን።',
   },
   rg: {
     ageNotice: 'ንዕድመኦም 21 ን ልዕሊኡን ጥራይ። ብሓላፍነት ተወራረዱ።',
+  },
+  telegram: {
+    join: 'ኣብ ቴሌግራም ተጸምበሩና',
   },
 };

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RawDocument } from '../types';
+import { checkShape } from '../gates/shape';
 import { createAdapter } from './index';
 import type { SourceRow } from './registry';
 
@@ -139,7 +140,38 @@ describe('football-data.org sample', () => {
 
   it('reads every record without issues', () => {
     expect(out.issues).toEqual([]);
+    // 1101 is SCHEDULED: its time is not fixed, so it yields no observation (below), but it still
+    // counts as accepted: the page's yield must not look broken to the shape check.
     expect(out.stats).toEqual({ recordsSeen: 17, recordsAccepted: 17 });
+    expect(out.fixtures.length + out.results.length).toBeGreaterThan(0);
+  });
+
+  it('skips a match whose time is not fixed yet (SCHEDULED, fix 4 Dec 2026): its time is a placeholder', () => {
+    expect(fixture('1101')).toBeUndefined();
+    // A config that names no such status keeps the record.
+    const r = createAdapter({
+      id: source.id,
+      adapter: source.adapter,
+      upstream: source.upstream,
+      config: {
+        ...source.config,
+        fields: {
+          ...source.config.fields,
+          status: { ...source.config.fields.status, timeUnknown: [] },
+        },
+      },
+    });
+    if (!r.ok) throw new Error(r.errors.join());
+    const kept = r.adapter.parse(doc(body));
+    expect(kept.stats.recordsAccepted).toBe(17);
+    expect(kept.fixtures.find((f) => f.externalRef === '1101')).toBeDefined();
+  });
+
+  it('a page of unscheduled matches keeps its yield for the shape check (fix 4 Dec 2026)', () => {
+    // Before: the skipped records lowered recordsAccepted, the page read as low_yield against
+    // earlier runs and nothing of it was stored.
+    const baseline = [17, 17, 17, 17, 17];
+    expect(checkShape(out.stats, out.issues, baseline).status).toBe('ok');
   });
 
   it('keeps the real kickoffs of the 6-8 November 2026 round (UTC), not a default slot', () => {

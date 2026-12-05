@@ -3,6 +3,10 @@ import {
   KICKOFF_TOLERANCE_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_MATCH_DURATION_MS,
+  PER_MATCH_BASIS_UPSTREAMS,
+  RESULT_KICKOFF_SHIFT_MAX_MS,
+  SINGLE_SOURCE_CONFIRM_MS,
+  SINGLE_SOURCE_RESULT_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -13,12 +17,14 @@ import type {
   Score,
 } from '../types';
 import {
+  type ConsensusVoice,
   scoreContradicts,
   countIndependent,
   effectiveConfirmMs,
   fullTimeKey,
   halfTimeKey,
   stableSinceMs,
+  upstreamKey,
   upstreamsOf,
 } from './confirmation';
 import {
@@ -64,12 +70,23 @@ import {
  * - a non-regular-time score (R10) also turns automatic application into a
  *   `result_ready` confirmation for a person;
  * - an observation whose kickoff differs from the event's start by more than
- *   KICKOFF_TOLERANCE_MS blocks the result (pending reschedule, wrong match);
+ *   KICKOFF_TOLERANCE_MS blocks the result (pending reschedule, wrong match), unless every
+ *   observation agrees on one other kickoff and settling on it is safe (R1b, `resultKickoffMove`);
  * - R8 also flags a void status observed after a finished result;
  * - a result is applied without a person only when the policy has `autoResults`
  *   on AND is `enabled` (switching a competition off is the kill switch, S4) AND is
- *   not an `extraTime` competition; otherwise the agreed score goes to a person
- *   as `result_ready`.
+ *   not an `extraTime` competition, unless every finished score comes from an upstream
+ *   that reads the basis of each match (R5a, PER_MATCH_BASIS_UPSTREAMS: API-Football,
+ *   football-data.org; owner, 3 Dec 2026); otherwise the agreed score goes to a person
+ *   as `result_ready`;
+ * - R6a (owner's decision, 2 Dec 2026): a final score from ONE upstream is applied
+ *   without a person only when that upstream may decide alone
+ *   (SINGLE_SOURCE_RESULT_UPSTREAMS: API-Football), the policy is automatic as above,
+ *   there is no finding at all, every finished observation is in regular time (an
+ *   API-Football FT, or the 90-minute score of an AET / PEN that adds up: apifootball.ts), the
+ *   half time is there when the event needs it, and every observation of the fixture
+ *   has stood SINGLE_SOURCE_CONFIRM_MS (never less than the R4 wait, so one source is
+ *   never quicker than two). Anything else keeps R6: the waiting time, then a person.
  */
 
 /** R9: the event's exposure, copied into review items that ask for a result decision. */
@@ -77,6 +94,8 @@ export interface ResultExposure {
   readonly openBets: number;
   /** Total stake of the open bets, santim. */
   readonly totalStake: bigint;
+  /** The event is a game of a jackpot round (R1b); absent means unknown, never "no". */
+  readonly inJackpot?: boolean;
 }
 
 export interface ResultGateInput {
@@ -107,6 +126,11 @@ export interface ResultApply {
   readonly sources: readonly string[];
   /** The R4 wait that was satisfied. */
   readonly confirmMs: number;
+  /**
+   * R1b: the kickoff every source gave instead of the event's start, when the gate settles on it.
+   * When nothing was at stake the caller re-checks that under the event's lock before applying.
+   */
+  readonly kickoffMovedTo?: Date;
 }
 
 export type ResultWaitReason =
@@ -150,6 +174,44 @@ const EXPOSURE_KINDS: ReadonlySet<ScrapeReviewKind> = new Set([
 ]);
 
 type ResultObs = ResolvedObservation<ResultObservation>;
+
+/**
+ * Rule R1b (G5, 4 Dec 2026): every result observation of the match agrees (within
+ * KICKOFF_TOLERANCE_MS) on a kickoff other than the event's start, at most
+ * RESULT_KICKOFF_SHIFT_MAX_MS away, and settling on it is safe. Betting on a scraped event closes at
+ * its start, so when the real kickoff is LATER every bet was placed before it: safe once
+ * MIN_INDEPENDENT_SOURCES independent upstreams give it (it is the same match), or with nothing at
+ * stake. When it is EARLIER only an event with nothing at stake is safe (bets taken after the real
+ * kickoff would settle). Nothing at stake: no open bet (online or shop ticket) and, known for sure,
+ * no jackpot game (a jackpot settles from the result too). Returns the real kickoff, or null when the
+ * mismatch stays a question for a person (R1). With nothing at stake the result only completes the
+ * record; the caller re-checks that under the event's lock (`ResultApply.kickoffMovedTo`).
+ */
+export function resultKickoffMove(
+  observations: readonly {
+    readonly obs: { readonly kickoff: Date; readonly sourceId: string };
+    readonly upstream: string;
+  }[],
+  start: Date,
+  exposure: { readonly openBets: number; readonly inJackpot?: boolean } | null,
+): number | null {
+  const startMs = start.getTime();
+  const kickoffs = observations.map((o) => o.obs.kickoff.getTime());
+  if (kickoffs.length === 0 || kickoffs.some((ms) => !Number.isFinite(ms))) return null;
+  const earliest = Math.min(...kickoffs);
+  if (Math.max(...kickoffs) - earliest > KICKOFF_TOLERANCE_MS) return null;
+  const shift = earliest - startMs;
+  if (Math.abs(shift) <= KICKOFF_TOLERANCE_MS || Math.abs(shift) > RESULT_KICKOFF_SHIFT_MAX_MS) {
+    return null;
+  }
+  // Nothing at stake: no open bet (online or shop ticket) and no jackpot game; unknown is not nothing.
+  const nothingAtStake =
+    exposure !== null && exposure.openBets === 0 && exposure.inJackpot === false;
+  if (nothingAtStake) return earliest;
+  if (shift < 0) return null;
+  const voices = observations.map((o) => ({ sourceId: o.obs.sourceId, upstream: o.upstream }));
+  return countIndependent(voices) >= MIN_INDEPENDENT_SOURCES ? earliest : null;
+}
 
 /** Decides R1–R11 for one event. Pure; throws only for programmer errors (bad `now`, `confirmMs`, policy). */
 export function decideResult(input: ResultGateInput): ResultDecision {
@@ -217,12 +279,15 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   const startMs = event.startTime.getTime();
   const needsHalfTime = event.needsHalfTimeScore;
   const findings: GateFinding[] = [];
+  // R1b (G5): the sources agree on another kickoff and settling on it is safe.
+  const movedTo = resultKickoffMove(mine, event.startTime, input.exposure);
   const voids = mine.filter((o) => VOID_STATUSES.has(o.obs.status));
   const finished = mine.filter((o) => o.obs.status === 'finished');
   const nonRegular = finished.filter((o) => o.obs.scoreBasis !== 'regular_time');
-  const mismatched = mine.filter(
-    (o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS,
-  );
+  const mismatched =
+    movedTo !== null
+      ? []
+      : mine.filter((o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS);
   const basisFinding = (): void => {
     if (nonRegular.length === 0) return;
     findings.push({
@@ -263,7 +328,7 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   }
 
   // R1: no result before the earliest possible end of the match.
-  const earliestEndMs = startMs + MIN_MATCH_DURATION_MS;
+  const earliestEndMs = Math.max(startMs, movedTo ?? startMs) + MIN_MATCH_DURATION_MS;
   if (nowMs < earliestEndMs) {
     return { action: 'wait', until: new Date(earliestEndMs), reason: 'match_not_over' };
   }
@@ -303,11 +368,26 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   // one of those voters must give it, and every voter that gives it agrees (R3 above). A source
   // without a half time is silence on it, as it is for dissent (scoreContradicts).
   const regular = finished.filter((o) => o.obs.scoreBasis === 'regular_time');
-  const voters = regular;
+  // R5a (owner, 3 Dec 2026): in an extra-time competition, once an upstream that reads the basis
+  // of each match (PER_MATCH_BASIS_UPSTREAMS) gave a regular-time score, only such scores vote.
+  // The others still count for dissent (R3) and their basis (R10) above, and must stand the R4
+  // wait; a source whose basis is one setting for every match never decides such a match.
+  const readsEachMatch = (o: (typeof regular)[number]): boolean =>
+    PER_MATCH_BASIS_UPSTREAMS.has(upstreamKey(o.upstream));
+  const perMatchVoting = policy.extraTime === true && regular.some(readsEachMatch);
+  const voters = perMatchVoting ? regular.filter(readsEachMatch) : regular;
   const voices = voters.map((o) => ({ sourceId: o.obs.sourceId, upstream: o.upstream }));
   const independent = countIndependent(voices);
   const agreed = agreedScore(voters, needsHalfTime);
   const halfTimeReady = !needsHalfTime || (agreed !== null && agreed.htHome !== null);
+
+  // R5: automatic only with auto_results, the policy switched on (the kill switch, S4),
+  // no basis doubt (R10) and no extra-time competition (a wrongly configured source could
+  // pass an extra-time score off as regular time), unless only per-match bases vote (R5a).
+  const automatic =
+    policy.autoResults === true &&
+    policy.enabled === true &&
+    (policy.extraTime !== true || perMatchVoting);
 
   if (independent >= MIN_INDEPENDENT_SOURCES && agreed !== null && halfTimeReady) {
     // R4: every observation of the fixture unchanged for the delay.
@@ -318,11 +398,6 @@ export function decideResult(input: ResultGateInput): ResultDecision {
     }
     const upstreams = upstreamsOf(voices);
     const sources = sortedUnique(voters.map((o) => o.obs.sourceId));
-    // R5: automatic only with auto_results, the policy switched on (the kill switch, S4),
-    // no extra-time competition (a wrongly configured source could pass an extra-time
-    // score off as regular time) and no basis doubt (R10).
-    const automatic =
-      policy.autoResults === true && policy.enabled === true && policy.extraTime !== true;
     if (automatic && findings.length === 0) {
       return {
         action: 'apply',
@@ -333,6 +408,7 @@ export function decideResult(input: ResultGateInput): ResultDecision {
         upstreams,
         sources,
         confirmMs,
+        ...(movedTo === null ? {} : { kickoffMovedTo: new Date(movedTo) }),
       };
     }
     findings.push({
@@ -352,6 +428,38 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   }
 
   if (regular.length > 0) {
+    // R6a: one upstream that may decide alone, with nothing against it (see the header).
+    const alone = soleTrustedUpstream(voices);
+    if (
+      alone !== null &&
+      automatic &&
+      findings.length === 0 &&
+      nonRegular.length === 0 &&
+      agreed !== null &&
+      halfTimeReady
+    ) {
+      const standMs = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirmMs);
+      // The deciding upstream's scores stand R6a's wait; every other observation of the match
+      // (an agreeing score that does not vote, R5a, or a source not caught up) the R4 wait.
+      const voting = new Set(voters);
+      const standsAtMs = Math.max(
+        ...mine.map((o) => stableSinceMs(o) + (voting.has(o) ? standMs : confirmMs)),
+      );
+      if (standsAtMs > nowMs) {
+        return { action: 'wait', until: new Date(standsAtMs), reason: 'single_source' };
+      }
+      return {
+        action: 'apply',
+        eventId: event.eventId,
+        feedRef: event.feedRef,
+        status: 'finished',
+        score: agreed,
+        upstreams: [alone],
+        sources: sortedUnique(voters.map((o) => o.obs.sourceId)),
+        confirmMs: standMs,
+        ...(movedTo === null ? {} : { kickoffMovedTo: new Date(movedTo) }),
+      };
+    }
     // R6: one upstream (or no usable half time) after the waiting time goes to a person.
     const unverifiedAtMs = earliestEndMs + UNVERIFIED_AFTER_MS;
     const reason: ResultWaitReason = halfTimeReady ? 'single_source' : 'half_time_missing';
@@ -464,4 +572,16 @@ function exposureJson(exposure: ResultExposure | null): GateJson {
   if (!Number.isSafeInteger(openBets) || openBets < 0) return null;
   if (typeof totalStake !== 'bigint' || totalStake < 0n) return null;
   return { openBets, totalStake: totalStake.toString() };
+}
+
+/**
+ * R6a: the one upstream behind every vote when it may decide alone (normalised), else null: no
+ * votes, votes from two or more independent upstreams, or an upstream not on the list.
+ */
+function soleTrustedUpstream(voices: readonly ConsensusVoice[]): string | null {
+  if (voices.length === 0 || countIndependent(voices) !== 1) return null;
+  const keys = new Set(voices.map((v) => upstreamKey(v.upstream)));
+  if (keys.size !== 1) return null;
+  const [key] = [...keys];
+  return key !== undefined && SINGLE_SOURCE_RESULT_UPSTREAMS.has(key) ? key : null;
 }

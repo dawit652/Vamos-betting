@@ -63,7 +63,7 @@ interface Item {
   league: { id?: unknown; name: unknown };
   teams: { home: Team; away: Team };
   goals: unknown;
-  score: { halftime: unknown };
+  score: { halftime: unknown; extratime?: unknown };
 }
 type Env = Record<string, unknown> & { response: Item[] };
 const golden = (): Env => JSON.parse(GOLDEN) as Env;
@@ -84,6 +84,9 @@ describe('apifootball config', () => {
     expect(bad({ ...config, secret: 'abcdef0123456789' }).ok).toBe(false);
     expect(bad({ ...config, apiKey: 'x' }).ok).toBe(false);
     expect(bad({ ...config, daysAhead: 40 }).ok).toBe(false);
+  });
+  it('is a fastResults source (owner, 3 Dec 2026: results within 20 minutes)', () => {
+    expect(build().fastResults).toBe(true);
   });
   it('plans one by-date request per day with the key as a header reference only', () => {
     const plan = build().plan(new Date('2026-11-13T05:00:00Z'));
@@ -165,17 +168,34 @@ describe('apifootball by-date parsing', () => {
     expect(result('1001')?.kickoff.getTime()).toBe((BASE_S - 86400) * 1000);
   });
 
-  it('AET and PEN never get regular_time: unknown basis, the goals total, shootout excluded', () => {
+  it('AET and PEN give the 90-minute score in regular time when it adds up (R5a), shootout excluded', () => {
+    // 1005: 2-2 after 90 minutes, 1-0 in extra time, 3-2 in all.
     expect(result('1005')).toMatchObject({
       status: 'finished',
-      scoreBasis: 'unknown',
-      score: { home: 3, away: 2, htHome: 1, htAway: 1 },
+      scoreBasis: 'regular_time',
+      score: { home: 2, away: 2, htHome: 1, htAway: 1 },
     });
+    // 1006: 1-1 after 90 minutes and after extra time, then penalties.
     expect(result('1006')).toMatchObject({
       status: 'finished',
-      scoreBasis: 'unknown',
+      scoreBasis: 'regular_time',
       score: { home: 1, away: 1, htHome: 0, htAway: 1 },
     });
+  });
+
+  it('an AET whose 90-minute and extra-time scores do not add up keeps the total, unknown basis', () => {
+    const env = golden();
+    byId(env, 1005).score.extratime = { home: 0, away: 0 };
+    const o = run({ ...env, response: [byId(env, 1005)] });
+    expect(o.results[0]).toMatchObject({ scoreBasis: 'unknown', score: { home: 3, away: 2 } });
+    expect(codes(o)).toContain('score_disagrees');
+  });
+
+  it('an AET without its extra-time score keeps the total, unknown basis', () => {
+    const env = golden();
+    byId(env, 1005).score.extratime = { home: null, away: null };
+    const o = run({ ...env, response: [byId(env, 1005)] });
+    expect(o.results[0]).toMatchObject({ scoreBasis: 'unknown', score: { home: 3, away: 2 } });
   });
 
   it('PST and CANC give a fixture and a result without score; ABD an abandoned result', () => {
@@ -528,7 +548,7 @@ describe('real API-Football responses', () => {
   const real = (name: string) =>
     readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8');
 
-  it('parses a real by-date day: every status maps, nothing is dropped, only FT settles', () => {
+  it('parses a real by-date day: every status maps, nothing is dropped, a shootout gives its 90 minutes', () => {
     const outcome = parse(
       real('apifootball-fixtures-bydate.real.json'),
       config,
@@ -537,9 +557,9 @@ describe('real API-Football responses', () => {
     expect(outcome.issues).toEqual([]);
     expect(outcome.stats).toEqual({ recordsSeen: 8, recordsAccepted: 8 });
     const finished = outcome.results.filter((r) => r.status === 'finished');
-    expect(finished.map((r) => r.scoreBasis).sort()).toEqual(['regular_time', 'unknown']);
-    // The penalties match is reported, but never on a basis that could settle a bet.
-    const pen = finished.find((r) => r.scoreBasis === 'unknown');
+    expect(finished.map((r) => r.scoreBasis)).toEqual(['regular_time', 'regular_time']);
+    // The penalties match (2-2 after 90 minutes, 0-0 in extra time) settles on its 90 minutes.
+    const pen = finished.find((r) => r.externalRef === '1640361');
     expect(pen?.score).toMatchObject({ home: 2, away: 2 });
     expect(outcome.results.map((r) => r.status).sort()).toEqual(
       ['cancelled', 'finished', 'finished', 'postponed'].sort(),

@@ -6,8 +6,8 @@ import { miniBarVisible, miniBarView } from './bar-model';
 import { useSlipQuote } from './useSlipQuote';
 
 /**
- * Mini slip bar floating above the bottom nav: pick count, total odds and net
- * pay; tapping it opens the drawer. The quote hook only runs while the bar is on
+ * Mini slip bar floating above the bottom nav: pick count (0 when empty), total odds and
+ * net pay; tapping it opens the drawer. The quote hook only runs while the bar is on
  * screen (the drawer runs its own while open), so there is never more than one
  * quote request per change. On wide sportsbook pages the betslip is docked
  * instead, and `.slip-bar` (globals.css) hides the bar and its spacer.
@@ -21,7 +21,7 @@ export function BetslipBar({ onIntent }: { onIntent?: () => void }) {
 function Bar({ onIntent }: { onIntent?: () => void }) {
   const t = useT();
   const slip = useBetslip();
-  const { quote } = useSlipQuote(slip.legs, slip.stake, slip.updateOdds);
+  const { quote } = useSlipQuote(slip.legs, slip.count > 0 ? slip.stake : null, slip.updateOdds);
   const view = miniBarView({
     hydrated: slip.hydrated,
     count: slip.count,

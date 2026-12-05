@@ -9,6 +9,7 @@ import type {
   SourceAdapter,
   SourceDescriptor,
 } from '../types';
+import { createApiFootballOddsAdapter } from './apifootball-odds';
 import {
   allowedHostsSchema,
   cleanName,
@@ -52,7 +53,10 @@ import {
  *                                              observation vocabulary has no live status)
  *     FT                                       result `finished`; `regular_time` ONLY when
  *                                              `score.fulltime` equals `goals`, else `unknown`
- *     AET, PEN                                 result `finished`, score = `goals`, basis `unknown`
+ *     AET, PEN                                 result `finished`; the 90-minute `score.fulltime`
+ *                                              with `regular_time` when `score.fulltime` +
+ *                                              `score.extratime` = `goals`, else `goals` with
+ *                                              `unknown`
  *     PST, CANC                                fixture + result `postponed` / `cancelled` (no score)
  *     ABD                                      result `abandoned` (no score)
  *     AWD, WO                                  NOTHING (a warning): not a played score, and
@@ -60,12 +64,13 @@ import {
  *     anything else                            dropped with `unknown_status`
  *   A finished match yields a result only (not also a fixture), like every other adapter: the
  *   result carries the kickoff.
- * - AET and PEN never get `regular_time`. The basis is `unknown`, the most conservative existing
- *   one (R10 treats `unknown` and `includes_extra_time` alike: never settles, opens
- *   `score_basis_unknown`), because which number is the 90-minute score of such a match is exactly
- *   what check 0.4 has to measure. The score is `goals` (the total the API documents as excluding
- *   the shootout), the one number that is known not to be 90-minute only. A later rule that wants
- *   a 90-minute score from this source uses the events (`goalsAddUp`), not this adapter.
+ * - AET and PEN (rule R5a, owner, 3 Dec 2026: results within 20 minutes): `score.fulltime` is
+ *   the score after 90 minutes and `score.extratime` the goals of extra time alone (checked
+ *   against the goal minutes, 2 Dec 2026: Bayer Leverkusen v RB Leipzig, DFB-Pokal, 3-3 after 90
+ *   minutes, 4-5 after extra time; the board results already read `score.fulltime` the same
+ *   way). Only when `fulltime` + `extratime` = `goals` is the 90-minute score reported as
+ *   `regular_time`. Otherwise the basis is `unknown` with `goals` as the score (R10: never
+ *   settles, a person decides), as before.
  * - FT with `fulltime` null: no result (warning). Half time is read from `score.halftime` only
  *   when both sides are whole numbers and not above the full-time score, else it is left out.
  *
@@ -87,12 +92,50 @@ export const ApiFootballConfigSchema = z
     sport: sportSchema,
     /** Days before today (UTC) read each run: late results and corrections. */
     daysBack: z.number().int().min(0).max(3).default(1),
-    /** Days after today (UTC) read each run: upcoming fixtures. */
-    daysAhead: z.number().int().min(0).max(28).default(2),
+    /**
+     * Days after today (UTC) read each run: upcoming fixtures. Each day is one request on every
+     * run, so a long reach costs the API-Football plan's daily requests (owner may set up to 30).
+     */
+    daysAhead: z.number().int().min(0).max(30).default(2),
     /** Only these league ids are read; omitted, every league of the day. */
     leagueIds: z.array(z.number().int().min(1).max(10_000_000)).min(1).max(2000).optional(),
+    /**
+     * `fixtures` (default): every fixture and result of the day, by date. `odds`: one league's
+     * pre-match bookmaker prices (apifootball-odds.ts; docs/plans/feed-gaps-2026-11-23.md, E2).
+     */
+    mode: z.enum(['fixtures', 'odds']).default('fixtures'),
+    /** Odds mode: the league (API-Football's league id). */
+    league: z.number().int().min(1).max(10_000_000).optional(),
+    /** Odds mode: the season (its first year); omitted, worked out from the date. */
+    season: z.number().int().min(2000).max(2100).optional(),
+    /** Odds mode: the league's season is a calendar year (Brasileirão), not August to May. */
+    calendarYear: z.boolean().default(false),
+    /**
+     * Odds mode: no longer read (F2: a run follows the API's own page count); kept so the stored
+     * configurations of the first odds sources still load.
+     */
+    pages: z.number().int().min(1).max(10).optional(),
+    /**
+     * Odds mode: the most odds pages one run reads (10 matches a page): page 1, then from the last
+     * page back until every match to come is read (F2). Needing more raises an alarm.
+     */
+    maxPages: z.number().int().min(1).max(20).default(6),
+    /** Odds mode: matches this many days ahead at most. */
+    horizonDays: z.number().int().min(1).max(14).default(14),
+    /** Odds mode: a match's odds last refreshed longer ago than this are not used. */
+    maxOddsAgeMinutes: z.number().int().min(30).max(1440).default(240),
   })
   .superRefine((c, ctx) => {
+    if (c.mode === 'odds' && c.league === undefined) {
+      ctx.addIssue({ code: 'custom', message: 'odds mode needs a league', path: ['league'] });
+    }
+    if (c.mode === 'odds' && c.leagueIds !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'odds mode reads one league: use league, not leagueIds',
+        path: ['leagueIds'],
+      });
+    }
     if (urlProblem(`https://${APIFOOTBALL_HOST}/`, c.allowedHosts)) {
       ctx.addIssue({
         code: 'custom',
@@ -182,12 +225,30 @@ export function createApiFootballAdapter(
   descriptor: SourceDescriptor,
   config: ApiFootballConfig,
 ): SourceAdapter {
+  if (config.mode === 'odds') {
+    return createApiFootballOddsAdapter({
+      descriptor,
+      allowedHosts: config.allowedHosts,
+      host: APIFOOTBALL_HOST,
+      authHeader: APIFOOTBALL_AUTH_HEADER,
+      secret: config.secret,
+      sport: config.sport,
+      league: config.league!,
+      season: config.season,
+      calendarYear: config.calendarYear,
+      maxPages: config.maxPages,
+      horizonDays: config.horizonDays,
+      maxOddsAgeMinutes: config.maxOddsAgeMinutes,
+      readRateLimit: readApiFootballRateLimit,
+    });
+  }
   const wanted = config.leagueIds === undefined ? null : new Set(config.leagueIds);
 
   return {
     descriptor,
     allowedHosts: config.allowedHosts,
     rateLimit: { read: readApiFootballRateLimit },
+    fastResults: true,
     plan(now: Date): FetchPlanItem[] {
       const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
       const items: FetchPlanItem[] = [];
@@ -401,12 +462,33 @@ export function createApiFootballAdapter(
             );
           }
         } else {
-          // AET / PEN: the shootout is never part of it, and the 90-minute score is unverified.
-          total = goals;
-          basis = 'unknown';
-          if (total === null) {
-            collector.issue('warning', 'bad_score', `a ${code} match needs goals`, named);
-            return;
+          // AET / PEN (R5a, owner, 3 Dec 2026): score.fulltime is the 90-minute score and
+          // score.extratime the goals of extra time alone; the shootout is in neither. When they
+          // add up to `goals`, the 90-minute score is reported as regular time; else the total
+          // with an unknown basis, as before, and a person decides.
+          const extratime = pairOf(scores.extratime);
+          const addsUp =
+            fulltime !== null &&
+            extratime !== null &&
+            goals !== null &&
+            fulltime.home + extratime.home === goals.home &&
+            fulltime.away + extratime.away === goals.away;
+          if (addsUp) {
+            total = fulltime;
+            basis = 'regular_time';
+          } else {
+            total = goals;
+            basis = 'unknown';
+            if (total === null) {
+              collector.issue('warning', 'bad_score', `a ${code} match needs goals`, named);
+              return;
+            }
+            collector.issue(
+              'warning',
+              'score_disagrees',
+              `score.fulltime and score.extratime do not add up to goals for a ${code} match: reported with an unknown basis`,
+              named,
+            );
           }
         }
         const halfOk =

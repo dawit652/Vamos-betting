@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { HOUR_MS, MISSING_AFTER_MS } from '../constants';
+import { DAY_MS, HOUR_MS, MISSING_AFTER_MS, MISSING_HORIZON_MS } from '../constants';
 import type { ExistingEvent } from '../types';
 import { findMissingFixtures, type MissingCheckInput } from './missing';
 import { FEED_REF, KICKOFF, makeEvent } from './testkit';
@@ -37,6 +37,16 @@ describe('F5 absence never cancels', () => {
     expect(
       findMissingFixtures([item(Number.NaN)], new Date(NOW))[0]?.review.payload.reasons,
     ).toEqual(['invalid_listing_time']);
+  });
+
+  it('only a match still to come within MISSING_HORIZON_MS (owner, 3 Dec 2026)', () => {
+    const at = (startMs: number) => item(null, { startTime: new Date(startMs) });
+    expect(MISSING_HORIZON_MS).toBe(7 * DAY_MS);
+    expect(findMissingFixtures([at(NOW)], new Date(NOW))).toEqual([]);
+    expect(findMissingFixtures([at(NOW - HOUR_MS)], new Date(NOW))).toEqual([]);
+    expect(findMissingFixtures([at(NOW + 1)], new Date(NOW))).toHaveLength(1);
+    expect(findMissingFixtures([at(NOW + MISSING_HORIZON_MS)], new Date(NOW))).toHaveLength(1);
+    expect(findMissingFixtures([at(NOW + MISSING_HORIZON_MS + 1)], new Date(NOW))).toEqual([]);
   });
 
   it('only scheduled, unresulted events can be missing', () => {

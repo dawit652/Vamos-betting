@@ -213,32 +213,55 @@ export async function loadChannelGame(
     .limit(1);
   if (event === undefined) return null;
 
-  const picks = picksForSport(event.sportId).flatMap((pick) => {
-    const ref = pickSelection(event.sportId, pick);
-    return ref === null ? [] : [{ pick, ref }];
+  const options = await loadEventPickOptions(exec, [event], now);
+  return {
+    gameId: event.gameId,
+    home: { name: channelName(event.homeName, locale), short: event.homeShort },
+    away: { name: channelName(event.awayName, locale), short: event.awayShort },
+    live: event.status === 'live',
+    options: options.get(event.eventId) ?? [],
+  };
+}
+
+/**
+ * The picks of the main markets of several events, priced now (PICK_CODES order, only the picks
+ * whose market the event has; `available`: it can be bet on now): the options of a USSD game, and
+ * the odds the shop's fixture sheet prints next to each Game ID, so the sheet offers exactly what
+ * a typed "Game ID pick" resolves to (resolveTextBetLegs). Every event asked for has an entry
+ * (empty when it has none of the markets). Reads only; locks nothing.
+ */
+export async function loadEventPickOptions(
+  exec: DbExecutor,
+  wanted: ReadonlyArray<{ eventId: string; sportId: string }>,
+  now: Date,
+): Promise<Map<string, UssdGameOption[]>> {
+  const found = new Map<string, UssdGameOption[]>();
+  const refs = wanted.flatMap(({ eventId, sportId }) => {
+    found.set(eventId, []);
+    return picksForSport(sportId).flatMap((pick) => {
+      const ref = pickSelection(sportId, pick);
+      return ref === null ? [] : [{ eventId, pick, ref }];
+    });
   });
-  const ids = await loadPickSelectionIds(
+  const ids = await loadPickSelectionIds(exec, refs);
+  // Only the picks' own selections (the lookup can return more: every market key on every event).
+  const snapshots = await loadSelectionSnapshots(
     exec,
-    picks.map(({ ref }) => ({ eventId: event.eventId, ref })),
+    refs.flatMap(({ eventId, ref }) => {
+      const id = ids.get(pickKey(eventId, ref));
+      return id === undefined ? [] : [id];
+    }),
   );
-  const snapshots = await loadSelectionSnapshots(exec, [...ids.values()]);
-  const options: UssdGameOption[] = [];
-  for (const { pick, ref } of picks) {
-    const selectionId = ids.get(pickKey(event.eventId, ref));
+  for (const { eventId, pick, ref } of refs) {
+    const selectionId = ids.get(pickKey(eventId, ref));
     const snapshot = selectionId === undefined ? undefined : snapshots.get(selectionId);
     if (selectionId === undefined || snapshot === undefined) continue;
-    options.push({
+    found.get(eventId)?.push({
       pick,
       selectionId,
       oddsMilli: snapshot.oddsMilli,
       available: unavailableReason(snapshot, now) === null,
     });
   }
-  return {
-    gameId: event.gameId,
-    home: { name: channelName(event.homeName, locale), short: event.homeShort },
-    away: { name: channelName(event.awayName, locale), short: event.awayShort },
-    live: event.status === 'live',
-    options,
-  };
+  return found;
 }

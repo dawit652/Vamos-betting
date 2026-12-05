@@ -21,6 +21,7 @@ import {
   URL_A,
   URL_B,
   type Harness,
+  placeBet,
 } from './helpers';
 
 /**
@@ -55,6 +56,10 @@ async function createdEvent(): Promise<{ earlyA: string; earlyB: string }> {
   await h.run('src-a');
   await h.run('src-b');
   expect((await promoteFixtures(h.ctx)).created).toBe(1);
+  // D1: a person is asked about a result only when someone bet on the match.
+  for (const { id } of (await h.pool.query<{ id: string }>(`SELECT id FROM events`)).rows) {
+    await placeBet(h, id);
+  }
   return { earlyA, earlyB };
 }
 
@@ -178,6 +183,10 @@ describe('evidence behind a result dispute is kept', () => {
       await h.run('src-a');
       await h.run('src-b');
       await promoteFixtures(h.ctx);
+      // D1: a person is asked about a result only when someone bet on the match.
+      for (const { id } of (await h.pool.query<{ id: string }>(`SELECT id FROM events`)).rows) {
+        await placeBet(h, id);
+      }
       h.at(new Date(KICKOFF.getTime() + 2 * HOUR));
       const pageA = ofDoc([finishedOf([3, 1], [1, 0])]);
       h.serve(URL_A, pageA);

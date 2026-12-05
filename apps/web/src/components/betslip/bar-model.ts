@@ -22,7 +22,7 @@ export interface MiniBarView {
 export function miniBarVisible(
   input: Pick<MiniBarInput, 'hydrated' | 'count' | 'isOpen'>,
 ): boolean {
-  return input.hydrated && input.count > 0 && !input.isOpen;
+  return input.hydrated && !input.isOpen;
 }
 
 /**
@@ -33,7 +33,8 @@ export function miniBarVisible(
 export function miniBarView(input: MiniBarInput): MiniBarView | null {
   if (!miniBarVisible(input)) return null;
   const { quote } = input;
-  if (quote === null) {
+  // An empty slip is never quoted: the bar just says 0 and shows no figures.
+  if (input.count === 0 || quote === null) {
     return { count: input.count, totalOdds: BAR_PLACEHOLDER, netPay: BAR_PLACEHOLDER };
   }
   return {

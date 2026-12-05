@@ -32,7 +32,14 @@ docker compose exec postgres psql -U vamos -d vamos -c "select started_at, statu
 ```
 
 `issues` lists what the parser or the fetcher reported (a code and, where there is one, a context such as the
-URL); `error` is a transport error. A `blocked` run with a `retryAt` in its issues is the time the site asked us
+URL); `error` is a transport error.
+
+**Reason `pages_missing`** (API-Football odds, F3): the league's matches to come span more odds pages than the
+run may read (`maxPages`, 6 by default). What it read is stored and used; the matches on the pages left unread
+get no prices, so their betting stays closed. The payload says how many pages there are (`pagesTotal`), how many
+were read and the limit. Raise `maxPages` in the source's file under `docs/scraper-plan/data/apifootball-odds/`
+and upsert it (`sources upsert --file`, as in `docs/plans/feed-gaps-2026-11-23.md`, "E2 built"). The item
+closes itself at the next run that reads every page. A `blocked` run with a `retryAt` in its issues is the time the site asked us
 to wait until.
 
 ## 2. Compare the saved page with the last good one

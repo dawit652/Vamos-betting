@@ -16,6 +16,12 @@ import type { CompetitionTier } from './tiering';
 
 export const FIXTURES_POLL_INTERVAL_MS = 15 * MINUTE_MS;
 export const RESULTS_FAST_INTERVAL_MS = 5 * MINUTE_MS;
+/**
+ * Owner, 3 Dec 2026 ("settlement should not take more than 20 minutes"): a `fastResults` source
+ * (API-Football by date) is read this often in the results window, always in full (see
+ * `SourceAdapter.fastResults`). Every other results source keeps RESULTS_FAST_INTERVAL_MS.
+ */
+export const RESULTS_HOT_INTERVAL_MS = 3 * MINUTE_MS;
 export const RESULTS_SLOW_INTERVAL_MS = 60 * MINUTE_MS;
 /** Results polling speeds up from kickoff + 90 min ... */
 export const RESULTS_WINDOW_START_MS = 90 * MINUTE_MS;
@@ -28,15 +34,22 @@ export function fixturesPollIntervalMs(): number {
   return FIXTURES_POLL_INTERVAL_MS;
 }
 
-/** 5 minutes while any pending kickoff k has now in [k + 90 min, k + 6 h], else 60 minutes. Invalid dates are ignored. */
-export function resultsPollIntervalMs(now: Date, pendingKickoffs: readonly Date[]): number {
+/**
+ * `fastMs` (5 minutes; RESULTS_HOT_INTERVAL_MS for a `fastResults` source) while any pending kickoff
+ * k has now in [k + 90 min, k + 6 h], else 60 minutes. Invalid dates are ignored.
+ */
+export function resultsPollIntervalMs(
+  now: Date,
+  pendingKickoffs: readonly Date[],
+  fastMs: number = RESULTS_FAST_INTERVAL_MS,
+): number {
   const t = now.getTime();
   if (Number.isNaN(t)) return RESULTS_SLOW_INTERVAL_MS;
   const hot = pendingKickoffs.some((k) => {
     const elapsed = t - k.getTime();
     return elapsed >= RESULTS_WINDOW_START_MS && elapsed <= RESULTS_WINDOW_END_MS;
   });
-  return hot ? RESULTS_FAST_INTERVAL_MS : RESULTS_SLOW_INTERVAL_MS;
+  return hot ? fastMs : RESULTS_SLOW_INTERVAL_MS;
 }
 
 export interface IsDueInput {

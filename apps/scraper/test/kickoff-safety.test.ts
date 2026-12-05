@@ -567,6 +567,39 @@ describe('K1: an earlier kickoff closes betting', () => {
   );
 
   it(
+    'K5v (H4): a fresh source reports the match postponed: betting closes, nothing is voided',
+    async () => {
+      await start({ keepB: true });
+      // src-b's freshness is known (a listed match that ended long ago), so its report counts.
+      h.serve(URL_B, jsonDoc([OLD_JSON, ARSENAL_CHELSEA_JSON]));
+      await h.run('src-b');
+      const eventId = await createdEvent();
+      await openByPerson(eventId);
+      h.advance(HOUR);
+      h.serve(URL_B, jsonDoc([OLD_JSON, { ...ARSENAL_CHELSEA_JSON, st: 'PST' }]));
+      await h.run('src-b');
+      const assessment = await assessNow(eventId);
+      expect(assessment.earlier).toEqual([]);
+      // Its fixture and its result row both say postponed.
+      expect([...new Set(assessment.voided.map((s) => s.sourceId))]).toEqual(['src-b']);
+      expect(await closeBettingOnEarlierKickoff(h.ctx)).toMatchObject({ checked: 1, closed: 1 });
+      const row = await eventRow(eventId);
+      expect(row.betting_open).toBe(false);
+      expect(row.status).toBe('scheduled');
+      const [audit] = await closedAudits();
+      expect(audit).toMatchObject({ target_id: eventId, metadata: { rule: 'K5v' } });
+      expect(audit!.metadata.voided).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ sourceId: 'src-b', status: 'postponed' }),
+        ]),
+      );
+      // A second pass: betting is closed already, nothing more happens.
+      expect(await closeBettingOnEarlierKickoff(h.ctx)).toMatchObject({ checked: 0, closed: 0 });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'K1: an error on one event (an unusable start) is logged and the pass goes on with the next',
     async () => {
       await start();
@@ -603,19 +636,15 @@ describe('K1: an earlier kickoff closes betting', () => {
 
 describe('K2/K4 through the pipeline', () => {
   it(
-    'C2: within 72 hours, a fresh source unchanged for 24 hours confirms the kickoff; one listed match left unscored 48 hours after its end makes the source not fresh',
+    'C2: a fresh source unchanged for 24 hours confirms the kickoff, also more than 72 hours ahead (owner, 22 Nov 2026: the window is 30 days)',
     async () => {
       await start();
       // A source that has shown a past result is known; nothing waits on it: fresh.
       const eventId = await createdEvent([OLD_OF, ARSENAL_CHELSEA_OF]);
-      // 73 hours before kickoff the lead window has not started.
+      // 73 hours before kickoff: no longer too early for a single source.
       h.at(new Date(KICKOFF.getTime() - 73 * HOUR));
       await h.run('src-a');
-      expect(await assessNow(eventId)).toMatchObject({
-        confirmed: false,
-        basis: null,
-        reasons: ['too_early_for_single_source'],
-      });
+      expect(await assessNow(eventId)).toMatchObject({ confirmed: true, basis: 'C2', reasons: [] });
       // 71 hours before kickoff, the statement has been unchanged for more than a day.
       h.at(new Date(KICKOFF.getTime() - 71 * HOUR));
       await h.run('src-a');

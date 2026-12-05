@@ -6,7 +6,8 @@ import { isCalendarDate, isEventDayInRange } from '@vamos/contracts';
  */
 export const LIST_TABS = ['highlights', 'today', 'upcoming', 'leagues'] as const;
 export type ListTab = (typeof LIST_TABS)[number];
-export const DEFAULT_TAB: ListTab = 'highlights';
+/** The site opens on Today (owner, 23 Nov 2026: "the default screen should be football-today"). */
+export const DEFAULT_TAB: ListTab = 'today';
 
 type SearchValue = string | string[] | undefined;
 
@@ -85,4 +86,15 @@ export function listHref(
   if (cursor !== undefined) params.set('cursor', cursor);
   const qs = params.toString();
   return qs === '' ? path : `${path}?${qs}`;
+}
+
+/** Page n of a whole day (Today or a chosen day) in the `cursor` query parameter: "p2", "p3"... */
+export function dayPageCursor(index: number): string {
+  return `p${index + 1}`;
+}
+
+/** The 0-based page of a whole day from `cursor`; anything else is the first page. */
+export function dayPageIndex(cursor: string | undefined): number {
+  const match = /^p([1-9]\d{0,3})$/.exec(cursor ?? '');
+  return match === null ? 0 : Number(match[1]) - 1;
 }

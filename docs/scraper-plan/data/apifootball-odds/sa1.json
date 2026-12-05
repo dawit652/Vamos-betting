@@ -1,0 +1,13 @@
+{
+  "id": "apifootball-odds-sa1",
+  "name": "API-Football odds: Saudi Pro League (on trial until its switch is on)",
+  "adapter": "apifootball",
+  "upstream": "api-sports",
+  "config": {
+    "allowedHosts": ["v3.football.api-sports.io"],
+    "secret": "SCRAPER_SECRET_API_FOOTBALL",
+    "sport": "football",
+    "mode": "odds",
+    "league": 307
+  }
+}

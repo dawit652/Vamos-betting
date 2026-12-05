@@ -1,4 +1,4 @@
-import type { OwnerAlertsConfig } from '@vamos/config';
+import { ownerAlertTargetCount, type OwnerAlertTargets } from '@vamos/config';
 import type { OutOfLineSelection, OwnerAlertInput } from '@vamos/core';
 import {
   closeReviewItemsBySubject,
@@ -26,8 +26,8 @@ import {
  * | budget_projection  | the guard is normal, but the last 24 h of spending would outrun the remaining credits before the 1st | the projection fits |
  * | unauthorized       | an answer refused the key (401)             | a read succeeds             |
  * | unexpected_cost    | a request cost more than expected (G3)      | a person dismisses it       |
- * | market_stale       | a market-priced match within 24 h kept old prices | fresh prices arrive   |
- * | odds_out_of_line   | a selection is priced above the best book price (O7) | none is any more     |
+ * | market_stale       | logged since 4 Dec 2026 (G6), no item; an old one closes on the next pass |      |
+ * | odds_out_of_line   | a selection is priced above the best book price and not capped (O7) | none is any more, or it is capped |
  * | rate_limit_low     | a daily-limited API left under 10% of today's requests | a reading above it |
  *
  * The first five also tell the owner (plan task 1.11): when `ref.alerts` has an owner number, the
@@ -53,7 +53,7 @@ export interface AlarmRef {
   runId: string;
   now: Date;
   /** The owner's alert settings (config.ownerAlerts): without a number no alert is written. */
-  alerts?: Pick<OwnerAlertsConfig, 'phones'>;
+  alerts?: OwnerAlertTargets;
 }
 
 export const creditAlarmSubject = (
@@ -61,7 +61,10 @@ export const creditAlarmSubject = (
   cause: 'budget' | 'projection' | 'unauthorized' | 'unexpected_cost' | 'rate_limit',
 ): string => `credits|${creditKey}|${cause}`;
 
-export const marketStaleSubject = (eventId: string): string => `market_stale|${eventId}`;
+/** The subject of an event's market_stale alarm (4.8). */
+export const MARKET_STALE_SUBJECT_PREFIX = 'market_stale|';
+export const marketStaleSubject = (eventId: string): string =>
+  `${MARKET_STALE_SUBJECT_PREFIX}${eventId}`;
 
 /** The subject of an event's odds_out_of_line alarm (rule O7). */
 export const OUT_OF_LINE_SUBJECT_PREFIX = 'odds_out_of_line|';
@@ -95,7 +98,8 @@ async function raise(
   extra: Record<string, unknown>,
   alert?: OwnerAlertInput,
 ): Promise<void> {
-  const owner = ref.alerts !== undefined && ref.alerts.phones.length > 0 ? ref.alerts : undefined;
+  const owner =
+    ref.alerts !== undefined && ownerAlertTargetCount(ref.alerts) > 0 ? ref.alerts : undefined;
   const before =
     owner !== undefined && alert !== undefined ? await openReason(tx, subjectKey) : null;
   const { created } = await openReviewItem(tx, {
@@ -208,6 +212,24 @@ export async function syncRateLimitAlarm(
   );
 }
 
+/**
+ * A key with a daily request limit (API-Football) has no monthly credits: its budget and
+ * projection alarms never apply, and one left open from before the fix of 4 Dec 2026 closes. Its
+ * own alarm is rate_limit_low, kept by each run (syncRateLimitAlarm).
+ */
+export async function closeMonthlyCreditAlarms(
+  tx: DbTransaction,
+  ref: { creditKey: string; now: Date },
+): Promise<void> {
+  for (const cause of ['budget', 'projection'] as const) {
+    await closeReviewItemsBySubject(tx, creditAlarmSubject(ref.creditKey, cause), {
+      kinds: ['source_broken'],
+      resolution: 'a daily request limit: the daily limit alarm watches it',
+      now: ref.now,
+    });
+  }
+}
+
 const oneDecimal = (n: number): number => Math.round(n * 10) / 10;
 
 /**
@@ -299,30 +321,21 @@ export async function raiseUnexpectedCost(
 
 /**
  * A market-priced match within 24 h of kickoff kept prices the market can no longer back (the
- * re-pricing pass's `keep` case); resolved once fresh prices price it again.
+ * re-pricing pass's `keep` case). Owner, 4 Dec 2026 (G6): no review item any more, as nobody can
+ * act on it and the kept prices expire by themselves (`priceValidUntil`); the pass logs a warning
+ * instead. This closes a notice opened before, whatever the state.
  */
 export async function syncMarketStaleAlarm(
   tx: DbTransaction,
   input: { eventId: string; kickoff: Date; stale: boolean; now: Date },
 ): Promise<void> {
-  const subjectKey = marketStaleSubject(input.eventId);
-  if (!input.stale) {
-    await closeReviewItemsBySubject(tx, subjectKey, {
-      kinds: ['source_broken'],
-      resolution: 'fresh bookmaker prices arrived',
-      now: input.now,
-    });
-    return;
-  }
-  await raise(
-    tx,
-    { creditKey: '', sourceId: 'market', runId: input.eventId, now: input.now },
-    subjectKey,
-    'market_stale',
-    'warning',
-    'Bookmaker prices are stale for a match within 24 h: it keeps its last prices',
-    { eventId: input.eventId, kickoff: input.kickoff.toISOString() },
-  );
+  await closeReviewItemsBySubject(tx, marketStaleSubject(input.eventId), {
+    kinds: ['source_broken'],
+    resolution: input.stale
+      ? 'stale prices are logged, not queued (owner, 4 Dec 2026): the match keeps its last prices until they expire'
+      : 'fresh bookmaker prices arrived',
+    now: input.now,
+  });
 }
 
 /**
@@ -345,10 +358,14 @@ export async function syncOutOfLineAlarm(
   },
 ): Promise<void> {
   const subjectKey = outOfLineSubject(input.eventId);
-  if (input.outOfLine.length === 0) {
+  if (input.outOfLine.length === 0 || input.capped) {
+    // Owner, 3 Dec 2026: a price already capped at the best book price needs nobody (202 such
+    // notices filled the queue); only prices left above it (the cap switched off) ask a person.
     await closeReviewItemsBySubject(tx, subjectKey, {
       kinds: ['source_broken'],
-      resolution: 'no selection is priced above the best book price any more',
+      resolution: input.capped
+        ? 'capped at the best bookmaker price automatically (O7): nothing to do'
+        : 'no selection is priced above the best book price any more',
       now: input.now,
     });
     return;
@@ -360,10 +377,8 @@ export async function syncOutOfLineAlarm(
     { creditKey: '', sourceId: 'market', runId: input.eventId, now: input.now },
     subjectKey,
     'odds_out_of_line',
-    input.capped ? 'info' : 'warning',
-    input.capped
-      ? `${what} capped at the best bookmaker price (O7)`
-      : `${what} priced above the best bookmaker price, not capped (SCRAPER_CAP_AT_BEST_PRICE=off)`,
+    'warning',
+    `${what} priced above the best bookmaker price, not capped (SCRAPER_CAP_AT_BEST_PRICE=off)`,
     {
       eventId: input.eventId,
       feedRef: input.feedRef,

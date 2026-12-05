@@ -7,6 +7,8 @@ import {
   MIN_MATCH_DURATION_MS,
   MIN_RESULT_CONFIRM_MS,
   MINUTE_MS,
+  PER_MATCH_BASIS_UPSTREAMS,
+  SINGLE_SOURCE_CONFIRM_MS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -15,11 +17,17 @@ import type {
   ResolvedObservation,
   ResultObservation,
 } from '../types';
-import { decideResult, type ResultDecision, type ResultExposure } from './result';
+import {
+  decideResult,
+  resultKickoffMove,
+  type ResultDecision,
+  type ResultExposure,
+} from './result';
 import { reviewsOf } from './review';
 import { END, FEED_REF, KICKOFF, makeEvent, makePolicy, NAMES, resultObs, score } from './testkit';
 
-const NOW = END + HOUR_MS;
+// Past the R4 and R6a waits, before R6 asks a person (45 minutes since 3 Dec 2026).
+const NOW = END + 30 * MINUTE_MS;
 const EXPOSURE: ResultExposure = { openBets: 3, totalStake: 12_345n };
 
 interface Opts {
@@ -240,6 +248,67 @@ describe('R3 dissent blocks', () => {
     expect(decide([A, at(-KICKOFF_TOLERANCE_MS - 1)]).action).toBe('hold');
   });
 
+  describe('R1b: every source agrees on another kickoff (G5, 4 Dec 2026)', () => {
+    const moved = (ms: number) => [
+      resultObs({ source: 's1', kickoff: KICKOFF + ms }),
+      resultObs({ source: 's2', kickoff: KICKOFF + ms }),
+    ];
+    const LATER = 2 * HOUR_MS + 15 * MINUTE_MS;
+
+    it('a later real kickoff settles: every bet was placed before it', () => {
+      expect(decide(moved(LATER), { now: NOW + LATER })).toMatchObject({ action: 'apply' });
+      // The match cannot be over before its real kickoff + the shortest match.
+      expect(decide(moved(LATER), { now: NOW })).toMatchObject({
+        action: 'wait',
+        reason: 'match_not_over',
+      });
+    });
+
+    it('an earlier real kickoff settles only with nothing at stake', () => {
+      expect(decide(moved(-3 * HOUR_MS)).action).toBe('hold');
+      const none = { openBets: 0, totalStake: 0n, inJackpot: false };
+      expect(decide(moved(-3 * HOUR_MS), { exposure: none })).toMatchObject({
+        action: 'apply',
+        kickoffMovedTo: new Date(KICKOFF - 3 * HOUR_MS),
+      });
+      expect(reasons(decide(moved(-3 * HOUR_MS), { exposure: null }))).toEqual([
+        'kickoff_mismatch',
+      ]);
+      // A jackpot settles from the result too; not knowing is not "no".
+      for (const exposure of [
+        { ...none, inJackpot: true },
+        { openBets: 0, totalStake: 0n },
+      ]) {
+        expect(reasons(decide(moved(-3 * HOUR_MS), { exposure }))).toEqual(['kickoff_mismatch']);
+      }
+    });
+
+    it('a lone source moves the kickoff only with nothing at stake; no move, no field', () => {
+      const lone = [resultObs({ source: 's1', kickoff: KICKOFF + LATER })];
+      const none = { openBets: 0, totalStake: 0n, inJackpot: false };
+      expect(resultKickoffMove(lone, new Date(KICKOFF), none)).toBe(KICKOFF + LATER);
+      expect(resultKickoffMove(lone, new Date(KICKOFF), { ...none, inJackpot: true })).toBeNull();
+      expect(resultKickoffMove(lone, new Date(KICKOFF), { ...none, openBets: 1 })).toBeNull();
+      expect(decide(moved(LATER), { now: NOW + LATER })).toMatchObject({
+        kickoffMovedTo: new Date(KICKOFF + LATER),
+      });
+      expect(decide([A, resultObs({ source: 's2' })])).not.toHaveProperty('kickoffMovedTo');
+    });
+
+    it('sources that disagree with each other, or a move beyond 48 hours, still ask a person', () => {
+      const split = [
+        resultObs({ source: 's1', kickoff: KICKOFF + LATER }),
+        resultObs({ source: 's2', kickoff: KICKOFF }),
+      ];
+      expect(reasons(decide(split, { now: NOW + LATER }))).toEqual(['kickoff_mismatch']);
+      const far = 48 * HOUR_MS + MINUTE_MS;
+      expect(reasons(decide(moved(far), { now: NOW + far }))).toEqual(['kickoff_mismatch']);
+      expect(resultKickoffMove(moved(48 * HOUR_MS), new Date(KICKOFF), null)).toBe(
+        KICKOFF + 48 * HOUR_MS,
+      );
+    });
+  });
+
   it('nothing is judged before the match can be over', () => {
     const d = decide([A, resultObs({ source: 's2', score: score(0, 0) })], { now: END - 1 });
     expect(d).toMatchObject({ action: 'wait', reason: 'match_not_over' });
@@ -363,6 +432,157 @@ describe('R6 single source', () => {
     const d = decide([A, B], { ...needs, now: END + UNVERIFIED_AFTER_MS });
     expect(kinds(d)).toEqual(['result_unverified']);
     expect(reasons(d)).toEqual(['half_time_missing']);
+  });
+});
+
+describe('R6a one source that may decide alone (owner, 2 Dec 2026)', () => {
+  // API-Football's final score, first seen (and unchanged since) at END.
+  const apiFootball = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'apifootball-bydate', upstream: 'api-sports', ...over });
+  const standsAt = END + SINGLE_SOURCE_CONFIRM_MS;
+
+  it('applies an unchanged API-Football final score after 20 minutes, without a person', () => {
+    expect(decide([apiFootball()], { now: standsAt - 1 })).toEqual({
+      action: 'wait',
+      until: new Date(standsAt),
+      reason: 'single_source',
+    });
+    expect(decide([apiFootball()], { now: standsAt })).toEqual({
+      action: 'apply',
+      eventId: makeEvent().eventId,
+      feedRef: FEED_REF,
+      status: 'finished',
+      score: score(2, 1),
+      upstreams: ['api-sports'],
+      sources: ['apifootball-bydate'],
+      confirmMs: SINGLE_SOURCE_CONFIRM_MS,
+    });
+  });
+
+  it('names the upstream in any letter case or spacing, and two API-Football sources are one', () => {
+    const d = decide(
+      [apiFootball({ upstream: ' API-Sports ' }), apiFootball({ source: 'apifootball-ours' })],
+      { now: standsAt },
+    );
+    expect(d).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports'],
+      sources: ['apifootball-bydate', 'apifootball-ours'],
+    });
+  });
+
+  it('waits again from the last change of ANY observation of the match', () => {
+    // A second API-Football source whose score changed later (only finished or void reports are
+    // result observations: a source still showing the match in play is silence).
+    const later = apiFootball({ source: 'apifootball-ours', changedAt: END + 10 * MINUTE_MS });
+    expect(decide([apiFootball(), later], { now: standsAt })).toEqual({
+      action: 'wait',
+      until: new Date(END + 10 * MINUTE_MS + SINGLE_SOURCE_CONFIRM_MS),
+      reason: 'single_source',
+    });
+  });
+
+  it('never waits less than the configured R4 wait, so one source is never quicker than two', () => {
+    const confirmMs = 30 * MINUTE_MS;
+    expect(decide([apiFootball()], { now: standsAt, confirmMs })).toMatchObject({
+      action: 'wait',
+      until: new Date(END + confirmMs),
+    });
+    expect(decide([apiFootball()], { now: END + confirmMs, confirmMs })).toMatchObject({
+      action: 'apply',
+      confirmMs,
+    });
+  });
+
+  it('any other lone upstream still waits the 6 hours and then asks a person', () => {
+    const fd = resultObs({ source: 'fd', upstream: 'football-data.org' });
+    expect(decide([fd], { now: standsAt })).toMatchObject({
+      action: 'wait',
+      reason: 'single_source',
+      until: new Date(END + UNVERIFIED_AFTER_MS),
+    });
+    expect(kinds(decide([fd], { now: END + UNVERIFIED_AFTER_MS }))).toEqual(['result_unverified']);
+  });
+
+  it('with extra time on, API-Football alone still decides (R5a: its basis is read per match)', () => {
+    const policy = { extraTime: true };
+    expect(decide([apiFootball()], { now: standsAt - 1, policy }).action).toBe('wait');
+    expect(decide([apiFootball()], { now: standsAt, policy }).action).toBe('apply');
+  });
+
+  it('with extra time on, scores from configured-basis sources never decide (R5a)', () => {
+    const policy = { extraTime: true };
+    // Two such sources agreeing: a person confirms, as before.
+    const two = [
+      resultObs({ source: 's1', upstream: 'u1' }),
+      resultObs({ source: 's2', upstream: 'u2' }),
+    ];
+    expect(kinds(decide(two, { now: standsAt, policy }))).toEqual(['result_ready']);
+    // An agreeing one beside API-Football does not vote, and only has to stand the R4 wait.
+    const beside = resultObs({
+      source: 's1',
+      upstream: 'u1',
+      changedAt: standsAt - MIN_RESULT_CONFIRM_MS,
+    });
+    expect(decide([apiFootball(), beside], { now: standsAt - 1, policy }).action).toBe('wait');
+    expect(decide([apiFootball(), beside], { now: standsAt, policy })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports'],
+    });
+    // One that disagrees still stops it (R3).
+    const against = resultObs({ source: 's1', upstream: 'u1', score: score(0, 0) });
+    expect(kinds(decide([apiFootball(), against], { now: standsAt, policy }))).toContain(
+      'result_conflict',
+    );
+  });
+
+  it('a competition not on automatic results or switched off keeps R6', () => {
+    for (const policy of [{ autoResults: false }, { enabled: false }]) {
+      expect(decide([apiFootball()], { now: standsAt, policy })).toMatchObject({
+        action: 'wait',
+        until: new Date(END + UNVERIFIED_AFTER_MS),
+      });
+      expect(kinds(decide([apiFootball()], { now: END + UNVERIFIED_AFTER_MS, policy }))).toEqual([
+        'result_unverified',
+      ]);
+    }
+  });
+
+  it('after extra time or penalties (unknown basis) a person decides', () => {
+    const aet = apiFootball({ basis: 'unknown' });
+    const d = decide([aet], { now: standsAt });
+    expect(d.action).toBe('hold');
+    expect(kinds(d)).toContain('score_basis_unknown');
+  });
+
+  it('a needed half time that is missing keeps R6 (half_time_missing)', () => {
+    const needs = { event: { needsHalfTimeScore: true } };
+    expect(decide([apiFootball()], { ...needs, now: standsAt })).toMatchObject({
+      action: 'wait',
+      reason: 'half_time_missing',
+    });
+    const withHalf = apiFootball({ score: score(2, 1, [1, 0]) });
+    expect(decide([withHalf], { ...needs, now: standsAt })).toMatchObject({
+      action: 'apply',
+      score: score(2, 1, [1, 0]),
+    });
+  });
+
+  it('a kickoff that is not the event start, or any dissent, blocks it', () => {
+    const late = apiFootball({ kickoff: KICKOFF + KICKOFF_TOLERANCE_MS + 1 });
+    expect(decide([late], { now: standsAt }).action).toBe('hold');
+    const other = resultObs({ source: 'of', upstream: 'openfootball', score: score(1, 1) });
+    expect(decide([apiFootball(), other], { now: standsAt }).action).toBe('hold');
+    const voided = resultObs({ source: 'of', upstream: 'openfootball', status: 'postponed' });
+    expect(decide([apiFootball(), voided], { now: standsAt }).action).toBe('hold');
+  });
+
+  it('a second agreeing source takes the two-source path (the R4 wait)', () => {
+    const fd = resultObs({ source: 'fd', upstream: 'football-data.org' });
+    expect(decide([apiFootball(), fd], { now: END + DEFAULT_RESULT_CONFIRM_MS })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports', 'football-data.org'],
+    });
   });
 });
 
@@ -674,6 +894,9 @@ const SOURCES: readonly (readonly [string, string])[] = [
   ['s3', 'u1'],
   ['s4', ' U2 '],
   ['s5', 'u3'],
+  // R6a: may decide alone.
+  ['s6', 'api-sports'],
+  ['s7', ' API-Sports'],
 ];
 const FULL_TIMES = [
   [2, 1],
@@ -781,14 +1004,25 @@ function agreeingSources(
   const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
   const mine = observations.filter(belongs);
   const finished = mine.filter((o) => o.obs.status === 'finished');
+  // An API-Football observation has stood long enough only once R6a's wait has passed too: before
+  // that it still delays a lone API-Football score (R6a waits for every observation of the match).
+  const stand = (o: ResolvedObservation<ResultObservation>): number =>
+    o.upstream.trim().toLowerCase() === 'api-sports'
+      ? Math.max(confirm, SINGLE_SOURCE_CONFIRM_MS)
+      : confirm;
   const clean = (o: ResolvedObservation<ResultObservation>): boolean => {
     const sc = o.obs.score;
     return (
       o.obs.status === 'finished' &&
       sc !== null &&
       o.obs.scoreBasis === 'regular_time' &&
-      Math.abs(o.obs.kickoff.getTime() - KICKOFF) <= KICKOFF_TOLERANCE_MS &&
-      Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + confirm <= nowMs &&
+      // R1b (G5): agreeing on the kickoff means with every other observation of the match, which
+      // may all give another kickoff than the event's.
+      mine.every(
+        (other) =>
+          Math.abs(other.obs.kickoff.getTime() - o.obs.kickoff.getTime()) <= KICKOFF_TOLERANCE_MS,
+      ) &&
+      Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) + stand(o) <= nowMs &&
       (!s.needsHalfTime || sc.htHome !== null) &&
       finished.every((other) => {
         const os = other.obs.score;
@@ -879,13 +1113,31 @@ describe('properties', () => {
         applies++;
         const nowMs = END + s.nowOff;
         expect(KICKOFF + MIN_MATCH_DURATION_MS).toBeLessThanOrEqual(nowMs);
-        expect([s.autoResults, s.enabled, s.extraTime]).toEqual([true, true, false]);
+        expect([s.autoResults, s.enabled]).toEqual([true, true]);
         const mine = observations.filter(belongs);
-        // R2: the full time has two upstreams among all finished scores; a needed half time
-        // comes from at least one of them (checked below against every score that gives one).
-        const voters = mine;
-        const upstreams = new Set(voters.map((o) => o.upstream.trim().toLowerCase()));
-        expect(upstreams.size).toBeGreaterThanOrEqual(2);
+        // R5a: with extra time on, only upstreams that read each match's basis vote.
+        const key = (o: (typeof mine)[number]): string => o.upstream.trim().toLowerCase();
+        const voters = s.extraTime
+          ? mine.filter((o) => PER_MATCH_BASIS_UPSTREAMS.has(key(o)))
+          : mine;
+        if (s.extraTime) expect(voters.length).toBeGreaterThan(0);
+        // R2: the full time has two upstreams among the voters; a needed half time comes from at
+        // least one of them (checked below against every score that gives one). R6a: or
+        // API-Football alone, its scores unchanged for R6a's wait, every other observation for R4's.
+        const upstreams = new Set(voters.map(key));
+        const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
+        if (upstreams.size === 1) {
+          expect([...upstreams]).toEqual(['api-sports']);
+          const stand = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirm);
+          for (const o of mine) {
+            expect(
+              Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime()) +
+                (voters.includes(o) ? stand : confirm),
+            ).toBeLessThanOrEqual(nowMs);
+          }
+        } else {
+          expect(upstreams.size).toBeGreaterThanOrEqual(2);
+        }
         if (s.needsHalfTime) expect(decision.score.htHome).not.toBeNull();
         for (const o of mine) {
           expect(o.obs.status).toBe('finished');
@@ -902,9 +1154,17 @@ describe('properties', () => {
           }
           const since = Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime());
           expect(since + Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS)).toBeLessThanOrEqual(nowMs);
-          expect(Math.abs(o.obs.kickoff.getTime() - KICKOFF)).toBeLessThanOrEqual(
-            KICKOFF_TOLERANCE_MS,
-          );
+          // R1 at the event's start, or R1b: one other, later kickoff that two upstreams give
+          // (the scenarios carry open bets).
+          const moved = resultKickoffMove(mine, new Date(KICKOFF), EXPOSURE);
+          if (moved === null) {
+            expect(Math.abs(o.obs.kickoff.getTime() - KICKOFF)).toBeLessThanOrEqual(
+              KICKOFF_TOLERANCE_MS,
+            );
+          } else {
+            expect(moved).toBeGreaterThan(KICKOFF);
+            expect(upstreams.size).toBeGreaterThanOrEqual(2);
+          }
         }
       }),
       { numRuns: 1000 },

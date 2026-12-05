@@ -14,6 +14,7 @@ import {
   fixturesPollIntervalMs,
   isDue,
   meteredResultsPollIntervalMs,
+  RESULTS_HOT_INTERVAL_MS,
   resultsPollIntervalMs,
 } from './cadence';
 import { CircuitBreaker } from './circuit-breaker';
@@ -310,6 +311,12 @@ describe('cadence', () => {
     expect(resultsPollIntervalMs(at(0), [])).toBe(60 * MINUTE_MS);
     expect(resultsPollIntervalMs(at(100), [new Date('x'), kickoff])).toBe(5 * MINUTE_MS);
     expect(resultsPollIntervalMs(new Date('x'), [kickoff])).toBe(60 * MINUTE_MS);
+  });
+  it('results of a fastResults source: 3 minutes in the window (owner, 3 Dec 2026)', () => {
+    const at = (offsetMin: number) => new Date(START + offsetMin * MINUTE_MS);
+    expect(RESULTS_HOT_INTERVAL_MS).toBe(3 * MINUTE_MS);
+    expect(resultsPollIntervalMs(at(90), [kickoff], RESULTS_HOT_INTERVAL_MS)).toBe(3 * MINUTE_MS);
+    expect(resultsPollIntervalMs(at(89), [kickoff], RESULTS_HOT_INTERVAL_MS)).toBe(60 * MINUTE_MS);
   });
   it('isDue', () => {
     const now = new Date(START + 10 * MINUTE_MS);

@@ -346,9 +346,14 @@ export interface RecordKickoffConfirmationInput {
   evidenceKey: string;
   /** The staff member who confirmed. */
   actor: { adminId: string; ip?: string | null };
-  via: 'review' | 'trading';
+  via: 'review' | 'trading' | 'agent';
   /** The review item the person acted from, when via 'review'. */
   itemId?: string | null;
+  /**
+   * Via 'agent': the AI agent key that confirmed for its admin (the actor) and the sources it
+   * checked (owner, 4 Dec 2026). Recorded, never read back by K2.
+   */
+  agent?: { keyId: string; name: string; evidence: string } | null;
 }
 
 /**
@@ -373,6 +378,13 @@ export async function recordKickoffConfirmation(
       evidenceKey: input.evidenceKey,
       via: input.via,
       itemId: input.itemId ?? null,
+      ...(input.agent === undefined || input.agent === null
+        ? {}
+        : {
+            agentKeyId: input.agent.keyId,
+            agentKeyName: input.agent.name,
+            agentEvidence: input.agent.evidence,
+          }),
     },
   });
 }

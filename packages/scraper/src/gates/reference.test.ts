@@ -79,12 +79,28 @@ function referenceResult(
   // R7 (+R3): never applied, raised at once.
   if (anyVoid)
     return { action: 'hold', kind: anyFinished ? 'result_conflict' : 'cancellation_proposed' };
+  // R1b (G5): every observation within 5 minutes of one kickoff more than 5 minutes and at most 48
+  // hours after the start, given by two independent upstreams (the exposure is unknown here, so
+  // never an earlier one): the match is resulted as played then, R1's floor counted from it.
+  let start = KICKOFF;
+  let moved = false;
+  const ks = mine.map((o) => o.obs.kickoff.getTime());
+  const lo = Math.min(...ks);
+  if (
+    Math.max(...ks) - lo <= 5 * 60 * 1000 &&
+    lo - KICKOFF > 5 * 60 * 1000 &&
+    lo - KICKOFF <= 48 * 60 * 60 * 1000 &&
+    naiveIndependent(mine.map((o) => ({ source: o.obs.sourceId, upstream: o.upstream }))) >= 2
+  ) {
+    start = lo;
+    moved = true;
+  }
   // R1
-  const earliestEnd = KICKOFF + 105 * 60 * 1000;
+  const earliestEnd = start + 105 * 60 * 1000;
   if (now < earliestEnd) return { action: 'wait', until: earliestEnd };
-  // R3, pairwise; kickoffs within 5 minutes of the event start.
+  // R3, pairwise; kickoffs within 5 minutes of the event start (unless R1b moved it).
   for (const a of mine) {
-    if (Math.abs(a.obs.kickoff.getTime() - KICKOFF) > 5 * 60 * 1000)
+    if (!moved && Math.abs(a.obs.kickoff.getTime() - KICKOFF) > 5 * 60 * 1000)
       return { action: 'hold', kind: 'result_conflict' };
     for (const b of mine) {
       const sa = a.obs.score;
@@ -137,12 +153,11 @@ function referenceResult(
   }
   const regular = mine.filter((o) => o.obs.scoreBasis === 'regular_time');
   if (regular.length > 0) {
-    // R6: six hours after the earliest possible end.
-    if (now >= earliestEnd + 6 * 60 * 60 * 1000)
-      return { action: 'hold', kind: 'result_unverified' };
+    // R6: 45 minutes after the earliest possible end (owner, 3 Dec 2026; it was six hours).
+    if (now >= earliestEnd + 45 * 60 * 1000) return { action: 'hold', kind: 'result_unverified' };
     return basisDoubt
       ? { action: 'hold', kind: 'score_basis_unknown' }
-      : { action: 'wait', until: earliestEnd + 6 * 60 * 60 * 1000 };
+      : { action: 'wait', until: earliestEnd + 45 * 60 * 1000 };
   }
   return { action: 'hold', kind: 'score_basis_unknown' };
 }

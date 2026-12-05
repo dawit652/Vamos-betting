@@ -227,7 +227,7 @@ describe('rule O7: never above the best book price', () => {
   );
 
   it(
-    'on: the price is capped at the best book price, the alarm says so, nothing else changes',
+    'on: the price is capped at the best book price, nobody is asked, nothing else changes',
     async () => {
       const { eventId } = await createdEvent('on');
       const before = await storedBook(eventId);
@@ -250,14 +250,8 @@ describe('rule O7: never above the best book price', () => {
       expect(stamped).toBe(`${key}${CAP_KEY_MARKER}1x2|1=${capped}`);
       expect(uncappedPricingKey(stamped)).toBe(key);
 
-      const [alarm] = await openAlarms(eventId);
-      expect(alarm!.severity).toBe('info');
-      expect(alarm!.title).toBe('1 selection capped at the best bookmaker price (O7)');
-      expect(alarm!.payload).toMatchObject({
-        reason: 'odds_out_of_line',
-        capped: true,
-        selections: [{ selection: '1', ourOddsMilli: home, bestOddsMilli: capped }],
-      });
+      // Owner, 3 Dec 2026: a capped price needs nobody, so no review item (the audit keeps it).
+      expect(await openAlarms(eventId)).toEqual([]);
       const [audit] = await rows<{ metadata: Record<string, unknown> }>(
         `SELECT metadata FROM audit_log WHERE action = 'scrape.fixture.repriced' AND target_id = $1`,
         [eventId],
@@ -278,7 +272,7 @@ describe('rule O7: never above the best book price', () => {
       expect(await storedBook(eventId)).toEqual(before);
       expect(await stampKey(eventId)).toBe(key);
       expect(await openAlarms(eventId)).toEqual([]);
-      expect(await resolvedAlarms(eventId)).toHaveLength(1);
+      expect(await resolvedAlarms(eventId)).toEqual([]);
     },
     TEST_TIMEOUT,
   );
@@ -299,7 +293,8 @@ describe('rule O7: never above the best book price', () => {
         [`${feedRef}|reprice`],
       );
       expect(hold!.payload.reason).toMatch(/price_move_too_large|overround_high/);
-      expect(await openAlarms(eventId)).toHaveLength(1);
+      // The held re-price is the person's item; the cap itself opens none (owner, 3 Dec 2026).
+      expect(await openAlarms(eventId)).toEqual([]);
     },
     TEST_TIMEOUT,
   );

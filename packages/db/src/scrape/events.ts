@@ -1,8 +1,8 @@
 import { HALF_TIME_MARKET_TYPES, SCRAPED_FEED_PROVIDER } from '@vamos/core';
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
-import type { DbExecutor } from '../ledger/types';
+import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { bets } from '../schema/betting';
-import { events } from '../schema/catalog';
+import { events, markets, selections } from '../schema/catalog';
 
 /** Kickoff proximity within which an observation counts as listing an event (rule F5). */
 export const DEFAULT_LISTED_WINDOW_MS = 36 * 3_600_000;
@@ -133,4 +133,57 @@ export async function getEventExposure(exec: DbExecutor, eventId: string): Promi
       ),
     );
   return { openBets: row?.openBets ?? 0, totalStake: row?.totalStake ?? '0' };
+}
+
+/**
+ * Whether the event is a game of a jackpot round (any round, any status): a jackpot settles from the
+ * event's result, so it is money on the event as much as a bet (R1b, G5).
+ */
+export async function eventInJackpot(exec: DbExecutor, eventId: string): Promise<boolean> {
+  const rows = await exec.execute(
+    sql`SELECT 1 FROM jackpot_games WHERE event_id = ${eventId} LIMIT 1`,
+  );
+  return rows.rows.length > 0;
+}
+
+/**
+ * Nobody bet on the event: no bet leg of any status (online or shop ticket) and no jackpot game.
+ * Owner's decision D1 (4 Dec 2026): no result question about such a match goes to a person.
+ */
+export async function nobodyBetOn(exec: DbExecutor, eventId: string): Promise<boolean> {
+  const result = await exec.execute<{ nobody: boolean }>(sql`
+    SELECT NOT EXISTS (SELECT 1 FROM bet_legs WHERE event_id = ${eventId})
+       AND NOT EXISTS (SELECT 1 FROM jackpot_games WHERE event_id = ${eventId}) AS nobody`);
+  return result.rows[0]?.nobody === true;
+}
+
+/**
+ * R1b (G5): nothing is at stake on the event (no open bet, no jackpot game), read with the event's
+ * markets and selections locked FOR UPDATE in resultEvent's order (call it with the event row
+ * locked). A bet being placed holds its selections FOR SHARE until it commits, so once these locks
+ * are held every bet on the event is committed and counted, and no new one can be taken before the
+ * caller's transaction ends.
+ */
+export async function nothingAtStakeLocked(tx: DbTransaction, eventId: string): Promise<boolean> {
+  const marketRows = await tx
+    .select({ id: markets.id })
+    .from(markets)
+    .where(eq(markets.eventId, eventId))
+    .orderBy(asc(markets.id))
+    .for('update');
+  if (marketRows.length > 0) {
+    await tx
+      .select({ id: selections.id })
+      .from(selections)
+      .where(
+        inArray(
+          selections.marketId,
+          marketRows.map((m) => m.id),
+        ),
+      )
+      .orderBy(asc(selections.id))
+      .for('update');
+  }
+  const exposure = await getEventExposure(tx, eventId);
+  return exposure.openBets === 0 && !(await eventInJackpot(tx, eventId));
 }
