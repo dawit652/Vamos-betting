@@ -42,11 +42,11 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec morning, first account,
-   `claude/eager-cerf-ox9vkq`: the server runs `98fe5f0`; nothing pushed is waiting; no migration, next free 0092.
-   Queue read 5 Dec (remaining-tasks, top): code fixes H1-H6 proposed, waiting for the owner's go; then Fix E
-   (twin events, duplicate teams). **Owner:** cancel Rayo v Athletic (betting open); Primeira Liga price source
-   to market; Saudi decision (add API-Football league 307 or switch it off).
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 5 Dec, first account,
+   `claude/eager-cerf-ox9vkq`: H1-H5 review-queue fixes pushed, not deployed (server runs `98fe5f0`); no
+   migration, next free 0092. After the deploy: key sets Primeira Liga to market (`competition_market_pricing`)
+   and takes LaLiga J16 kickoffs (`apply_kickoff` with `kickoff`). Next: Fix E (twin events, duplicate teams).
+   **Owner:** deploy; cancel Rayo v Athletic (betting open); Saudi decision (API-Football league 307 or off).
 
 ## Overview
 
@@ -103,7 +103,7 @@ Node 22 and pnpm 10. Run these from the repository root.
   key): `feed_write` (names, teams, dismiss items that move no money), `trading_write` (open betting
   only with the bulk open's checks plus K2, approve price moves, take or confirm kickoffs, set team
   ratings by hand), `results_write` (apply
-  results), `settings_write` (allowlisted feed switches). Each write acts as the key's admin with that
+  results), `settings_write` (allowlisted feed switches, a competition's price source included). Each write acts as the key's admin with that
   admin's role now, goes through the back office's server checks, is a dry run unless `confirm: true`,
   is audited with the key's name (evidence for prices, kickoffs, results), at most 300 an hour; never
   money, payouts, staff, keys, player data or money settings. A new tool never returns a player's

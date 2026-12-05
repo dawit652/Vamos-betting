@@ -124,6 +124,18 @@ export const KICKOFF_CONFIRM_LEAD_MS = 30 * DAY_MS;
 export const KICKOFF_STABLE_MS = 24 * HOUR_MS;
 /** A statement about an event has a kickoff at most this far from the event's start (largest measured early move 4.9 days). */
 export const KICKOFF_EVIDENCE_WINDOW_MS = 7 * DAY_MS;
+/**
+ * H1 (owner, 5 Dec 2026): a fresh scheduled statement at most this much later than the start
+ * supports it (K2's C1 and C2, F4d's keep). Betting closes at the start, before every such source's
+ * kickoff, so it cannot run past the real one (D3). Typically a TV move the static openfootball
+ * file, which gave our start, does not know.
+ */
+export const LATER_SUPPORT_MAX_MS = 2 * DAY_MS;
+/**
+ * H3 (owner, 5 Dec 2026): a scheduled event whose start passed without it starting takes the time
+ * its sources agree on when that time is at most this far ahead (F4p).
+ */
+export const PAST_START_MOVE_MAX_MS = 7 * DAY_MS;
 
 // --- Odds -------------------------------------------------------------------
 

@@ -853,7 +853,9 @@ export type ReviewDetailResponse = z.infer<typeof ReviewDetailResponse>;
  * - apply_result: result_ready / result_unverified: apply the score the item
  *   proposes. The request carries no score: the server applies the one in the
  *   item's payload, so a client cannot invent one.
- * - apply_kickoff: kickoff_change: move the event to the proposed kickoff.
+ * - apply_kickoff: kickoff_change: move the event to the proposed kickoff, or to `kickoff`, any
+ *   time a source of ours gives for the match (H2; the server checks it against the sources), and
+ *   record the person's confirmation of that start (K2's C3).
  * - apply_reprice: odds_approval items that propose a re-price (rule O3, see
  *   `isRepriceItem`): set the prices the item proposes on the event. The
  *   request carries no price: the server applies the proposal stored in the
@@ -892,7 +894,7 @@ export const ResolveReviewRequest = z.discriminatedUnion('decision', [
   }),
   z.strictObject({ decision: z.literal('open_betting') }),
   z.strictObject({ decision: z.literal('apply_result'), note: Note.optional() }),
-  z.strictObject({ decision: z.literal('apply_kickoff') }),
+  z.strictObject({ decision: z.literal('apply_kickoff'), kickoff: IsoDateTime.optional() }),
   z.strictObject({ decision: z.literal('apply_reprice') }),
 ]);
 export type ResolveReviewRequest = z.infer<typeof ResolveReviewRequest>;

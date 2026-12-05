@@ -8,6 +8,7 @@ import {
   MATCH_WINDOW_MS,
   MIN_LEAD_MS,
   MINUTE_MS,
+  PAST_START_MOVE_MAX_MS,
   SMALL_SHIFT_MS,
 } from '../constants';
 import type {
@@ -456,6 +457,54 @@ describe('F4e a midnight start is a date without a time (fix 4 Dec 2026)', () =>
       candidates: [makeEvent({ bettingOpen: false })],
     });
     expect(real.action).toBe('hold');
+  });
+});
+
+describe('F4p a start that passed takes the later time the sources give (H3, 5 Dec 2026)', () => {
+  // Tranmere v Salford: held at its old date, which passed; the sources list it four days later.
+  const now = KICKOFF + 4 * DAY_MS;
+  const moved = now + 6 * HOUR_MS;
+  const passed = (over: Partial<ExistingEvent> = {}) => ({
+    candidates: [makeEvent({ bettingOpen: false, ...over })],
+    now,
+  });
+  const said = (source: string, ms: number) => at(source, ms - KICKOFF);
+
+  it('moves with one source, or several that agree, to the earliest time given', () => {
+    expect(decide([said('s1', moved)], passed())).toMatchObject({
+      action: 'update-kickoff',
+      rule: 'F4p',
+      from: new Date(KICKOFF),
+      to: new Date(moved),
+      upstreams: ['up-s1'],
+    });
+    expect(decide([said('s1', moved + MINUTE_MS), said('s2', moved)], passed())).toMatchObject({
+      rule: 'F4p',
+      to: new Date(moved),
+    });
+  });
+
+  it('never with bets, betting open, the competition off, sources that disagree, a time too close or too far', () => {
+    const one = [said('s1', moved)];
+    expect(decide(one, passed({ hasBets: true })).action).toBe('hold');
+    expect(decide(one, passed({ bettingOpen: true })).action).toBe('hold');
+    expect(decide(one, { ...passed(), policy: { enabled: false } }).action).toBe('hold');
+    expect(decide([said('s1', moved), said('s2', moved + 2 * HOUR_MS)], passed()).action).toBe(
+      'hold',
+    );
+    expect(decide([said('s1', now + MIN_LEAD_MS)], passed()).action).toBe('hold');
+    expect(decide([said('s1', now + PAST_START_MOVE_MAX_MS + MINUTE_MS)], passed()).action).toBe(
+      'hold',
+    );
+  });
+
+  it('a start still ahead is not F4p: about to start, a person decides', () => {
+    const d = decide([at('s1', 6 * HOUR_MS)], {
+      candidates: [makeEvent({ bettingOpen: false })],
+      now: KICKOFF - 5 * MINUTE_MS,
+    });
+    expect(d.action).toBe('hold');
+    expect(reasons(d)).toContain('event_about_to_start');
   });
 });
 

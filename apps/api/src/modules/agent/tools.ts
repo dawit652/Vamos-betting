@@ -754,6 +754,12 @@ const AgentDecisionFields = {
     .describe(
       'apply_reprice, apply_kickoff, apply_result: the sources you checked and what they say',
     ),
+  kickoff: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      'apply_kickoff: the kickoff to take (ISO), any time a source of ours gives for the match (admin_kickoff_evidence lists them); default the earliest proposed',
+    ),
   targetId: z.string().max(200).optional(),
   sourceId: z.string().max(200).optional(),
   name: z
@@ -828,7 +834,9 @@ async function decideReviewItem(
               countryCode: args.countryCode,
               sourceId: args.sourceId,
             }
-          : { decision: args.decision };
+          : args.decision === 'apply_kickoff'
+            ? { decision: args.decision, kickoff: args.kickoff }
+            : { decision: args.decision };
   const parsed = ResolveReviewRequest.safeParse(
     Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
   );
@@ -897,7 +905,7 @@ async function decideReviewItem(
 }
 
 const REVIEW_DECISIONS_TEXT =
-  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item) and dismisses an odds approval or a kickoff change (one that reports an earlier kickoff only with evidence that ours is right); results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
+  "Each decision needs its scope: feed_write maps an unknown team or competition to an existing one (map_alias: targetId; sourceId to map it for that source only), adds an unknown team as a new club (add_team: name.en, optional name.am, shortName, optional countryCode) and dismisses, with a note, an item that moves no money (unknown team or competition, fixture conflict or missing, ratings uncalibrated, source broken or stale); trading_write approves a held price move (apply_reprice on a re-price odds_approval item), takes a source's new kickoff (apply_kickoff on a kickoff_change item: the earliest proposed, or kickoff, any time a source of ours gives for the match; it also records the admin's confirmation of that start, K2's C3, so betting is not closed again on what the sources said before) and dismisses an odds approval or a kickoff change (one that reports an earlier kickoff only with evidence that ours is right); results_write applies the score a result_ready or result_unverified item carries (apply_result; the scraper checks it again before settling) and dismisses result, score basis, overdue, correction and cancellation items. apply_reprice, apply_kickoff and apply_result need evidence: the reliable sources you checked (API-Football, the competition's official site, major sports media) and what they say. Opening betting is admin_betting_open. The key acts as the admin who made it (that admin's role must allow the decision, now). Without confirm: true nothing is written: every check runs and the answer says what would be decided. Each decision is audited with this key's name and its evidence.";
 
 const adminFeedReviewResolve = tool({
   name: 'admin_feed_review_resolve',
@@ -1100,13 +1108,16 @@ const adminBettingOpen = tool({
 
 /**
  * The switches a `settings_write` key may flip (owner, 3 Dec 2026), as a list of what is allowed:
- * a competition's enabled and auto open, a source on or off, API-Football's and the mr-x board's
- * (Hulusport's) prices on or off (`mrx_pricing`: the MCP names the boards mr-x and mr-z). Never results (autoResults), the score basis, a pricing source, factory markets,
- * Narobet's switches, or any money, payment, limit, tax or bonus setting.
+ * a competition's enabled and auto open, a competition's price source (H5, owner, 5 Dec 2026:
+ * `competition_market_pricing` on is `market`, off is `model`), a source on or off, API-Football's
+ * and the mr-x board's (Hulusport's) prices on or off (`mrx_pricing`: the MCP names the boards mr-x
+ * and mr-z). Never results (autoResults), the score basis, factory markets, Narobet's switches, or
+ * any money, payment, limit, tax or bonus setting.
  */
 export const AGENT_SWITCHES = [
   'competition_enabled',
   'competition_auto_open',
+  'competition_market_pricing',
   'source_enabled',
   'apifootball_pricing',
   'mrx_pricing',
@@ -1120,6 +1131,8 @@ function switchPermission(name: AgentSwitch, on: boolean): StaffPermission {
       return competitionPolicyPermission({ enabled: on });
     case 'competition_auto_open':
       return competitionPolicyPermission({ autoOpen: on });
+    case 'competition_market_pricing':
+      return competitionPolicyPermission({ pricingSource: on ? 'market' : 'model' });
     case 'source_enabled':
       return 'trading.status';
     case 'apifootball_pricing':
@@ -1140,7 +1153,8 @@ async function switchState(
 ): Promise<SwitchState> {
   switch (name) {
     case 'competition_enabled':
-    case 'competition_auto_open': {
+    case 'competition_auto_open':
+    case 'competition_market_pricing': {
       const competitionId = z.uuid().safeParse(id);
       if (!competitionId.success) throw new ToolError('Give the competition id (a UUID) in id.');
       const [row] = await exec
@@ -1152,7 +1166,12 @@ async function switchState(
       const policy = await getCompetitionPolicy(exec, competitionId.data);
       return {
         target: { id: competitionId.data, name: row.slug },
-        on: name === 'competition_enabled' ? policy.enabled : policy.autoOpen,
+        on:
+          name === 'competition_enabled'
+            ? policy.enabled
+            : name === 'competition_auto_open'
+              ? policy.autoOpen
+              : policy.pricingSource === 'market',
       };
     }
     case 'source_enabled': {
@@ -1188,6 +1207,9 @@ async function flipSwitch(
     case 'competition_auto_open':
       await setCompetitionPolicy(tx, id!, { autoOpen: on }, actor);
       return;
+    case 'competition_market_pricing':
+      await setCompetitionPolicy(tx, id!, { pricingSource: on ? 'market' : 'model' }, actor);
+      return;
     case 'source_enabled':
       await setSourceEnabled(tx, id!, on, actor);
       return;
@@ -1203,7 +1225,7 @@ async function flipSwitch(
 const adminSwitchSet = tool({
   name: 'admin_switch_set',
   title: 'Flip a feed switch',
-  description: `Turns one feed switch on or off, as the admin who made this key, with the back office's permission for it (turning on needs settings.edit except a source; turning off is a trader's kill switch, trading.status). The switches: competition_enabled and competition_auto_open (id: a competition id from admin_feed_competitions), source_enabled (id: a source id from admin_feed_health), apifootball_pricing and mrx_pricing (the mr-x board's prices; no id). Never results, prices themselves, money or other settings. Without confirm: true nothing is written: it says what is on now and what would change. Each change is audited with this key's name and counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  description: `Turns one feed switch on or off, as the admin who made this key, with the back office's permission for it (turning on needs settings.edit except a source; turning off is a trader's kill switch, trading.status). The switches: competition_enabled, competition_auto_open and competition_market_pricing (on: the competition's matches are priced from the bookmaker market, off: from our model; id: a competition id from admin_feed_competitions), source_enabled (id: a source id from admin_feed_health), apifootball_pricing and mrx_pricing (the mr-x board's prices; no id). Never results, prices themselves, money or other settings. Without confirm: true nothing is written: it says what is on now and what would change. Each change is audited with this key's name and counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
   scope: 'settings_write',
   write: true,
   input: z

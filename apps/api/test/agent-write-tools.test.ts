@@ -781,6 +781,41 @@ describe('admin_switch_set (settings_write)', () => {
     expect(off.structuredContent).toMatchObject({ changed: true, now: false });
   });
 
+  it("sets a competition's price source (H5): on is the market, off our model; a trader may only turn it off", async () => {
+    const asTrader = await call(keys.traderSwitch, 'admin_switch_set', {
+      switch: 'competition_market_pricing',
+      id: ids.league,
+      on: true,
+      confirm: true,
+    });
+    expect(asTrader.isError).toBe(true);
+    expect((await getCompetitionPolicy(db, ids.league)).pricingSource).toBe('model');
+    const on = await call(keys.switch, 'admin_switch_set', {
+      switch: 'competition_market_pricing',
+      id: ids.league,
+      on: true,
+      confirm: true,
+    });
+    expect(on.structuredContent).toMatchObject({ changed: true, now: true });
+    expect((await getCompetitionPolicy(db, ids.league)).pricingSource).toBe('market');
+    const [audit] = (await audits('agent.switch_set', ids.league)).filter(
+      (a) => (a.metadata as { switch?: string }).switch === 'competition_market_pricing',
+    );
+    expect(audit!.metadata).toMatchObject({
+      from: false,
+      to: true,
+      agentKeyName: 'Claude switches',
+    });
+    const off = await call(keys.traderSwitch, 'admin_switch_set', {
+      switch: 'competition_market_pricing',
+      id: ids.league,
+      on: false,
+      confirm: true,
+    });
+    expect(off.structuredContent).toMatchObject({ changed: true, now: false });
+    expect((await getCompetitionPolicy(db, ids.league)).pricingSource).toBe('model');
+  });
+
   it('turns a source and the API-Football prices on and off', async () => {
     const source = await call(keys.switch, 'admin_switch_set', {
       switch: 'source_enabled',
@@ -933,5 +968,130 @@ describe('review decisions by scope (owner, 4 Dec 2026)', () => {
       ],
     });
     expect(twice.isError).toBe(true);
+  });
+});
+
+describe('apply_kickoff takes any time a source gives and records the confirmation (H2)', () => {
+  const EVIDENCE = 'Club site and Sky Sports: kickoff two hours after the placeholder';
+
+  /** `sourceId` (enabled, an ok run that listed it) says the match starts at `kickoff`. */
+  async function says(made: Made, sourceId: string, kickoff: Date) {
+    await db.transaction(async (tx) => {
+      await upsertSource(
+        tx,
+        { id: sourceId, name: sourceId, adapter: 'generic-json', upstream: sourceId, config: {} },
+        { system: 'test' },
+      );
+      await setSourceEnabled(tx, sourceId, true, { system: 'test' });
+    });
+    const at = new Date(ctx.clock.now.getTime() - 30 * MINUTE);
+    const run = await startRun(db, { sourceId, startedAt: at });
+    await db.transaction((tx) =>
+      upsertObservation(tx, {
+        kind: 'fixture',
+        sourceId,
+        runId: run.id,
+        sourceKey: `k-${made.eventId}`,
+        sport: 'football',
+        competitionRaw: 'UEFA Europa League',
+        homeRaw: 'Agent Home',
+        awayRaw: 'Agent Away',
+        kickoff,
+        status: 'scheduled',
+        observedAt: at,
+        competitionId: ids.league,
+        homeTeamId: ids.home,
+        awayTeamId: ids.away,
+      }),
+    );
+    await finishRun(db, run.id, { status: 'ok', finishedAt: at });
+  }
+
+  async function kickoffItem(made: Made, start: Date, proposed: Date): Promise<string> {
+    const { item } = await db.transaction((tx) =>
+      openReviewItem(tx, {
+        kind: 'kickoff_change',
+        subjectKey: made.feedRef,
+        severity: 'warning',
+        title: 'Kickoff change proposed',
+        payload: {
+          eventId: made.eventId,
+          currentKickoff: start.toISOString(),
+          proposedKickoff: proposed.toISOString(),
+          sources: [],
+          hasBets: false,
+        },
+        now: ctx.clock.now,
+      }),
+    );
+    return item.id;
+  }
+
+  it('moves to a later source time, records C3 with the evidence; K2 then holds on it', async () => {
+    const made = await make({ confirmed: false });
+    const [row] = await db
+      .select({ startTime: schema.events.startTime })
+      .from(schema.events)
+      .where(eq(schema.events.id, made.eventId));
+    const start = row!.startTime;
+    const real = new Date(start.getTime() + 2 * HOUR);
+    const tag = made.eventId.slice(0, 8);
+    await says(made, `placeholder-${tag}`, start);
+    await says(made, `real-${tag}`, real);
+    const itemId = await kickoffItem(made, start, start);
+
+    const invented = await call(keys.open, 'admin_feed_review_resolve', {
+      id: itemId,
+      decision: 'apply_kickoff',
+      kickoff: new Date(start.getTime() + 3 * HOUR).toISOString(),
+      evidence: EVIDENCE,
+      confirm: true,
+    });
+    expect(invented.isError).toBe(true);
+    expect(JSON.stringify(invented.content)).toContain('No source of ours gives that kickoff');
+    expect((await itemRow(itemId)).status).toBe('open');
+
+    const done = await call(keys.open, 'admin_feed_review_resolve', {
+      id: itemId,
+      decision: 'apply_kickoff',
+      kickoff: real.toISOString(),
+      evidence: EVIDENCE,
+      confirm: true,
+    });
+    expect(done.isError).toBeUndefined();
+    const [moved] = await db
+      .select({ startTime: schema.events.startTime })
+      .from(schema.events)
+      .where(eq(schema.events.id, made.eventId));
+    expect(moved!.startTime.toISOString()).toBe(real.toISOString());
+    const { resolution } = await itemRow(itemId);
+    expect(typeof resolution === 'string' ? JSON.parse(resolution) : resolution).toMatchObject({
+      decision: 'apply_kickoff',
+      kickoff: real.toISOString(),
+      confirmed: 'C3',
+    });
+    const [record] = await audits('scrape.fixture.kickoff_confirmed', made.eventId);
+    expect(record).toMatchObject({ actorId: adminId });
+    expect(record!.metadata).toMatchObject({
+      startTime: real.toISOString(),
+      via: 'agent',
+      itemId,
+      agentKeyName: 'Claude opens',
+      agentEvidence: EVIDENCE,
+    });
+    // The placeholder's earlier time is answered: K2 confirms on the person's record (C3).
+    const evidence = (
+      await loadKickoffEvidence(db, {
+        eventIds: [made.eventId],
+        ...kickoffEvidenceOptions(ctx.clock.now),
+      })
+    ).get(made.eventId)!;
+    const k2 = assessKickoff({
+      start: evidence.event.startTime,
+      now: ctx.clock.now,
+      statements: evidence.statements,
+      person: evidence.person,
+    });
+    expect(k2).toMatchObject({ confirmed: true, basis: 'C3', earlier: [] });
   });
 });

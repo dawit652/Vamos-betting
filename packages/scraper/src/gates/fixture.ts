@@ -6,6 +6,7 @@ import {
   MATCH_WINDOW_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_LEAD_MS,
+  PAST_START_MOVE_MAX_MS,
   SMALL_SHIFT_MS,
 } from '../constants';
 import type {
@@ -127,9 +128,10 @@ export interface FixtureUpdateKickoff {
    * F4a: independent upstreams agree; F4b: one source, small later shift, no bets, betting closed
    * (K4); F4d: sources disagree, the earliest fresh kickoff is earlier (D3, `earliestFreshKickoff`);
    * F4e: a midnight start (a date without a time) takes the earliest time given, no bets, betting
-   * closed.
+   * closed; F4p (H3): a start that passed without the match starting takes the future time every
+   * source gives, no bets, betting closed (`pastStartMove`).
    */
-  readonly rule: 'F4a' | 'F4b' | 'F4d' | 'F4e';
+  readonly rule: 'F4a' | 'F4b' | 'F4d' | 'F4e' | 'F4p';
   readonly upstreams: readonly string[];
 }
 
@@ -485,6 +487,18 @@ function decideExisting(
   }
   if (latest - earliest > KICKOFF_TOLERANCE_MS) return proposal('sources_disagree', severity);
   if (sameAsEvent(earliest)) return { action: 'none', reason: 'unchanged' };
+  const pastStart = pastStartMove(event, kickoffs, nowMs, policy);
+  if (pastStart !== null) {
+    return {
+      action: 'update-kickoff',
+      eventId: event.eventId,
+      feedRef: event.feedRef,
+      from: new Date(startMs),
+      to: new Date(pastStart),
+      rule: 'F4p',
+      upstreams: upstreamsOf(observations.map(voiceOf)),
+    };
+  }
   if (startMs <= nowMs + MIN_LEAD_MS) return proposal('event_about_to_start', severity);
   // "A new time before now + MIN_LEAD_MS is never applied" (at it neither: same bound as F2).
   if (earliest <= nowMs + MIN_LEAD_MS) return proposal('new_time_too_close', severity);
@@ -544,6 +558,34 @@ function dateOnlyMove(
   const target = Math.min(...kickoffs);
   if (Math.abs(target - startMs) > DATE_ONLY_SHIFT_MAX_MS) return null;
   if (target <= nowMs + MIN_LEAD_MS) return null;
+  return target;
+}
+
+/**
+ * Rule F4p (H3, owner, 5 Dec 2026): the event's start passed and the match never started (the
+ * catalogue still holds it as scheduled), while every source now gives one later time (within
+ * KICKOFF_TOLERANCE_MS of each other): a match moved after its old date (Tranmere v Salford, 1 to 5
+ * Dec). Without this, F4 raised `event_about_to_start` on every pass and the sweep closed it as
+ * started. The event takes the earliest time given, from any number of sources, only with no bets
+ * and betting closed (re-checked under the lock), its competition enabled, and the new time later
+ * than now + MIN_LEAD_MS and at most PAST_START_MOVE_MAX_MS ahead. The move opens nothing: K2 still
+ * confirms the kickoff before betting opens. Null when the rule does not apply.
+ */
+function pastStartMove(
+  event: ExistingEvent,
+  kickoffs: readonly number[],
+  nowMs: number,
+  policy: CompetitionPolicy,
+): number | null {
+  const startMs = event.startTime.getTime();
+  if (startMs > nowMs) return null;
+  if (event.hasBets !== false || event.bettingOpen !== false || policy.enabled !== true)
+    return null;
+  if (kickoffs.length === 0) return null;
+  const target = Math.min(...kickoffs);
+  if (Math.max(...kickoffs) - target > KICKOFF_TOLERANCE_MS) return null;
+  if (target <= nowMs + MIN_LEAD_MS) return null;
+  if (target - nowMs > PAST_START_MOVE_MAX_MS) return null;
   return target;
 }
 

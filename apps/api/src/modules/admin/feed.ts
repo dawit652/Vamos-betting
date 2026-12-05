@@ -94,12 +94,14 @@ import {
   listRatedTeams,
   listUnratedTeams,
   listRecentRuns,
+  loadKickoffEvidence,
   listReviewItems,
   listSources,
   marketsWithSelections,
   nextMarketOddsKickoffs,
   recentAcceptedCounts,
   recordEventPriced,
+  recordKickoffConfirmation,
   removeAlias,
   resolveReviewItem,
   ScrapeAliasConflictError,
@@ -126,6 +128,7 @@ import {
 } from '@vamos/db';
 import { competitions, events, teams } from '@vamos/db/schema';
 import {
+  assessKickoff,
   BOARD_PRICES_MAX_AGE_MS,
   checkReprice,
   createAdapter,
@@ -135,6 +138,7 @@ import {
   utcMonthStart,
   heldKeyOf,
   isCalibrated,
+  kickoffEvidenceOptions,
   MIN_LEAD_MS,
   MIN_RATING_MATCHES,
   NAROBET_FRESHNESS_STEPS,
@@ -1749,7 +1753,37 @@ export async function resolveReviewInTx(
         const event = await lockEvent(tx, payload.eventId);
         const refusal = eventRefusal(event);
         if (refusal !== null) throw refusal;
-        const proposed = new Date(payload.proposedKickoff);
+        // K2's statements: the rows each enabled source listed at its latest successful read.
+        const statements = (
+          (
+            await loadKickoffEvidence(tx, {
+              eventIds: [event!.id],
+              ...kickoffEvidenceOptions(now),
+            })
+          ).get(event!.id)?.statements ?? []
+        ).map((s) => ({ ...s }));
+        const proposed = new Date(input.kickoff ?? payload.proposedKickoff);
+        if (
+          input.kickoff !== undefined &&
+          proposed.getTime() !== Date.parse(payload.proposedKickoff)
+        ) {
+          // H2 (owner, 5 Dec 2026): any time a source of ours gives for the match, not only the
+          // earliest proposed (API-Football's placeholder); a client cannot invent one.
+          const given = statements
+            .filter((s) => s.kind === 'fixture' && s.status === 'scheduled')
+            .map((s) => s.kickoff.getTime());
+          if (!given.includes(proposed.getTime())) {
+            throw unprocessable(
+              'kickoff_not_given',
+              'No source of ours gives that kickoff for the match',
+              {
+                given: [...new Set(given)]
+                  .sort((a, b) => a - b)
+                  .map((ms) => new Date(ms).toISOString()),
+              },
+            );
+          }
+        }
         if (Number.isNaN(proposed.getTime()) || proposed.getTime() < now.getTime() + MIN_LEAD_MS) {
           throw unprocessable(
             'kickoff_too_close',
@@ -1772,10 +1806,27 @@ export async function resolveReviewInTx(
           { now },
         );
         messages.push(...moved.messages);
+        // H2: taking a kickoff is the person's confirmation of it (C3) against what the sources
+        // say now, so K1 does not close betting again on a statement they answered (a later
+        // change of any statement still does).
+        const { evidenceKey } = assessKickoff({ start: proposed, now, statements, person: null });
+        await recordKickoffConfirmation(tx, {
+          eventId: event!.id,
+          startTime: proposed,
+          evidenceKey,
+          actor: { adminId: actor.adminId, ip: actor.ip ?? null },
+          via: agent === undefined ? 'review' : 'agent',
+          itemId: item.id,
+          agent:
+            agent === undefined
+              ? null
+              : { keyId: agent.keyId, name: agent.name, evidence: agent.evidence ?? '' },
+        });
         resolution = {
           decision: 'apply_kickoff',
           eventId: event!.id,
           kickoff: proposed.toISOString(),
+          confirmed: 'C3',
           by: actor.adminId,
         };
         break;

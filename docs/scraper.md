@@ -260,11 +260,16 @@ Every rule has an id; tests cite the id in their names. Constants are in
   kickoff a fresh source gives within `KICKOFF_TOLERANCE_MS` of the start → the start is kept and
   an open item closes ("the event starts at the earliest kickoff a fresh source gives (F4d)");
   earlier than the start, both later than `now + MIN_LEAD_MS` → the event moves there (audit
-  `scrape.fixture.kickoff_moved`, rule `F4d`, the move closes the item). A person is still asked
-  when no fresh source gives a scheduled time, when any statement is a result, a void status or an
-  invalid date, when every fresh source says later (a later move stays F4a's), or when the start
-  or the new time is too close. Betting then closes no later than any fresh source says the match
-  starts: a wrong source can only close it early.
+  `scrape.fixture.kickoff_moved`, rule `F4d`, the move closes the item); every fresh source later,
+  at most `LATER_SUPPORT_MAX_MS` (48 h), while a listed source (fresh or not) still states the start
+  and the start is ahead and not 00:00 UTC → the start is kept too (H1, owner, 5 Dec 2026: TV moves
+  openfootball's static file missed, Birmingham v Watford). A person is still asked when no fresh
+  source gives a scheduled time, when any statement is a result, a void status or an invalid date,
+  when a fresh source says more than 48 h later or no source states the start any more (a later
+  move stays F4a's), or when the start or the new time is too close. An earlier or non-scheduled
+  statement that a person's confirmation of this start acknowledged (C3, below) is skipped (H2), so
+  a kickoff a person took is not moved back to the placeholder they answered. Betting then closes
+  no later than any fresh source says the match starts: a wrong source can only close it early.
 - **F4e A midnight start is a date without a time** (fix 4 Dec 2026, `dateOnlyMove`). A start at
   exactly 00:00 UTC came from a date given without a time. Once no source agrees with the midnight
   any more, the event takes the earliest time its sources give (any number of them), within
@@ -275,6 +280,15 @@ Every rule has an id; tests cite the id in their names. Constants are in
   is skipped: football-data.org's `SCHEDULED` (`TIMED` once fixed), or the statuses a generic-json
   source names in `fields.status.timeUnknown`. Such a record still counts as accepted, so the
   page's yield stays comparable and the S1 shape check does not drop the page as `low_yield`.
+- **F4p A start that passed** (H3, owner, 5 Dec 2026; `pastStartMove`, and `pastStartKickoff` on
+  K2's statements when F4d holds). The start passed without the match starting (still
+  `scheduled`) and every source now gives one later time (within `KICKOFF_TOLERANCE_MS`; on K2's
+  statements, every fresh one, and none a result or a void status): the event takes the earliest of
+  them, from any number of sources, only with no bets and betting closed (re-checked under the
+  lock), its competition enabled, and the new time later than `now + MIN_LEAD_MS` and at most
+  `PAST_START_MOVE_MAX_MS` (7 days) ahead (audit `scrape.fixture.kickoff_moved`, rule `F4p`). Before
+  it F4 raised `event_about_to_start` on every pass and the sweep closed it as started (Tranmere v
+  Salford, 1 to 5 Dec). The move opens nothing: K2 still confirms the kickoff first.
 - **F5 Absence never cancels.** A fixture missing from a source changes
   nothing. An event no enabled source has listed in a successful run for
   `MISSING_AFTER_MS` opens `fixture_missing`. Nothing is cancelled because a
@@ -399,11 +413,16 @@ Definitions (used by every rule below):
 - **Blocking dissent:** every dissenting statement except a later scheduled fixture (D3, 23 Nov 2026):
   betting closes at the start, before the time such a statement gives, so it cannot keep betting open
   past the real kickoff. It is still named (`sources_disagree`) among the reasons of an unconfirmed kickoff.
-- **Confirmed kickoff** at `now`: **C1** no blocking dissent and agreeing statements of fresh sources
+- **Supporting statement** (H1, owner, 5 Dec 2026): an agreeing statement, or a later scheduled fixture
+  at most `LATER_SUPPORT_MAX_MS` (48 h) after a start that is not 00:00 UTC (F4e's) while an agreeing
+  statement, fresh or not, still states the start. Betting closes at the start, before the time it gives.
+  A start no listed source states is never confirmed on later times.
+- **Confirmed kickoff** at `now`: **C1** no blocking dissent and supporting statements of fresh sources
   from at least `MIN_INDEPENDENT_SOURCES` independent upstreams; or **C2** no blocking dissent,
-  `now >= start - KICKOFF_CONFIRM_LEAD_MS` and an agreeing statement of a fresh source with
+  `now >= start - KICKOFF_CONFIRM_LEAD_MS` and a supporting statement of a fresh source with
   `changed_at <= now - KICKOFF_STABLE_MS`; or **C3** a person record for this start and every blocking
-  dissenting statement acknowledged.
+  dissenting statement acknowledged. Taking a kickoff in the review queue ("Apply kickoff", or the
+  agent key's `apply_kickoff`) writes this record for the new start (H2, owner, 5 Dec 2026).
 - **Evidence key:** SHA-256 (hex) of the canonical JSON array `[startISO, statements]`, statements sorted by
   source id, kind and kickoff, each `[sourceId, kind, status, kickoffISO, changedAtISO]`: it names exactly
   what a person was shown.
@@ -413,6 +432,8 @@ Definitions (used by every rule below):
 | `KICKOFF_CONFIRM_LEAD_MS`    | 30 d   | C2         |
 | `KICKOFF_STABLE_MS`          | 24 h   | C2         |
 | `KICKOFF_EVIDENCE_WINDOW_MS` | 7 days | statements |
+| `LATER_SUPPORT_MAX_MS`       | 48 h   | H1         |
+| `PAST_START_MOVE_MAX_MS`     | 7 days | F4p        |
 
 `KICKOFF_CONFIRM_LEAD_MS` was 72 h until the owner's decision of 22 Nov 2026 to unlock the odds of
 matches more than 72 hours away: a single fresh source that has held the kickoff for 24 hours, with
@@ -447,8 +468,11 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   bets) also needs betting **closed**; with betting open it is a `kickoff_change` with reason `betting_open`
   (warning). F4a (independent upstreams agree) still applies with betting open.
 - **K5 Void statuses stay with a person.** Postponed, cancelled and abandoned statements never trigger K1,
-  never change a status and never void anything (F6 and R7 unchanged); they only make the kickoff
-  unconfirmed.
+  never change a status and never void anything (F6 and R7 unchanged); they make the kickoff unconfirmed.
+  **K5v** (H4, owner, 5 Dec 2026: Rayo v Athletic stayed open while a source said postponed): such a
+  statement of a fresh source that nobody acknowledged closes open betting the way K1 does (same
+  conditions, audit `scrape.fixture.betting_closed` with `rule: 'K5v'` and the statements). Nothing is
+  voided and the status does not change: F6's `cancellation_proposed` item stays the person's question.
 - **K6 Idempotent and race-safe.** K1 changes something only while `betting_open` is true, so a second pass
   with the same data changes nothing (no audit, no item refresh). The scraper and the API take the event row
   lock and re-read event, statements and person record inside the transaction before deciding.

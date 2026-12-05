@@ -24,6 +24,7 @@ import {
   decideFixture,
   DAY_MS,
   earliestFreshKickoff,
+  pastStartKickoff,
   findMissingFixtures,
   FIXTURE_HORIZON_MS,
   fixtureFeedRef,
@@ -808,9 +809,23 @@ async function answerDisagreement(
     return null;
   }
   const from = evidence.event.startTime;
-  const answer = earliestFreshKickoff({ start: from, now, statements: asStatements(evidence) });
+  const answer = earliestFreshKickoff({
+    start: from,
+    now,
+    statements: asStatements(evidence),
+    person: evidence.person,
+  });
   if (answer.action === 'keep') return { answer: 'keep' };
-  if (answer.action === 'hold') return null;
+  let target: { to: Date; upstreams: readonly string[]; rule: 'F4d' | 'F4p' };
+  if (answer.action === 'move') {
+    target = { to: answer.to, upstreams: answer.upstreams, rule: 'F4d' };
+  } else {
+    // H3: a start that passed takes the later time every fresh source lists (F4p, on K2's
+    // evidence; applyKickoff re-checks betting closed and no bets under the lock).
+    const past = pastStartKickoff({ start: from, now, statements: asStatements(evidence) });
+    if (past === null) return null;
+    target = { ...past, rule: 'F4p' };
+  }
   const moved = await applyKickoff(
     ctx,
     {
@@ -818,9 +833,9 @@ async function answerDisagreement(
       eventId: event.eventId,
       feedRef: event.feedRef,
       from,
-      to: answer.to,
-      rule: 'F4d',
-      upstreams: answer.upstreams,
+      to: target.to,
+      rule: target.rule,
+      upstreams: target.upstreams,
     },
     event,
     now,
@@ -1028,7 +1043,7 @@ export async function applyCreate(
  * Moves the kickoff of an event. The decision was taken on a snapshot, so
  * everything it rests on is checked again under the event's row lock: the
  * event is still scheduled, still starts at `decision.from`, and, for the
- * one-source rule F4b, still has betting closed (K4) and no bets. Otherwise nothing changes (the next
+ * one-source rule F4b (and F4e, F4p), still has betting closed (K4) and no bets. Otherwise nothing changes (the next
  * pass decides again from the current state).
  */
 export async function applyKickoff(
@@ -1047,8 +1062,8 @@ export async function applyKickoff(
     if (current === undefined || current.startTime.getTime() !== decision.from.getTime()) {
       return { moved: false, messages: [] };
     }
-    if (decision.rule === 'F4b' || decision.rule === 'F4e') {
-      // K4 (and F4e): the move needs betting closed and no bets (checked on a snapshot).
+    if (decision.rule === 'F4b' || decision.rule === 'F4e' || decision.rule === 'F4p') {
+      // K4 (and F4e, F4p): the move needs betting closed and no bets (checked on a snapshot).
       if (locked.bettingOpen !== false) return { moved: false, messages: [] };
       const [bet] = await tx
         .select({ id: betLegs.id })

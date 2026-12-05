@@ -142,6 +142,8 @@ describe('feed requests', () => {
       { decision: 'apply_result' },
       { decision: 'apply_result', note: 'checked on the league site' },
       { decision: 'apply_kickoff' },
+      { decision: 'apply_kickoff', kickoff: NOW },
+      { decision: 'apply_kickoff', kickoff: '2026-10-28T12:00:00+03:00' },
       { decision: 'apply_reprice' },
     ]) {
       expect(ResolveReviewRequest.safeParse(body).success, JSON.stringify(body)).toBe(true);
@@ -175,7 +177,9 @@ describe('feed requests', () => {
       { decision: 'map_alias', targetId: 'team_1', sourceId: '' },
       { decision: 'dismiss', note: 'x', targetId: 'team_1' },
       { decision: 'open_betting', note: 'extra field' },
-      { decision: 'apply_kickoff', kickoff: NOW },
+      { decision: 'apply_kickoff', kickoff: 'tomorrow' },
+      { decision: 'apply_kickoff', kickoff: '2026-10-28' },
+      { decision: 'apply_kickoff', note: 'extra field' },
       { decision: 'apply_reprice', note: 'extra field' },
       { decision: 'apply_reprice', oddsMilli: 2000 },
       { decision: 'apply_reprice', markets: [] },

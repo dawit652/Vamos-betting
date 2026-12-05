@@ -125,7 +125,7 @@ async function srcASays(match: OfMatch) {
 
 describe('F4d: a kickoff disagreement is answered by the earliest fresh kickoff (D3)', () => {
   it(
-    'a fresh source says two hours earlier: the event moves there, and K2 confirms it a day later (C2)',
+    'a fresh source says two hours earlier: the event moves there, and K2 confirms it at once (C1, H1)',
     async () => {
       await createdEvent();
       const summary = await srcASays({ ...ARSENAL_CHELSEA_OF, time: '13:00' });
@@ -137,13 +137,8 @@ describe('F4d: a kickoff disagreement is answered by the earliest fresh kickoff 
       ]);
       expect(await kickoffItems()).toEqual([]);
 
-      // src-b's 15:00 is later than the new start: named while unconfirmed, it no longer blocks K2.
-      expect(await assessNow(row.id)).toMatchObject({
-        confirmed: false,
-        reasons: ['not_stable', 'sources_disagree'],
-      });
-      h.advance(25 * HOUR);
-      expect(await assessNow(row.id)).toMatchObject({ confirmed: true, basis: 'C2' });
+      // src-b's 15:00 is later than the new start, which src-a states: it supports it (H1).
+      expect(await assessNow(row.id)).toMatchObject({ confirmed: true, basis: 'C1' });
       // A second pass changes nothing.
       expect(await promoteFixtures(h.ctx)).toMatchObject({ kickoffMoved: 0, held: 0 });
     },
@@ -151,7 +146,7 @@ describe('F4d: a kickoff disagreement is answered by the earliest fresh kickoff 
   );
 
   it(
-    'a fresh source says later: the start is kept, an open item closes, and K2 confirms on the other source',
+    'a fresh source says later: the start is kept, an open item closes, and K2 confirms on both (C1, H1)',
     async () => {
       await createdEvent();
       const { feed_ref: feedRef, id } = await event();
@@ -176,8 +171,7 @@ describe('F4d: a kickoff disagreement is answered by the earliest fresh kickoff 
           resolution: 'the event starts at the earliest kickoff a fresh source gives (F4d)',
         },
       ]);
-      h.advance(25 * HOUR);
-      expect(await assessNow(id)).toMatchObject({ confirmed: true, basis: 'C2' });
+      expect(await assessNow(id)).toMatchObject({ confirmed: true, basis: 'C1' });
     },
     TEST_TIMEOUT,
   );
@@ -203,6 +197,33 @@ describe('F4d: a kickoff disagreement is answered by the earliest fresh kickoff 
       expect(after.kickoffMoved).toBe(0);
       expect((await event()).start_time).toEqual(KICKOFF);
       expect(await kickoffItems()).toMatchObject([{ status: 'open' }]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'F4p (H3): the start passed and every fresh source lists the match two days later: it moves there',
+    async () => {
+      await createdEvent();
+      // The old date passed without the match (betting closed, no bets).
+      h.at(new Date(KICKOFF.getTime() + HOUR));
+      // openfootball keeps its old row (current, no longer listed); src-b's row moves.
+      const moved = new Date('2026-11-04T15:00:00Z');
+      h.serve(URL_A, ofDoc([OLD_OF, { ...ARSENAL_CHELSEA_OF, date: '2026-11-04' }]));
+      h.serve(URL_B, jsonDoc([OLD_JSON, { ...ARSENAL_CHELSEA_JSON, kick: moved.toISOString() }]));
+      await h.run('src-a');
+      await h.run('src-b');
+      expect(await promoteFixtures(h.ctx)).toMatchObject({ kickoffMoved: 1, held: 0 });
+      expect((await event()).start_time).toEqual(moved);
+      expect(await moves()).toEqual([
+        { rule: 'F4p', from: KICKOFF.toISOString(), to: moved.toISOString() },
+      ]);
+      expect(await kickoffItems()).toEqual([]);
+      // The move opens nothing.
+      const { rows } = await h.pool.query<{ betting_open: boolean }>(
+        `SELECT betting_open FROM events WHERE feed_provider = 'scraped'`,
+      );
+      expect(rows[0]!.betting_open).toBe(false);
     },
     TEST_TIMEOUT,
   );

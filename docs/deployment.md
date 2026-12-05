@@ -822,8 +822,11 @@ never gets them), and put it in Claude Code as in steps 2 and 3. Then:
   kickoff far enough away) and the kickoff is confirmed as for automatic opening (two sources, one
   source unchanged for 24 hours, or a person), with no open kickoff question and no earlier change of
   the match's betting by a person. The review tools also approve a held price move, take a source's
-  new kickoff, and dismiss an odds approval or a kickoff change (one reporting an earlier kickoff
-  only with evidence that ours is right). Owner, 4 Dec 2026 ("the agent key should let Claude Code
+  new kickoff (`apply_kickoff`: the earliest proposed, or `kickoff`, any time one of our sources gives
+  for the match; owner, 5 Dec 2026, H2: taking it also records the admin's confirmation of that
+  start, C3, so betting is not closed again on what the sources said before), and dismiss an odds
+  approval or a kickoff change (one reporting an earlier kickoff only with evidence that ours is
+  right). Owner, 4 Dec 2026 ("the agent key should let Claude Code
   fix any of the issues inside review queue"): `admin_kickoff_confirm` confirms a kickoff our own
   sources cannot confirm (C3, as a person's confirmation; the exact start we have, before kickoff,
   with no statement of ours against it, evidence required; it holds for that start only and a new
@@ -833,11 +836,12 @@ never gets them), and put it in Claude Code as in steps 2 and 3. Then:
   unconfirmed: the statements, every source's sighting and each source's freshness.
 - **Results** (`results_write`): apply the score a result item carries (the scraper checks it again
   before settling) and dismiss result, score basis, overdue, correction and cancellation items.
-- **Feed switches** (`settings_write`): `admin_switch_set` turns a competition's **enabled** or **auto
-  open**, a source, API-Football's prices or mr-x's prices on or off. Turning on needs the admin's
-  `settings.edit` (a source: `trading.status`); turning off is the trader's kill switch. Never auto
-  results, the score basis, pricing sources, Narobet's switches, or money, payment, limit, tax or
-  bonus settings.
+- **Feed switches** (`settings_write`): `admin_switch_set` turns a competition's **enabled**, **auto
+  open** or **market pricing** (`competition_market_pricing`, owner 5 Dec 2026, H5: on prices its
+  matches from the bookmaker market, off from our model), a source, API-Football's prices or mr-x's
+  prices on or off. Turning on needs the admin's `settings.edit` (a source: `trading.status`);
+  turning off is the trader's kill switch. Never auto results, the score basis, Narobet's switches,
+  or money, payment, limit, tax or bonus settings.
 
 A price move, a kickoff or a result needs `evidence`: the reliable sources Claude checked
 (API-Football, the competition's official site, major sports media) and what they say; it is stored

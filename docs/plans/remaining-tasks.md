@@ -1,17 +1,16 @@
 # Remaining tasks (read this first; updated 5 Dec 2026)
 
-**Newest, 5 Dec morning (queue of 28 read; key fixed 2: EFL Cup league 48 mapped, Alanyaspor v
-Samsunspor market price).** Code fixes proposed, waiting for the owner's go: **H1** K2 counts fresh
-statements that are later than our start (within 48 h) as support, and F4d/F6c close the item and the
-conflict (start kept, D2/D3 unchanged): TV-moved matches whose start comes from openfootball open
-(Birmingham v Watford, Lincoln v Norwich). **H2** "Apply kickoff" can take any source's time and
-records the person's confirmation (C3), so K1 does not re-close on API-Football's placeholder (LaLiga
-J16). **H3** a scheduled event whose start passed takes a fresh source's future time (Tranmere loop).
-**H4** a fresh postponed/cancelled status closes betting (no void) until a person decides (Rayo v
-Athletic). **H5** the key can set a competition's price source (Primeira Liga is `model` though
-API-Football has 9-10 books). **H6** API-Football by-date leagues 3, 848, 207 (Europa, Conference,
-Swiss: no fixture source since The Odds API went off; F5r withdraws their matches). Owner: cancel
-Rayo v Athletic; Primeira Liga price source to market; Saudi decision.
+**Newest, 5 Dec (code fixes H1-H5 done, pushed, not deployed; no migration).** **H1** a later time
+(within 48 h) supports our start while a listed source still states it (openfootball's static row):
+K2 confirms, F4d keeps the start and closes the item (Birmingham v Watford, Lincoln v Norwich). **H2**
+`apply_kickoff` takes `kickoff`, any time a source of ours gives, and records the admin's
+confirmation (C3); F4d skips what that confirmation answered, so the placeholder does not pull it
+back (LaLiga J16). **H3** F4p: a start that passed takes the later time every source gives, no bets,
+betting closed (Tranmere loop). **H4** K5v: a fresh postponed/cancelled statement closes betting, no
+void. **H5** `admin_switch_set` switch `competition_market_pricing`. **H6** not needed: leagues 3,
+848, 207 are read; the 8 `fixture_missing` are Odds-API twins of API-Football events (Fix E). After
+the deploy: key sets Primeira Liga to market; LaLiga J16 kickoffs via `apply_kickoff` + `kickoff`.
+Owner: cancel Rayo v Athletic; Saudi decision. Next: Fix E.
 
 **Newest, 4 Dec evening (agent key on the queue of 33; no code).** The key approved Millwall v
 Sheffield United's market price and moved Tranmere v Salford to Sat 5 Dec 15:00 (API-Football
