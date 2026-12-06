@@ -748,3 +748,11 @@ The photos' light/dark theme switch and version label are cosmetic and were not 
   payouts, migrations, security) in the main session on Opus, high effort; routine pages and forms
   to `routine-coder`; running checks to `quick-task`.
 - Never touch the live server; the owner deploys.
+
+### End-to-end check of the shop app (owner, 6 Dec 2026)
+
+All seven shop specs pass against the production-like stack (app, desk cash, owner cashiers, owner,
+payouts, PIN reset, tickets). New `e2e/tests/shop-desk-withdraw.spec.ts` covers what had no spec: a
+cash withdrawal by the player's code (a wrong code refused, the right one paid, a reused one
+refused), the receipt, the player's balance, closing the shift ETB 10 short and the shift report
+page's variance. No bug found. Still without a spec: a blocked cashier's sign-in and session expiry.
