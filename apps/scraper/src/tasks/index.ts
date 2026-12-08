@@ -60,7 +60,13 @@ export {
   WEEKLY_REPORT_INTERVAL_MS,
   WEEKLY_REPORT_WAIT_MS,
 } from './weekly-report';
-export { createHuluClient, newHulusportReaderState, readHulusportBoard } from './hulusport';
+export {
+  createHuluClient,
+  newHulusportReaderState,
+  readHulusportBoard,
+  sharedHuluClient,
+} from './hulusport';
+export { createHulusportResultsReader } from './hulusport-results';
 export { readNarobetBoard } from './narobet';
 export {
   cancelStuckBoardEvents,

@@ -508,6 +508,8 @@ export async function boardEventsSummary(
 
 export interface BoardEventPendingResult {
   eventId: string;
+  /** The board's own ref of the match (Hulusport's: `e<match id>`). */
+  feedRef: string;
   home: string;
   away: string;
   kickoff: Date;
@@ -524,7 +526,13 @@ export async function boardEventsWithoutResult(
   const home = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.homeTeamId})`;
   const away = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.awayTeamId})`;
   return exec
-    .select({ eventId: events.id, home, away, kickoff: events.startTime })
+    .select({
+      eventId: events.id,
+      feedRef: events.feedRef,
+      home,
+      away,
+      kickoff: events.startTime,
+    })
     .from(events)
     .where(
       and(

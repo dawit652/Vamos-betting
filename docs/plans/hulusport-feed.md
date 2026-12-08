@@ -38,6 +38,12 @@ everything below "The decision" (linking, our margin, Hulusport-only matches, re
 - **New countries.** League names drop their leading country (`England Premier League` → `Premier
 League` in the England category). A match in a country the config does not know yet has the
   config read again (at most every 30 minutes) and makes no event until it is known.
+- **Results** (8 Dec, owner: "add mr-hulu as a second result source"; docs/scraper.md R14). For
+  Hulusport-only matches API-Football still gives the scores; Hulusport's own document for the
+  match confirms them (5-minute wait instead of 10 when the same 90-minute score) or holds them
+  for a person (another score, cancelled, postponed). It never settles a match alone, is asked only
+  about matches API-Football has finished, and only while the switch is on. Matches in leagues we
+  list keep their own result rules.
 - **Settings.** `SCRAPER_HULU_URL` (default `https://api.hulusport.com`; `off` stops the reader)
   and `SCRAPER_HULU_MATCHES_PER_MINUTE` (1 to 50, default 30) replace `SCRAPER_HULUSPORT_URL` and
   `SCRAPER_HULUSPORT_INTERVAL_SECONDS`. The server needs outbound HTTPS to api.hulusport.com.

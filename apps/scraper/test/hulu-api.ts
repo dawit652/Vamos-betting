@@ -30,7 +30,10 @@ export interface FakeMatch {
   kickoff: Date;
   /** The league: its id, its name without the country, and the country (the API's category). */
   league: { id: number; name: string; country: string | null };
+  /** `not_started` (default), `live`, `ended`, `cancelled`, `postponed`. */
   status?: string;
+  /** The score the API gives (0-0 when not set). */
+  score?: { home: number; away: number };
   markets: FakeMarket[];
 }
 
@@ -113,8 +116,8 @@ function header(m: FakeMatch, categories: Map<string, number>) {
     away_competitor: competitor(m.id * 10 + 2, m.away),
     status: m.status ?? 'not_started',
     kickoff: m.kickoff.toISOString(),
-    home_score: 0,
-    away_score: 0,
+    home_score: m.score?.home ?? 0,
+    away_score: m.score?.away ?? 0,
     match_status: null,
     period_scores: [],
     live_statistics: {},

@@ -8,9 +8,18 @@ import { priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { repriceScheduledEvents } from '../src/pipeline/reprice';
 import { sweepBoardEvents } from '../src/pipeline/board-events';
-import { cancelStuckBoardEvents, runBoardResults } from '../src/tasks/board-results';
+import {
+  BOARD_RESULT_CONFIRM_MS,
+  cancelStuckBoardEvents,
+  runBoardResults,
+} from '../src/tasks/board-results';
 import { runTeamLogos, teamLogoUrl } from '../src/tasks/team-logos';
-import { describeHuluError, hulusportReadEveryMs } from '../src/tasks/hulusport';
+import {
+  describeHuluError,
+  hulusportReadEveryMs,
+  hulusportReadWanted,
+} from '../src/tasks/hulusport';
+import { createHulusportResultsReader } from '../src/tasks/hulusport-results';
 import {
   ARSENAL_CHELSEA_JSON,
   ARSENAL_CHELSEA_OF,
@@ -25,7 +34,14 @@ import {
   URL_B,
   type Harness,
 } from './helpers';
-import { fakeHuluApi, fakeHuluReader, type FakeMarket, type FakeMatch } from './hulu-api';
+import {
+  fakeHuluApi,
+  fakeHuluClient,
+  fakeHuluReader,
+  type FakeHuluApi,
+  type FakeMarket,
+  type FakeMatch,
+} from './hulu-api';
 
 /**
  * Hulusport prices read from its sport API with the mr-hulu client (docs/plans/hulusport-feed.md),
@@ -778,6 +794,237 @@ describe('API-Football results for Hulusport-only matches', () => {
         `SELECT logo_at FROM teams WHERE name->>'en' = 'Nobody United'`,
       );
       expect(team?.logo_at).not.toBeNull();
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe('Hulusport as a second result source (docs/scraper.md R14)', () => {
+  const KEY = 'test-api-football-key';
+  const MATCH_ID = 801;
+  const onBoard: FakeMatch = {
+    id: MATCH_ID,
+    home: 'Nobody United',
+    away: 'Nowhere Town',
+    kickoff: KICKOFF,
+    league: { id: 99, name: 'Somewhere League', country: 'Somewhereland' },
+    markets: [{ type: '1x2', prices: { 1: 2.1, X: 3.3, 2: 3.4 } }],
+  };
+  /** The API's own document for the match: what it says after the whistle. */
+  const afterwards = (over: Partial<FakeMatch>): FakeMatch[] => [{ ...onBoard, ...over }];
+  const matchPath = `/player/sport/events/${MATCH_ID}/`;
+
+  /** API-Football's list for the day, with this match as it spells it. */
+  const serveApiFootball = (
+    status: string,
+    fullTime: { home: number; away: number },
+    halfTime = { home: 1, away: 0 },
+  ) =>
+    h.serve(
+      apiFootballFixturesUrl(KICKOFF.toISOString().slice(0, 10)),
+      JSON.stringify({
+        errors: [],
+        response: [
+          {
+            fixture: { id: 9801, date: KICKOFF.toISOString(), status: { short: status } },
+            league: { name: 'Somewhere League', country: 'Somewhereland' },
+            teams: { home: { name: 'Nobody Utd' }, away: { name: 'Nowhere Town FC' } },
+            goals: fullTime,
+            score: { halftime: halfTime, fulltime: fullTime },
+          },
+        ],
+      }),
+    );
+
+  /** A harness with the board's match listed, an API-Football key, and the clock after the whistle. */
+  async function afterTheWhistle(): Promise<{
+    api: FakeHuluApi;
+    pass: () => ReturnType<typeof runBoardResults>;
+  }> {
+    h = await createHarness({ secrets: { SCRAPER_SECRET_API_FOOTBALL: KEY } });
+    await switchTo(true);
+    const api = fakeHuluApi([onBoard]);
+    expect((await fakeHuluReader(h.ctx, api).read()).boardEvents.created).toBe(1);
+    api.seen.length = 0; // what follows is only what the results task asks for
+    h.at(new Date(KICKOFF.getTime() + 2 * 3_600_000 + MINUTE));
+    const huluResults = createHulusportResultsReader(h.ctx, fakeHuluClient(api), {
+      wanted: () => hulusportReadWanted(h.ctx),
+    });
+    return { api, pass: () => runBoardResults(h.ctx, { huluResults }) };
+  }
+  const seenMatch = (api: FakeHuluApi) => api.seen.filter((p) => p === matchPath).length;
+  const resulted = async () =>
+    (
+      await rows<{ status: string; score_home: number | null; score_away: number | null }>(
+        `SELECT status, score_home, score_away FROM events WHERE feed_provider = 'hulusport'`,
+      )
+    )[0];
+  const auditOf = async () =>
+    (
+      await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.result_applied'`,
+      )
+    ).map((r) => r.metadata);
+
+  it(
+    'settles in 5 minutes instead of 10 when both sources give the same score',
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      serveApiFootball('FT', { home: 2, away: 1 });
+      api.setMatches(afterwards({ status: 'ended', score: { home: 2, away: 1 } }));
+
+      // First sight of both scores: nothing is applied yet.
+      expect(await pass()).toMatchObject({ pending: 1, confirming: 1, applied: 0, held: 0 });
+      // Three minutes on: Hulusport's score has not yet stood for 5 minutes, so the wait is 10.
+      h.advance(3 * MINUTE);
+      expect(await pass()).toMatchObject({ confirming: 1, applied: 0 });
+      expect((await resulted())?.status).toBe('scheduled');
+      // Six minutes on: both stood 5 minutes: applied (API-Football alone would need 10).
+      h.advance(3 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1, held: 0 });
+      expect(await resulted()).toEqual({ status: 'finished', score_home: 2, score_away: 1 });
+      expect(await auditOf()).toEqual([
+        expect.objectContaining({
+          source: 'api-football',
+          mrx: 'agrees',
+          score: { home: 2, away: 1 },
+        }),
+      ]);
+      expect(BOARD_RESULT_CONFIRM_MS).toBe(10 * MINUTE);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'leaves the match to a person when the second source gives another score, until it agrees',
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      serveApiFootball('FT', { home: 2, away: 1 });
+      api.setMatches(afterwards({ status: 'ended', score: { home: 1, away: 1 } }));
+
+      expect(await pass()).toMatchObject({ confirming: 0, applied: 0, held: 1 });
+      h.advance(30 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 0, held: 1 });
+      expect((await resulted())?.status).toBe('scheduled');
+      expect(await auditOf()).toEqual([]);
+
+      // Hulusport corrects its score: from then on the two agree and the match settles.
+      api.setMatches(afterwards({ status: 'ended', score: { home: 2, away: 1 } }));
+      expect(await pass()).toMatchObject({ held: 0, applied: 0 });
+      h.advance(6 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1 });
+      expect(await resulted()).toEqual({ status: 'finished', score_home: 2, score_away: 1 });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'leaves the match to a person when the second source says it was cancelled or postponed',
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      serveApiFootball('FT', { home: 2, away: 1 });
+      for (const status of ['cancelled', 'postponed']) {
+        api.setMatches(afterwards({ status }));
+        h.advance(16 * MINUTE);
+        expect(await pass()).toMatchObject({ applied: 0, held: 1 });
+      }
+      expect((await resulted())?.status).toBe('scheduled');
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'is API-Football alone while the second source has not caught up, cannot be read or is paused',
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      serveApiFootball('FT', { home: 2, away: 1 });
+
+      // Still live there: no dissent; the 10-minute wait of API-Football alone.
+      api.setMatches(afterwards({ status: 'live', score: { home: 1, away: 1 } }));
+      expect(await pass()).toMatchObject({ confirming: 1, held: 0 });
+      h.advance(6 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 0, held: 0 });
+
+      // Its document fails: the pass does not fail, and what was last read (live) still counts.
+      api.failWith(matchPath, 500);
+      h.advance(5 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1, held: 0 });
+      expect(await resulted()).toEqual({ status: 'finished', score_home: 2, score_away: 1 });
+      expect((await auditOf())[0]).toMatchObject({ mrx: 'silent' });
+    },
+    TEST_TIMEOUT,
+  );
+
+  for (const status of [500, 403]) {
+    it(
+      `is API-Football alone, as before, when the second source answers HTTP ${status}`,
+      async () => {
+        const { api, pass } = await afterTheWhistle();
+        serveApiFootball('FT', { home: 2, away: 1 });
+        api.setMatches(afterwards({ status: 'ended', score: { home: 1, away: 1 } }));
+        api.failWith(matchPath, status);
+        expect(await pass()).toMatchObject({ confirming: 1, held: 0 });
+        h.advance(11 * MINUTE);
+        expect(await pass()).toMatchObject({ applied: 1, held: 0 });
+        expect(await resulted()).toEqual({ status: 'finished', score_home: 2, score_away: 1 });
+        expect((await auditOf())[0]).toMatchObject({ mrx: 'absent' });
+      },
+      TEST_TIMEOUT,
+    );
+  }
+
+  it(
+    'does not compare its score after extra time or penalties (it may include them)',
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      serveApiFootball('AET', { home: 1, away: 1 });
+      api.setMatches(afterwards({ status: 'ended', score: { home: 3, away: 2 } }));
+      expect(await pass()).toMatchObject({ confirming: 1, held: 0 });
+      h.advance(11 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1, held: 0 });
+      // The 90-minute score, from API-Football; nothing from the second source.
+      expect(await resulted()).toEqual({ status: 'finished', score_home: 1, score_away: 1 });
+      expect((await auditOf())[0]).toMatchObject({ mrx: 'not compared' });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "never settles on its own, and is not called while the switch is off or for another board's id",
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      // API-Football has nothing about the match; Hulusport says it ended 2-1: still a person.
+      h.serve(
+        apiFootballFixturesUrl(KICKOFF.toISOString().slice(0, 10)),
+        JSON.stringify({ errors: [], response: [] }),
+      );
+      api.setMatches(afterwards({ status: 'ended', score: { home: 2, away: 1 } }));
+      h.advance(60 * MINUTE);
+      expect(await pass()).toMatchObject({ matched: 0, applied: 0 });
+      expect(seenMatch(api)).toBe(0); // asked only once API-Football has finished the match
+      expect((await resulted())?.status).toBe('scheduled');
+
+      // The switch off: API-Football alone, and Hulusport's API is not called.
+      serveApiFootball('FT', { home: 2, away: 1 });
+      await switchTo(false);
+      expect(await pass()).toMatchObject({ confirming: 1, held: 0 });
+      h.advance(11 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1 });
+      expect(seenMatch(api)).toBe(0);
+      expect((await auditOf())[0]).toMatchObject({ mrx: 'absent' });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "does not ask about a match whose ref is a retired board's number",
+    async () => {
+      const { api, pass } = await afterTheWhistle();
+      await h.pool.query(`UPDATE events SET feed_ref = '801' WHERE feed_provider = 'hulusport'`);
+      serveApiFootball('FT', { home: 2, away: 1 });
+      api.setMatches(afterwards({ status: 'ended', score: { home: 0, away: 0 } }));
+      expect(await pass()).toMatchObject({ confirming: 1, held: 0 });
+      expect(seenMatch(api)).toBe(0);
     },
     TEST_TIMEOUT,
   );

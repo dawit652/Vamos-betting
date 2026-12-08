@@ -63,6 +63,12 @@ export {
   isLegacyHulusportKey,
 } from './hulusport';
 export type { BoardMarket, BoardMatch } from './hulusport';
+export { decideHulusportResult, HULUSPORT_AGREE_CONFIRM_MS } from './hulusport-result';
+export type {
+  HulusportOpinion,
+  HulusportResultDecision,
+  HulusportSighting,
+} from './hulusport-result';
 export {
   MRZ_MATCHES_PATH,
   mrzResultsPath,

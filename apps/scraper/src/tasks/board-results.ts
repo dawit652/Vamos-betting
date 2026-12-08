@@ -18,6 +18,7 @@ import {
   apiFootballFixturesByIdsUrl,
   apiFootballFixturesUrl,
   DAY_MS,
+  decideHulusportResult,
   decideNarobetResult,
   MARKET_CLOSE_LEAD_MS,
   matchApiFootballFixture,
@@ -34,6 +35,8 @@ import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import { publishAfterCommit } from '../lib/publish';
 import { auditScraper } from '../pipeline/common';
+import { hulusportReadWanted, sharedHuluClient } from './hulusport';
+import { createHulusportResultsReader, type HulusportResultsReader } from './hulusport-results';
 
 /**
  * Automatic results for the Hulusport-only matches (owner's decision of 14 Nov 2026, docs/plans/
@@ -73,6 +76,11 @@ export const BOARD_RESULT_CONFIRM_MS = SINGLE_SOURCE_CONFIRM_MS;
 export interface BoardResultsPassOptions {
   /** Only matches that kicked off at most this long ago (the 2-minute pass: the result window). */
   readonly maxAgeMs?: number;
+  /**
+   * Hulusport's API as a second source for Hulusport-only matches (docs/scraper.md R14): asked only
+   * about the matches API-Football has finished. Without it, API-Football decides alone.
+   */
+  readonly huluResults?: HulusportResultsReader;
 }
 /** Kickoff days asked per pass (each is one request). */
 const MAX_DAYS_PER_PASS = 4;
@@ -84,6 +92,8 @@ export interface BoardResultsSummary {
   /** A finished score seen, waiting to stand for BOARD_RESULT_CONFIRM_MS. */
   confirming: number;
   applied: number;
+  /** Left to a person: Hulusport's API gave another score, or says the match was cancelled. */
+  held: number;
   /** Requests that did not give fixtures (key missing or refused, limit, network). */
   failedRequests: number;
 }
@@ -100,6 +110,7 @@ export async function runBoardResults(
     matched: 0,
     confirming: 0,
     applied: 0,
+    held: 0,
     failedRequests: 0,
   };
   const pending = await boardEventsWithoutResult(ctx.db, {
@@ -147,6 +158,7 @@ export async function runBoardResults(
     fixturesByDay.set(day, parsed.fixtures);
   }
 
+  const finished: Array<{ event: (typeof pending)[number]; fixture: ApiFootballFixture }> = [];
   for (const event of pending) {
     const fixtures = fixturesByDay.get(dayOf(event.kickoff));
     if (fixtures === undefined) continue;
@@ -159,7 +171,48 @@ export async function runBoardResults(
     ) {
       continue;
     }
-    const done = await settleBoardResult(ctx, event.eventId, fixture, now, {});
+    finished.push({ event, fixture });
+  }
+
+  // Hulusport's API as a second source: asked only about what API-Football has finished. A failed
+  // read gives no opinion (API-Football alone, as before), never a failed pass.
+  let opinions: Awaited<ReturnType<HulusportResultsReader>> = new Map();
+  if (options.huluResults !== undefined && finished.length > 0) {
+    try {
+      opinions = await options.huluResults(
+        finished.map((f) => ({
+          eventId: f.event.eventId,
+          feedRef: f.event.feedRef,
+          kickoff: f.event.kickoff,
+        })),
+      );
+    } catch (error) {
+      ctx.logger.warn({ err: error }, 'hulusport results: no second opinion this pass');
+    }
+  }
+  for (const { event, fixture } of finished) {
+    const decision = decideHulusportResult({
+      fixture,
+      hulusport: opinions.get(event.eventId) ?? null,
+      now,
+    });
+    if (decision.kind === 'wait') continue;
+    if (decision.kind === 'disagrees') {
+      summary.held += 1;
+      ctx.logger.warn(
+        { eventId: event.eventId, fixtureId: fixture.id, mrx: decision.hulusport },
+        'hulusport result left to a person: the second source differs',
+      );
+      continue;
+    }
+    const done = await settleBoardResult(
+      ctx,
+      event.eventId,
+      fixture,
+      now,
+      { mrx: decision.opinion },
+      decision.confirmMs,
+    );
     if (done === 'confirming') summary.confirming += 1;
     if (done === 'applied') summary.applied += 1;
   }
@@ -178,6 +231,7 @@ async function settleBoardResult(
   fixture: ApiFootballFixture,
   now: Date,
   audit: Record<string, unknown>,
+  confirmMs: number = BOARD_RESULT_CONFIRM_MS,
 ): Promise<'confirming' | 'applied' | 'refused'> {
   const score = fixture.fullTime!;
   const half = fixture.halfTime;
@@ -193,7 +247,7 @@ async function settleBoardResult(
         htAway: half?.away ?? null,
         seenAt: now,
       });
-      if (now.getTime() - seen.firstSeenAt.getTime() < BOARD_RESULT_CONFIRM_MS) return null;
+      if (now.getTime() - seen.firstSeenAt.getTime() < confirmMs) return null;
       const result = await resultEvent(tx, eventId, {
         status: 'finished',
         score: {
@@ -431,6 +485,13 @@ export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
   if ((process.env[API_FOOTBALL_SECRET] ?? '').trim() === '') return null;
   /** When the last full pass started (per process: a restart begins with one). */
   let lastFullAt: number | null = null;
+  // Hulusport's API as the second source, while SCRAPER_HULU_URL is not `off`.
+  const huluResults =
+    ctx.config.scraper.hulu.url === null
+      ? undefined
+      : createHulusportResultsReader(ctx, sharedHuluClient(ctx), {
+          wanted: () => hulusportReadWanted(ctx),
+        });
   return intervalTask({
     name: 'hulusport-results',
     intervalMs: BOARD_RESULTS_INTERVAL_MS,
@@ -439,7 +500,7 @@ export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
       const full = lastFullAt === null || nowMs - lastFullAt >= BOARD_RESULTS_FULL_PASS_MS;
       if (full) lastFullAt = nowMs;
       const pass: BoardResultsPassOptions = full ? {} : { maxAgeMs: RESULTS_WINDOW_END_MS };
-      const hulusport = await runBoardResults(ctx, pass);
+      const hulusport = await runBoardResults(ctx, { ...pass, huluResults });
       const narobet = await runNarobetResults(ctx, undefined, pass);
       // API-Football's health (service-health task, G7): failed requests, or a pass that asked.
       const failed = hulusport.failedRequests + narobet.failedRequests;

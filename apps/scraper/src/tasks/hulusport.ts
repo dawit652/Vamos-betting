@@ -406,6 +406,21 @@ export function createHuluClient(
   });
 }
 
+const sharedClients = new WeakMap<ScraperContext, hulu.HuluClient>();
+
+/**
+ * The one client of a scraper process, for the odds reader and the results task: they share its
+ * pace (a request a second) and its circuit breaker, so a refusal stops both.
+ */
+export function sharedHuluClient(ctx: ScraperContext): hulu.HuluClient {
+  let client = sharedClients.get(ctx);
+  if (client === undefined) {
+    client = createHuluClient(ctx);
+    sharedClients.set(ctx, client);
+  }
+  return client;
+}
+
 /**
  * The interval task, or null when SCRAPER_HULU_URL is `off`. While `hulusport_pricing` is off it
  * calls nothing; it only closes the stale prices of Hulusport-only matches.
@@ -413,7 +428,7 @@ export function createHuluClient(
 export function hulusportTask(ctx: ScraperContext): IntervalTask | null {
   const { url, matchesPerMinute } = ctx.config.scraper.hulu;
   if (url === null) return null;
-  const client = createHuluClient(ctx);
+  const client = sharedHuluClient(ctx);
   const state = newHulusportReaderState();
   const matchBudget = Math.round((matchesPerMinute * HULUSPORT_INTERVAL_MS) / MINUTE_MS);
   return intervalTask({

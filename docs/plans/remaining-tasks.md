@@ -1,5 +1,16 @@
 # Remaining tasks (read this first; updated 8 Dec 2026)
 
+**8 Dec, later (mr-hulu as a second result source; pushed, NOT deployed, no migration).** Owner: "add
+mr-hulu as a second result source". For Hulusport-only matches API-Football still gives the scores;
+Hulusport's API now confirms them (same 90-minute score: 5-minute wait instead of 10) or holds them
+for a person (another score, cancelled, postponed); never alone; asked only after API-Football has
+finished the match, only while the mr-x switch is on. Rule `docs/scraper.md` R14; tests: 9 unit
+(`hulusport-result.test.ts`) and 9 integration (`hulusport-board.test.ts`). **Not done, owner to
+choose:** (1) the same second opinion for matches in leagues we list (a new source in the R2 vote:
+needs a migration for the source row, larger); (2) letting Hulusport's score settle a Hulusport-only
+match alone when API-Football does not have it (today: a person, or cancelled after 3 days if
+nobody bet).
+
 **Newest, 8 Dec (mr-hulu replaces mr-x; pushed as `1c78023` + a docs commit, NOT deployed; handed
 to the second account).** Owner: "remove mr-x api and integrate mr-hulu in place of it ... compatible
 with the Nahubet display league and competitions which Narobet don't have" and "mr-hulu needs to

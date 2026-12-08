@@ -612,6 +612,26 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   basis or no score at all leaves the match without a result, and a person may still enter one in
   Trading. Scraped events take no bet after their start, so "nobody bet" is final once the match
   kicked off. `cancellation_proposed` (R7) and `result_correction` (R8) still ask.
+- **R14 Hulusport's API as a second source for Hulusport-only matches** (owner, 8 Dec 2026: "add
+  mr-hulu as a second result source"). The results of a Hulusport-only match (feed provider
+  `hulusport`, ref `e<match id>`) still come from API-Football (R6a: its 90-minute and half-time
+  scores). Once API-Football has a final score, Hulusport's API is asked about the same match (its
+  own document: status and score) while the back office switch `hulusport_pricing` is on, and
+  `decideHulusportResult` weighs it:
+  - the same score, and API-Football's match ended in 90 minutes (FT): the wait is 5 minutes instead
+    of 10, once Hulusport's score has stood 5 minutes too (one source is never quicker than two);
+  - another score, or `cancelled` or `postponed`: nothing is applied, a person decides (R3, R7); the
+    pass counts it as `held` and logs a warning. If Hulusport corrects itself, the match goes on;
+  - after extra time or penalties (AET, PEN) its score may include them, so it is not compared;
+  - not finished there (live, not started), not found, not read (HTTP error, 403, circuit open), the
+    switch off, or `SCRAPER_HULU_URL=off`: API-Football alone after 10 minutes, as before;
+  - a lone Hulusport score never settles anything (R6: a lone other upstream is for a person), and
+    Hulusport is not asked about a match API-Football has not finished. A retired board's plain
+    number ref is not asked either.
+    The scores applied are always API-Football's; the audit entry `scrape.board.result_applied` adds
+    `mrx`: `agrees`, `silent`, `not compared` or `absent`. Matches in leagues we list are not affected:
+    their results stay with R2 to R6a. Code: `decideHulusportResult` (packages/scraper),
+    `createHulusportResultsReader` and `runBoardResults` (apps/scraper).
 
 #### Trust and the result ladder in shadow
 
