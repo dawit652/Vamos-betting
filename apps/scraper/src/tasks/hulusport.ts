@@ -28,6 +28,7 @@ import {
   type BoardEventsSummary,
 } from '../pipeline/board-events';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
+import { recordHulusportFixtures, type HulusportLinkedMatch } from './hulusport-fixtures';
 
 /**
  * Reads Hulusport's board from its public sport API with the vendored mr-hulu client
@@ -278,6 +279,7 @@ export async function readHulusportBoard(
   const index = await aliasIndexCache(ctx).get('football');
   const rows: BoardOddsInput[] = [];
   const entries: BoardEntry[] = [];
+  const linkedMatches: HulusportLinkedMatch[] = [];
   for (const m of upcoming) {
     const read = state.reads.get(m.id);
     // The names, kickoff and league from whichever is newer; the markets from the match's read.
@@ -318,7 +320,18 @@ export async function readHulusportBoard(
     } else {
       summary.unresolved += 1;
     }
-    if (eventId !== null) summary.linked += 1;
+    if (eventId !== null) {
+      summary.linked += 1;
+      linkedMatches.push({
+        matchId: m.id,
+        eventId,
+        homeRaw: match.home,
+        awayRaw: match.away,
+        homeTeamId: ids.homeTeamId!,
+        awayTeamId: ids.awayTeamId!,
+        kickoff: match.kickoff,
+      });
+    }
     const sameTeam = ids.homeTeamId !== null && ids.homeTeamId === ids.awayTeamId;
     // The league as one of our competitions: by its full name, else by its plain name.
     const plain = resolveCompetition(index, {
@@ -353,6 +366,16 @@ export async function readHulusportBoard(
   }
   await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
   summary.boardEvents = await syncBoardEvents(ctx, entries, now);
+  // mr-hulu as a match source (R15): the linked matches, once per fresh list; never fails the read.
+  if (list.at >= startMs) {
+    try {
+      const fixtures = await recordHulusportFixtures(ctx, linkedMatches, now);
+      if (fixtures.skipped === null)
+        ctx.logger.info({ ...fixtures }, 'hulusport fixtures recorded');
+    } catch (err) {
+      ctx.logger.error({ err }, 'could not record the hulusport fixtures');
+    }
+  }
   // Categories made before they carried a country code get their flag; never fails the read.
   try {
     const filled = await fillBoardCategoryCountries(ctx.db);

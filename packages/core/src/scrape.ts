@@ -16,8 +16,21 @@ export const SCRAPE_ADAPTERS = [
   'therundown',
   'theoddsapi',
   'apifootball',
+  // Written by the Hulusport reader (apps/scraper/src/tasks/hulusport-fixtures.ts), never fetched.
+  'hulu',
 ] as const;
 export type ScrapeAdapterName = (typeof SCRAPE_ADAPTERS)[number];
+
+/**
+ * Adapters whose sources are filled by a task of their own instead of being fetched by the
+ * scheduler (owner, 8 Dec 2026: mr-hulu as a match source; docs/scraper.md R15). The scheduler
+ * never runs them and a manual run does nothing.
+ */
+export const SCRAPE_PUSHED_ADAPTERS: readonly ScrapeAdapterName[] = ['hulu'];
+
+export function isPushedAdapter(adapter: string): boolean {
+  return (SCRAPE_PUSHED_ADAPTERS as readonly string[]).includes(adapter);
+}
 
 /**
  * Where a competition's prices come from (scrape_competition_policy.pricing_source, rule O5):

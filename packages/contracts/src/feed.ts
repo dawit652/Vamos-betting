@@ -69,6 +69,8 @@ export const FEED_ADAPTERS = [
   'therundown',
   'theoddsapi',
   'apifootball',
+  // mr-hulu, written by the Hulusport reader (docs/scraper.md R15), never fetched.
+  'hulu',
 ] as const;
 export const FEED_DATA_CLASSES = ['fixtures', 'results'] as const;
 export const FEED_FIXTURE_STATUSES = ['scheduled', 'postponed', 'cancelled'] as const;

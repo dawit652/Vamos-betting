@@ -57,6 +57,9 @@ export function createAdapter(row: SourceRow): CreateAdapterResult {
         return build(TheOddsApiConfigSchema, row, 'licensed_api', createTheOddsApiAdapter);
       case 'apifootball':
         return build(ApiFootballConfigSchema, row, 'licensed_api', createApiFootballAdapter);
+      case 'hulu':
+        // Filled by the Hulusport reader (core SCRAPE_PUSHED_ADAPTERS); there is nothing to fetch.
+        return { ok: false, errors: ['adapter: hulu sources are written by the Hulusport reader'] };
       default:
         return { ok: false, errors: [`adapter: unknown adapter "${String(row.adapter)}"`] };
     }

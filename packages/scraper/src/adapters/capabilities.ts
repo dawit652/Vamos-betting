@@ -180,6 +180,13 @@ export function sourceCapabilities(
         },
       };
     }
+    case 'hulu':
+      // mr-hulu (written by the Hulusport reader, docs/scraper.md R15): kickoffs and teams of the
+      // matches it links to our own events, in whichever of our competitions they are; no score.
+      return {
+        ok: true,
+        capabilities: { ...NONE, competitionPerRecord: true, fixtures: true },
+      };
     default:
       return { ok: false, errors: [`adapter: unknown adapter "${String(row.adapter)}"`] };
   }

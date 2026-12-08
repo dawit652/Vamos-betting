@@ -1,3 +1,4 @@
+import { isPushedAdapter } from '@vamos/core';
 import {
   isDue,
   backoffAfterFailures,
@@ -217,7 +218,10 @@ export async function runDueSources(
 ): Promise<SchedulerSummary> {
   const now = ctx.clock();
   const random = options.random ?? (() => Math.random() * 0.1);
-  const sources = (await listSources(ctx.db)).filter((source) => source.enabled);
+  // A pushed source (mr-hulu) is written by its own task, never fetched here.
+  const sources = (await listSources(ctx.db)).filter(
+    (source) => source.enabled && !isPushedAdapter(source.adapter),
+  );
   const summary: SchedulerSummary = { due: 0, ran: 0, locked: 0 };
   if (sources.length === 0) return summary;
 

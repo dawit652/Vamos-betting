@@ -1,5 +1,19 @@
 # Remaining tasks (read this first; updated 8 Dec 2026)
 
+**8 Dec, latest (mr-hulu as a match source, R15; second account, pushed, NOT deployed; migration
+0092, next free 0093).** The other session's unpushed start was rebuilt from the branch. The
+Hulusport reader writes the kickoff and teams of every match it links to one of our events as a
+fixture observation of source `hulusport` (adapter `hulu`, never fetched by the scheduler), so the
+fixture and kickoff rules count Hulusport as a second, independent upstream next to API-Football:
+the same kickoff confirms it, another one opens `kickoff_change` (`sources_disagree`) for a person
+and moves nothing. It never creates fixtures, leagues or teams, opens no unknown name item and
+reports no score. Rule `docs/scraper.md` R15; tests `apps/scraper/test/hulusport-fixtures.test.ts`.
+**Owner after the deploy:** Back office → Feed → Enable "mr-x: kickoffs and teams of our matches"
+(it comes switched off; the mr-x switch must be on too); then look at the review queue: a few
+`kickoff_change` items are expected (real reschedules); many would mean Hulusport's times are off:
+press Disable. **Still the owner's choice:** (1) Hulusport's vote on results in our leagues; (2)
+Hulusport alone for matches API-Football does not have.
+
 **8 Dec, later (mr-hulu as a second result source; pushed, NOT deployed, no migration).** Owner: "add
 mr-hulu as a second result source". For Hulusport-only matches API-Football still gives the scores;
 Hulusport's API now confirms them (same 90-minute score: 5-minute wait instead of 10) or holds them

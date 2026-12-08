@@ -25,7 +25,7 @@ import {
   type ScrapeRunTrigger,
   type ScrapeSource,
 } from '@vamos/db';
-import type { ScrapeRunStatus } from '@vamos/core';
+import { isPushedAdapter, type ScrapeRunStatus } from '@vamos/core';
 import { createHash } from 'node:crypto';
 import {
   buildAliasIndex,
@@ -409,6 +409,10 @@ export async function runSource(
   source: ScrapeSource,
   options: { trigger: ScrapeRunTrigger },
 ): Promise<RunSourceResult> {
+  // A pushed source (mr-hulu) has nothing to fetch: its own task writes it.
+  if (isPushedAdapter(source.adapter)) {
+    return { status: 'locked', runId: null, requests: 0, fixtures: 0, results: 0 };
+  }
   const lock = await tryLock(ctx.redis, sourceLockKey(source.id), SOURCE_LOCK_TTL_MS);
   if (lock === null) {
     ctx.logger.debug({ sourceId: source.id }, 'source is locked by another run; skipping');

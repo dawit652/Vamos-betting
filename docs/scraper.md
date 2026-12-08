@@ -633,6 +633,21 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     their results stay with R2 to R6a. Code: `decideHulusportResult` (packages/scraper),
     `createHulusportResultsReader` and `runBoardResults` (apps/scraper).
 
+- **R15 mr-hulu as a match source for our own leagues** (owner, 8 Dec 2026: mr-hulu compared with
+  the other sources on matches, kickoffs and teams). The Hulusport reader links each listed match
+  to the one event of ours with the same two teams, in the same order, and a kickoff within six
+  hours (as for its prices). Each such link is written as a fixture observation of source
+  `hulusport` (adapter `hulu`, upstream `hulusport`; `apps/scraper/src/tasks/hulusport-fixtures.ts`),
+  once per fresh match list (every 5 minutes), in a run of its own that the Feed page shows. The
+  fixture and kickoff rules then count Hulusport as an independent upstream next to API-Football:
+  the same kickoff is a second confirmation; another kickoff is dissent, which moves nothing and
+  opens `kickoff_change` (reason `sources_disagree`) for a person, as any two disagreeing sources
+  do. What it never does: create a fixture, a league or a team (only matches already linked to our
+  events are written, with the event's competition and teams), open an unknown name item, report a
+  score (results stay with R1 to R14), or be fetched by the scheduler (a pushed source: a manual run
+  does nothing). The reader makes the source row on its first run, switched off (migration 0092 only adds
+  the adapter): a person presses Enable in Back office → Feed; the reader itself runs only while the mr-x switch (`hulusport_pricing`) is on.
+
 #### Trust and the result ladder in shadow
 
 Plan 4.4 of `docs/plans/hulusport-parity-plan.md` lets a result settle on fewer than two agreeing
