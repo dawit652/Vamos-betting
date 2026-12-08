@@ -52,6 +52,49 @@ export type {
   OwnGoalRule,
   ParsedEvents,
 } from './apifootball';
+export {
+  HULUSPORT_SOURCE_ID,
+  handicapSignsAgree,
+  hulusportBoardMatch,
+  hulusportLeagueKey,
+  hulusportLeagueName,
+  hulusportMarkets,
+  hulusportRef,
+  isLegacyHulusportKey,
+} from './hulusport';
+export type { BoardMarket, BoardMatch } from './hulusport';
+export { decideHulusportResult, HULUSPORT_AGREE_CONFIRM_MS } from './hulusport-result';
+export type {
+  HulusportOpinion,
+  HulusportResultDecision,
+  HulusportSighting,
+} from './hulusport-result';
+export {
+  MRZ_MATCHES_PATH,
+  mrzResultsPath,
+  NAROBET_BOARD,
+  parseMrzMatches,
+  parseMrzResults,
+} from './narobet';
+export type { MrzMatchList, NarobetMatch } from './narobet';
+export {
+  API_FOOTBALL_FINISHED,
+  API_FOOTBALL_HOST,
+  API_FOOTBALL_KEY_HEADER,
+  API_FOOTBALL_MAX_IDS,
+  API_FOOTBALL_SECRET,
+  apiFootballFixturesByIdsUrl,
+  apiFootballFixturesUrl,
+  decideNarobetResult,
+  LATE_KICKOFF_TOLERANCE_MS,
+  matchApiFootballFixture,
+  parseApiFootballFixtures,
+  RESULT_MATCH_KICKOFF_MS,
+  sameTeamName,
+} from './apifootball-results';
+export type { ApiFootballFixture, MrzResult, NarobetResultDecision } from './apifootball-results';
+export { API_FOOTBALL_STATUS_URL, parseApiFootballSubscription } from './apifootball-status';
+export type { ApiFootballSubscription } from './apifootball-status';
 export { americanToMilli, decimalToMilli, exactDecimal, priceToMilli } from './odds-price';
 export type { PriceFormat, PriceProblem, PriceResult } from './odds-price';
 export * from './capabilities';

@@ -19,7 +19,7 @@ competition back to `model` (step 5).
 | `budget_exhausted` | Under 1% left: nothing is read until the 1st (UTC)                                                                                                                          | credits are back on the 1st  |
 | `unauthorized`     | The API answered 401: a wrong or deactivated key, or no credits left at all                                                                                                 | a read with the key succeeds |
 | `unexpected_cost`  | A request cost more than the 2 credits expected (a book list over 10, or a changed API default)                                                                             | never: a person dismisses it |
-| `market_stale`     | A market-priced match within 24 h of kickoff kept prices the market no longer backs                                                                                         | fresh prices price it again  |
+| `market_stale`     | Since 4 Dec 2026 (G6) no item: a warning log line `alarm: market_stale`; an older item closes on the next pass                                                              | (closes by itself)           |
 
 The first four reasons also text the owner's phone when `OWNER_ALERT_PHONES` is set (once when the item
 opens, and again if `budget_low` becomes `budget_exhausted`); the text says what the guard already did, for
@@ -56,14 +56,14 @@ watch the next runs. If it keeps happening, disable the source until the config 
 
 Nothing is read until the 1st (UTC). Decide with the owner:
 
-- wait for the 1st (market-priced matches keep their last prices, and `market_stale` items will open near
-  kickoff), or
+- wait for the 1st (market-priced matches keep their last prices; the scraper logs `market_stale` warnings
+  near kickoff), or
 - move to a bigger plan on the account page (the 100K plan is about 59 USD), then disable and re-enable one source
   so the guard reads the new quota at once.
 
 ## 5. `market_stale`
 
-The match keeps its last prices because the market cannot back new ones (stale data, fewer than two books, no
+Since 4 Dec 2026 (G6) this is a warning in the scraper's log, not a review item. The match keeps its last prices because the market cannot back new ones (stale data, fewer than two books, no
 over/under line, or a fit too poor to trust). If the credits are fine and the league source is healthy, it usually
 clears at the next read. Within 3 hours of kickoff the scraper suspends the match's markets by itself when no
 bookmaker price is younger than 30 minutes (rule A2), and re-opens them when fresh prices arrive; a trader can

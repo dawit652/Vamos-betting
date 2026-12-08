@@ -10,8 +10,8 @@ export const DAY_MS = 24 * HOUR_MS;
 
 // --- Fixtures ---------------------------------------------------------------
 
-/** Fixtures further ahead than this are not created. */
-export const FIXTURE_HORIZON_MS = 14 * DAY_MS;
+/** Fixtures further ahead than this are not created (owner, 23 Nov 2026: 30 days, was 14). */
+export const FIXTURE_HORIZON_MS = 30 * DAY_MS;
 /** A fixture must start at least this far ahead to be created or moved to. */
 export const MIN_LEAD_MS = 10 * MINUTE_MS;
 /** Kickoffs closer than this are the same time. */
@@ -22,21 +22,80 @@ export const CLUSTER_WINDOW_MS = 36 * HOUR_MS;
 export const MATCH_WINDOW_MS = 45 * DAY_MS;
 /** A single source may postpone a kickoff by at most this much, and only later, with no bets. */
 export const SMALL_SHIFT_MS = 2 * HOUR_MS;
+/**
+ * F4e (fix 4 Dec 2026): a start at exactly 00:00 UTC is a date given without a time; with no bets
+ * and betting closed it takes the earliest time its sources give, within this distance of it.
+ */
+export const DATE_ONLY_SHIFT_MAX_MS = 3 * DAY_MS;
 /** An event no source has listed for this long is flagged (never cancelled). */
 export const MISSING_AFTER_MS = 48 * HOUR_MS;
+/**
+ * F5 looks only at matches still to come within this (owner, 3 Dec 2026): a past match leaves a
+ * by-date source's window by design (its result, and R12 when there is none, take over), and a
+ * match further away is not yet in every source's window (API-Football reads 10 days ahead).
+ */
+export const MISSING_HORIZON_MS = 7 * DAY_MS;
 
 // --- Results ----------------------------------------------------------------
 
 /** No football result is accepted before kickoff plus this. */
 export const MIN_MATCH_DURATION_MS = 105 * MINUTE_MS;
+/**
+ * Rule R1b (G5, 4 Dec 2026): the furthest the kickoff every result source agrees on may lie from
+ * the event's start and still settle the event (`resultKickoffMove`).
+ */
+export const RESULT_KICKOFF_SHIFT_MAX_MS = 48 * HOUR_MS;
 /** Independent upstreams that must agree before a result can be applied. A floor, not a setting. */
 export const MIN_INDEPENDENT_SOURCES = 2;
-/** How long an agreed result must stay unchanged before it is applied (config can raise it). */
-export const DEFAULT_RESULT_CONFIRM_MS = 15 * MINUTE_MS;
+/**
+ * How long an agreed result must stay unchanged before it is applied (config can raise it). Owner's
+ * decision of 2 Dec 2026: 5 minutes (it was 15) when two independent sources agree.
+ */
+export const DEFAULT_RESULT_CONFIRM_MS = 5 * MINUTE_MS;
 /** The configured wait can never be shorter than this. */
 export const MIN_RESULT_CONFIRM_MS = 5 * MINUTE_MS;
-/** A lone final score older than this (after the earliest possible end) goes to a person. */
-export const UNVERIFIED_AFTER_MS = 6 * HOUR_MS;
+/**
+ * A lone final score older than this (after the earliest possible end) goes to a person (R6).
+ * Owner, 3 Dec 2026 ("settlement should not take more than 20 minutes"): 45 minutes (it was 6
+ * hours), so a score that no source may settle alone reaches a person while the match is fresh.
+ */
+export const UNVERIFIED_AFTER_MS = 45 * MINUTE_MS;
+/**
+ * R12: a match of an enabled competition still without a score this long after kickoff needs a
+ * person (owner, 3 Dec 2026; it was kickoff + 105 min + 6 h). Three hours leave room for extra
+ * time and penalties.
+ */
+export const OVERDUE_AFTER_KICKOFF_MS = 3 * HOUR_MS;
+/**
+ * R6a (owner's decision, 2 Dec 2026: "auto after 20 min"): a final score that only an upstream of
+ * SINGLE_SOURCE_RESULT_UPSTREAMS reports is applied without a person once every observation of the
+ * match has stood this long (or the R4 wait, if that is longer), with nothing against it. Owner, 3
+ * Dec 2026: "settlement should not take more than 20 minutes" from the final whistle, so 10
+ * minutes: with the 2-minute result polling (RESULTS_HOT_INTERVAL_MS) a match settles in about 15.
+ */
+export const SINGLE_SOURCE_CONFIRM_MS = 10 * MINUTE_MS;
+/** The upstreams that may decide a result alone (R6a), normalised (upstreamKey): API-Football. */
+export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set(['api-sports']);
+/**
+ * R5a (owner, 3 Dec 2026): upstreams that read the basis of each match, not one setting for every
+ * match: API-Football (status FT, or AET / PEN with score.fulltime: apifootball.ts) and
+ * football-data.org (score.duration). In a competition with "Extra time" on, finished scores from
+ * these alone may still be applied without a person (normalised, upstreamKey).
+ */
+export const PER_MATCH_BASIS_UPSTREAMS: ReadonlySet<string> = new Set([
+  'api-sports',
+  'football-data.org',
+]);
+
+/**
+ * Status values that give a match's date without its time (fix 4 Dec 2026), per upstream
+ * (normalised, upstreamKey), for a generic-json source whose config names none
+ * (`fields.status.timeUnknown`): football-data.org's `SCHEDULED` (`TIMED` once the time is fixed)
+ * lists the day at 00:00 UTC. Such a record is skipped: it is no kickoff.
+ */
+export const TIME_UNKNOWN_STATUSES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['football-data.org', ['SCHEDULED']],
+]);
 
 // --- Source health ----------------------------------------------------------
 
@@ -47,6 +106,12 @@ export const SHAPE_MIN_BASELINE_RUNS = 3;
 /** Accepted records below this share of the baseline mark a page as broken. */
 export const SHAPE_MIN_RATIO = 0.5;
 /**
+ * F3: the run issue of a source that left pages unread (its pages called for more requests than
+ * a run may make): matches on them get nothing. The run opens `source_broken` (reason
+ * `pages_missing`) and texts the owner once; the next run that reads every page closes it.
+ */
+export const PAGES_MISSING_ISSUE = 'pages_missing';
+/**
  * S5: a source that keeps answering but has shown nothing new since a match it lists ended, this
  * long after that match's earliest possible end, is "stale" (frozen or lagging) and a person is told.
  */
@@ -54,12 +119,29 @@ export const SOURCE_STALE_AFTER_MS = 48 * HOUR_MS;
 
 // --- Kickoff safety (docs/scraper.md 6.1a, docs/scraper-plan/kickoff-safety.md) -----------
 
-/** C2: a single fresh source can confirm a kickoff only this close to it (0 wrong opens at 72 h and 96 h). */
-export const KICKOFF_CONFIRM_LEAD_MS = 72 * HOUR_MS;
+/**
+ * C2: a single fresh source can confirm a kickoff only this close to it. Owner's decision of 22 Nov
+ * 2026: odds of matches more than 72 hours away are no longer locked, so the window covers every
+ * match we list (it was 72 h: 0 wrong opens measured at 72 h and 96 h). C2's other conditions stay:
+ * no source disagrees, the source is fresh, and its kickoff held for KICKOFF_STABLE_MS.
+ */
+export const KICKOFF_CONFIRM_LEAD_MS = 30 * DAY_MS;
 /** C2: the confirming statement must have held its value this long (insurance against a source mid-edit). */
 export const KICKOFF_STABLE_MS = 24 * HOUR_MS;
 /** A statement about an event has a kickoff at most this far from the event's start (largest measured early move 4.9 days). */
 export const KICKOFF_EVIDENCE_WINDOW_MS = 7 * DAY_MS;
+/**
+ * H1 (owner, 5 Dec 2026): a fresh scheduled statement at most this much later than the start
+ * supports it (K2's C1 and C2, F4d's keep). Betting closes at the start, before every such source's
+ * kickoff, so it cannot run past the real one (D3). Typically a TV move the static openfootball
+ * file, which gave our start, does not know.
+ */
+export const LATER_SUPPORT_MAX_MS = 2 * DAY_MS;
+/**
+ * H3 (owner, 5 Dec 2026): a scheduled event whose start passed without it starting takes the time
+ * its sources agree on when that time is at most this far ahead (F4p).
+ */
+export const PAST_START_MOVE_MAX_MS = 7 * DAY_MS;
 
 // --- Odds -------------------------------------------------------------------
 
@@ -87,6 +169,48 @@ export const MARKET_ODDS_MAX_AGE_MS = 3 * HOUR_MS;
 export const MARKET_CLOSE_LEAD_MS = 5 * MINUTE_MS;
 /** A price row is linked to the event of the same competition and teams that starts within this of its kickoff. */
 export const MARKET_ODDS_LINK_WINDOW_MS = 6 * HOUR_MS;
+/**
+ * A competitor board's prices (Hulusport via mr-x, docs/plans/hulusport-feed.md) confirmed upstream
+ * or read by us longer ago than this are not used: the event goes back to our own prices. mr-x
+ * reads each match about every 7 minutes.
+ */
+export const BOARD_PRICES_MAX_AGE_MS = 30 * MINUTE_MS;
+
+/**
+ * How old Narobet's prices (mr-z, docs/plans/narobet-feed.md) may be for the pricing step, by the
+ * time left to the kickoff: mr-z re-reads a match's markets every 10 minutes in its last 3 hours,
+ * every 30 minutes in its last 24 hours and every 6 hours before that; each limit leaves slack for
+ * one late read. Older prices are not used: the event goes back to our own prices.
+ */
+export const NAROBET_FRESHNESS_STEPS: ReadonlyArray<{ aheadMs: number; maxAgeMs: number }> = [
+  { aheadMs: 3 * 60 * MINUTE_MS, maxAgeMs: 20 * MINUTE_MS },
+  { aheadMs: 24 * 60 * MINUTE_MS, maxAgeMs: 45 * MINUTE_MS },
+];
+/** Beyond the last of NAROBET_FRESHNESS_STEPS. */
+export const NAROBET_PRICES_MAX_AGE_FAR_MS = 7 * 60 * MINUTE_MS;
+
+export function narobetPricesMaxAgeMs(kickoff: Date, now: Date): number {
+  const ahead = kickoff.getTime() - now.getTime();
+  for (const step of NAROBET_FRESHNESS_STEPS) {
+    if (ahead <= step.aheadMs) return step.maxAgeMs;
+  }
+  return NAROBET_PRICES_MAX_AGE_FAR_MS;
+}
+/**
+ * Narobet-only matches (docs/plans/narobet-events.md): at most this many new events per read of
+ * mr-z, so the first fill of 30 days spreads over a few hours instead of landing at once.
+ */
+export const NAROBET_EVENTS_MAX_NEW_PER_READ = 100;
+/**
+ * A Narobet-only match gets the market factory's markets (about 500 options) only this close to its
+ * kickoff; further out it has Narobet's own markets only (our server's load at 30 days ahead).
+ */
+export const NAROBET_FACTORY_WITHIN_MS = 72 * HOUR_MS;
+/**
+ * API-Football leagues never listed from Narobet, by the owner's decision D5 (21 Nov 2026): club
+ * friendlies (667, "Friendlies Clubs"). National-team (10) and women's (666) friendlies stay.
+ */
+export const NAROBET_EXCLUDED_LEAGUE_IDS: ReadonlySet<number> = new Set([667]);
 /**
  * A2: an event priced from the market that starts within MARKET_LAPSE_LEAD_MS stays bettable only
  * while the market prices it from prices listed in the last MARKET_LAPSE_MAX_AGE_MS; otherwise the

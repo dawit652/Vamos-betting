@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nahubet Back Office Manual</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one reading column, a sticky chapter bar, each chapter = short text + one diagram. */
+:root {
+  --bg: #f6f7f4;
+  --surface: #ffffff;
+  --fg: #1c2420;
+  --muted: #5d6a63;
+  --line: #d9dfd9;
+  --accent: #0b6b4f;
+  --accent-soft: #dcefe7;
+  --warn: #9a5b00;
+  --warn-soft: #fbeccd;
+  --stop: #a3261f;
+  --stop-soft: #f8dcd9;
+  --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-head: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111613; --surface: #1a211d; --fg: #e8eee9; --muted: #9fb0a6; --line: #2e3a33;
+    --accent: #4cc79b; --accent-soft: #16352a; --warn: #f0b95a; --warn-soft: #3a2b0e;
+    --stop: #f08a82; --stop-soft: #3d1b18; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111613; --surface: #1a211d; --fg: #e8eee9; --muted: #9fb0a6; --line: #2e3a33;
+  --accent: #4cc79b; --accent-soft: #16352a; --warn: #f0b95a; --warn-soft: #3a2b0e;
+  --stop: #f08a82; --stop-soft: #3d1b18; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  padding-block: 0 4rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 760px; margin: 0 auto; min-width: 0; }
+header.top { padding-block: 2.2rem 1rem; }
+h1, h2, h3 { font-family: var(--font-head); line-height: 1.2; text-wrap: balance; }
+h1 { font-size: 2rem; margin: 0 0 .4rem; }
+h2 { font-size: 1.45rem; margin: 0 0 .6rem; }
+h3 { font-size: 1.05rem; margin: 1.4rem 0 .4rem; }
+p { margin: .5rem 0; max-width: 65ch; }
+.lead { color: var(--muted); font-size: 1.05rem; }
+nav.chapters {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg);
+  border-bottom: 1px solid var(--line); padding-block: .5rem; display: flex; gap: .4rem; overflow-x: auto;
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+nav.chapters a {
+  white-space: nowrap; font-size: .85rem; text-decoration: none; color: var(--fg);
+  border: 1px solid var(--line); background: var(--surface); padding: .25rem .65rem; border-radius: 999px;
+}
+nav.chapters a:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+section.chapter { padding-block: 2rem 1rem; border-bottom: 1px solid var(--line); scroll-margin-top: 3.5rem; }
+.fig {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem;
+  margin: 1rem 0; overflow-x: auto;
+}
+.fig .cap { font-size: .8rem; color: var(--muted); margin: .6rem 0 0; }
+.fig pre.mermaid { margin: 0; text-align: center; }
+.menu-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .7rem; }
+.menu-map > div { border: 1px solid var(--line); border-radius: 8px; padding: .7rem .8rem; min-width: 0; }
+.menu-map h4 { margin: 0 0 .35rem; font-family: var(--font-head); font-size: .95rem; color: var(--accent); }
+.menu-map ul { margin: 0; padding-left: 1.1rem; font-size: .9rem; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-head); font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.table-scroll { overflow-x: auto; }
+ol.steps { padding-left: 1.2rem; }
+ol.steps li { margin: .35rem 0; }
+.note, .warn, .stop { border-radius: 8px; padding: .7rem .9rem; margin: .9rem 0; font-size: .95rem; }
+.note { background: var(--accent-soft); }
+.warn { background: var(--warn-soft); }
+.stop { background: var(--stop-soft); }
+.note b, .warn b, .stop b { font-family: var(--font-head); }
+code { font-size: .9em; background: var(--accent-soft); padding: .05rem .3rem; border-radius: 4px; }
+footer { color: var(--muted); font-size: .85rem; padding-top: 1.5rem; }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <h1>Nahubet Back Office Manual</h1>
+  <p class="lead">How to run the admin dashboard day to day: who sees what, what to check each day, and the steps for the jobs that come up most. Written in plain words, with a diagram for each job.</p>
+</header>
+
+<nav class="chapters" aria-label="Chapters">
+  <a href="#start">1 Sign in</a>
+  <a href="#map">2 Menu map</a>
+  <a href="#day">3 Daily routine</a>
+  <a href="#matches">4 Matches &amp; prices</a>
+  <a href="#withdrawals">5 Withdrawals</a>
+  <a href="#deposits">6 Missing deposits</a>
+  <a href="#players">7 Players &amp; KYC</a>
+  <a href="#shops">8 Agent shops</a>
+  <a href="#risk">9 Risk</a>
+  <a href="#rules">10 Safety rules</a>
+</nav>
+
+<section class="chapter" id="start">
+  <h2>1. Sign in and roles</h2>
+  <p>Open the back office address, then enter your email, your password and the 6-digit code from your authenticator app. The first time you sign in you must choose your own password. Every action you take is written to the Audit log with your name.</p>
+  <p>You only see the menu items your role allows. If a page is missing, your role does not include it. Ask an admin.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart LR
+  A["Email + password"] --> B["Authenticator code"]
+  B --> C{"First time?"}
+  C -- yes --> D["Choose your own password"]
+  C -- no --> E["Your menu opens"]
+  D --> E
+    </pre>
+    <p class="cap">Figure 1. Signing in.</p>
+  </div>
+  <h3>Who can do what</h3>
+  <div class="fig table-scroll">
+    <table>
+      <thead><tr><th>Role</th><th>Main job</th><th>Can change money or prices?</th></tr></thead>
+      <tbody>
+        <tr><td>Admin</td><td>Everything, including staff, settings and agents</td><td>Yes</td></tr>
+        <tr><td>Trader</td><td>Matches, prices, results, jackpots</td><td>Prices and results, not money</td></tr>
+        <tr><td>Finance</td><td>Withdrawals, payouts, SMS rail, statements</td><td>Yes (payments)</td></tr>
+        <tr><td>KYC</td><td>Identity checks of players</td><td>No</td></tr>
+        <tr><td>Support</td><td>Find players and bets, answer questions</td><td>No (view only)</td></tr>
+        <tr><td>Compliance</td><td>AML flags, reconciliation, audit, blocking players</td><td>Blocks players only</td></tr>
+        <tr><td>Cashier</td><td>A shop counter: shift, cash deposits, receipts</td><td>Cash at the counter</td></tr>
+      </tbody>
+    </table>
+    <p class="cap">Table 1. Roles. An agent's owner does not use the back office; they use the shop app.</p>
+  </div>
+</section>
+
+<section class="chapter" id="map">
+  <h2>2. The menu map</h2>
+  <p>The left menu groups into six areas. Find the job, then the page.</p>
+  <div class="fig">
+    <div class="menu-map">
+      <div><h4>Watch</h4><ul><li>Dashboard: bets, open liability, payments, players</li><li>Service health: is every part running</li><li>Audit log: who did what</li></ul></div>
+      <div><h4>Matches</h4><ul><li>Trading: find a match, change its markets</li><li>Feed: prices by source, review queue, leagues</li><li>Jackpots</li></ul></div>
+      <div><h4>Players</h4><ul><li>Players: search, status, block</li><li>KYC queue: identity checks</li><li>Bets: find any bet</li></ul></div>
+      <div><h4>Money</h4><ul><li>Withdrawals</li><li>Manual payouts</li><li>SMS rail, Money not credited, Deposit accounts</li><li>Reports, Reconciliation</li></ul></div>
+      <div><h4>Shops</h4><ul><li>Agents: shops, cashiers, devices, top-ups</li><li>Statements: weekly commission</li><li>Shop monitor, Shop alerts</li><li>Cashier desk, Cash shifts</li></ul></div>
+      <div><h4>Control</h4><ul><li>Risk: liability and big bets</li><li>AML flags</li><li>Settings, Channels</li><li>Staff, AI agent access</li></ul></div>
+    </div>
+    <p class="cap">Figure 2. Menu areas and the pages inside them.</p>
+  </div>
+</section>
+
+<section class="chapter" id="day">
+  <h2>3. Daily routine</h2>
+  <p>About 15 minutes at the start of the day and a short look in the evening. Take the steps in this order, because each one explains the next.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart TD
+  A["1 Service health: all green?"] --> B["2 Dashboard: bets, liability, payments"]
+  B --> C["3 Feed: review queue items"]
+  C --> D["4 Withdrawals + Manual payouts"]
+  D --> E["5 Money not credited"]
+  E --> F["6 KYC queue"]
+  F --> G["7 Evening: Reports + AML flags"]
+    </pre>
+    <p class="cap">Figure 3. The daily order of work.</p>
+  </div>
+  <ol class="steps">
+    <li><b>Service health.</b> Anything red or "down" needs attention before other work. A Telegram alert also comes every 15 minutes while a service is down.</li>
+    <li><b>Dashboard.</b> Read the five blocks: Betting, Open liabilities (now), Payments, Jackpots, Players. Look for a number that is far from yesterday's.</li>
+    <li><b>Feed, Review queue.</b> Matches and price moves waiting for a person. See chapter 4.</li>
+    <li><b>Withdrawals and Manual payouts.</b> Players are waiting for money. See chapter 5.</li>
+    <li><b>Money not credited.</b> Players who paid but were not credited. See chapter 6.</li>
+    <li><b>KYC queue.</b> Identity checks. See chapter 7.</li>
+    <li><b>Evening.</b> Reports for the day, then AML flags.</li>
+  </ol>
+</section>
+
+<section class="chapter" id="matches">
+  <h2>4. Matches and prices</h2>
+  <p>Matches arrive from the feeds on their own. A match shows to players only when betting is open and its main market has prices. The system holds a match for a person when something looks wrong, for example a price that moved a lot.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart TD
+  A["Feed brings a match or new prices"] --> B{"Price moved more than 1.25 times?"}
+  B -- yes --> C["Held: Review queue, price move"]
+  B -- no --> D{"Match new, waiting for approval?"}
+  D -- yes --> E["Held: odds approval"]
+  D -- no --> F["Shown to players"]
+  C --> G["Check against another source"]
+  G -- agrees --> H["Approve the price move"]
+  G -- not sure --> I["Leave it. Ask or wait"]
+  H --> F
+  E --> J["Open betting if the checks pass"]
+  J --> F
+    </pre>
+    <p class="cap">Figure 4. How a match reaches the players, and where it can be held.</p>
+  </div>
+  <h3>Approve a price move</h3>
+  <ol class="steps">
+    <li>Go to <b>Feed</b>, then <b>Review queue</b>.</li>
+    <li>Open the item. It shows the old price, the new price and the match.</li>
+    <li>Compare the new price with another source (the Feed page lists prices per source).</li>
+    <li>If they agree, approve. If they differ by a lot or no other source has the match, leave it.</li>
+  </ol>
+  <h3>Change a market by hand</h3>
+  <ol class="steps">
+    <li>Go to <b>Trading</b> and search for the match.</li>
+    <li>Open it. You see every market and selection.</li>
+    <li>Use <b>suspend</b> to stop bets for a moment, <b>resume</b> to restart, <b>close</b> to end a market, or <b>void</b> if a market must be cancelled.</li>
+    <li>Set a price by hand only when a source is clearly wrong.</li>
+  </ol>
+  <div class="note"><b>Results.</b> Results are settled by the system, usually within 20 minutes of the final whistle. A person is asked only when sources disagree, or a match nobody bet on needs nothing. You can also apply a result by hand in Trading.</div>
+  <div class="warn"><b>Check twice.</b> A wrong result or price pays out real money. If you are not sure, leave the item and ask. Waiting costs nothing.</div>
+</section>
+
+<section class="chapter" id="withdrawals">
+  <h2>5. Withdrawals and payouts</h2>
+  <p>A player can withdraw winnings: the cash balance minus deposits not yet played through. Deposited money is for betting. A withdrawal goes to the player's own phone wallet or to a bank account in their KYC name.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart LR
+  A["Player asks to withdraw"] --> B{"Checks pass?"}
+  B -- yes --> C["Withdrawals: approve"]
+  B -- flagged --> D["Withdrawals: look, then approve or reject"]
+  D --> C
+  C --> E["Manual payouts: claim"]
+  E --> F["Pay from the wallet or bank"]
+  F --> G["Mark settled"]
+  D -- reject --> H["Money goes back to the player"]
+    </pre>
+    <p class="cap">Figure 5. The path of a withdrawal.</p>
+  </div>
+  <ol class="steps">
+    <li><b>Withdrawals.</b> Open the queue. A flagged payment shows why. Approve or reject.</li>
+    <li><b>Manual payouts.</b> The person who pays clicks <b>claim</b> on the payout first. Only that person can mark it paid, release it or mark it failed.</li>
+    <li>Send the money from the wallet or bank. Check the phone number or account twice.</li>
+    <li>Come back and mark it <b>settled</b>. If sending failed, mark it failed so the money returns.</li>
+  </ol>
+  <div class="stop"><b>Never pay to a third party.</b> A payout goes only to the player's own registered wallet or to a bank account in their KYC name. Anything else is refused by policy.</div>
+</section>
+
+<section class="chapter" id="deposits">
+  <h2>6. A deposit did not arrive</h2>
+  <p>A player says "my deposit did not arrive". The system never credits this by itself. A person checks first.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart TD
+  A["Player: my deposit did not arrive"] --> B["Money not credited page"]
+  B --> C{"Did the money reach us?"}
+  C -- no --> D["Tell the player. Nothing to credit"]
+  C -- yes, SMS seen --> E["Credit with the SMS credit"]
+  C -- yes, other proof --> F["Manual deposit: once per transaction id"]
+  E --> G["Player balance shows the deposit"]
+  F --> G
+    </pre>
+    <p class="cap">Figure 6. Checking and crediting a missing deposit.</p>
+  </div>
+  <ol class="steps">
+    <li>Open <b>Money not credited</b>. It suggests the player for money that arrived.</li>
+    <li>Check the amount and the sender's phone number against the player's claim.</li>
+    <li>Credit it with the SMS credit when the SMS arrived, or with a manual deposit when you hold other proof.</li>
+    <li>Each provider transaction can be credited only once. The owner is alerted for large amounts.</li>
+  </ol>
+  <div class="warn"><b>Different sender or amount.</b> If the payer's phone or the amount does not match, do not credit. The SMS rail flags it for staff.</div>
+</section>
+
+<section class="chapter" id="players">
+  <h2>7. Players and KYC</h2>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart LR
+  A["Player sends ID details"] --> B["KYC queue"]
+  B --> C{"Name, ID and date of birth fit?"}
+  C -- yes --> D["Approve: verified"]
+  C -- no --> E["Reject with a reason"]
+  D --> F["Bank payouts and shop cash possible"]
+    </pre>
+    <p class="cap">Figure 7. Identity check.</p>
+  </div>
+  <ol class="steps">
+    <li><b>Players:</b> search by phone to see status, balances and history. Support can view; compliance and admin can block or unblock with a reason.</li>
+    <li><b>KYC queue:</b> open each request, compare the details, approve or reject.</li>
+    <li><b>Bets:</b> search any bet by player or ticket to answer a question.</li>
+  </ol>
+</section>
+
+<section class="chapter" id="shops">
+  <h2>8. Agent shops</h2>
+  <p>Admins create the shop, the cashier and the agent's balance here. The cashier then works in the shop app.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart TD
+  A["Agents: add the agent"] --> B["Add a shop"]
+  B --> C["Add a cashier"]
+  C --> D["Cashier asks for device approval"]
+  D --> E["You approve the device"]
+  E --> F["Top up the agent balance. Finance approves"]
+  F --> G["Switch player cash on"]
+  G --> H["Cashier opens a shift and sells"]
+    </pre>
+    <p class="cap">Figure 8. Opening an agent shop.</p>
+  </div>
+  <ol class="steps">
+    <li><b>Agent:</b> Agents, then add the agent with the owner's name, phone and commission.</li>
+    <li><b>Shop and cashier:</b> on the agent page add a shop, then a cashier. The password is shown once.</li>
+    <li><b>Device:</b> the cashier asks for approval in the shop app. Approve it under Devices.</li>
+    <li><b>Money:</b> record a top-up. A second person in finance approves it. Then switch player cash on.</li>
+    <li><b>Every week:</b> open <b>Statements</b> for commission, and <b>Shop alerts</b> for odd activity.</li>
+  </ol>
+</section>
+
+<section class="chapter" id="risk">
+  <h2>9. Risk</h2>
+  <p>The <b>Risk</b> page has two lists: liability per selection on open bets (what you would pay if that outcome wins) and big open bets. Use them to see where a loss could be large.</p>
+  <div class="fig">
+    <pre class="mermaid">
+flowchart LR
+  A["Open bets"] --> B["Risk page: liability per selection"]
+  B --> C{"Too much on one outcome?"}
+  C -- yes --> D["Trading: suspend the market or lower the price"]
+  C -- no --> E["Keep watching"]
+  A --> F["Big open bets"]
+  F --> G["AML flags and Players if it looks odd"]
+    </pre>
+    <p class="cap">Figure 9. Using the Risk page.</p>
+  </div>
+  <p>Caps on liability per selection and per match are set in <b>Settings</b> (admin only). AML flags list suspicious patterns such as fast deposit then withdraw. Review each one and record your decision.</p>
+</section>
+
+<section class="chapter" id="rules">
+  <h2>10. Safety rules</h2>
+  <div class="fig table-scroll">
+    <table>
+      <thead><tr><th>Rule</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>Never share your password or authenticator code.</td><td>Everything you do is recorded under your name.</td></tr>
+        <tr><td>Never edit balances by hand.</td><td>Every money change is a double-entry posting made by the application. A mistake is fixed by a new posting, never by editing.</td></tr>
+        <tr><td>Check the phone number twice before you pay.</td><td>A payout cannot be pulled back from a wallet.</td></tr>
+        <tr><td>Approve a price only after a second source agrees.</td><td>A wrong price can lose real money on every bet.</td></tr>
+        <tr><td>When unsure, leave the item.</td><td>Waiting costs nothing. A wrong action can.</td></tr>
+        <tr><td>Open the Audit log when something looks odd.</td><td>It shows who changed what and when.</td></tr>
+        <tr><td>Report a failed check or a red service at once.</td><td>Reports run five checks, and a failed check alarms the owner.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <footer>Sources: this manual follows the back office menu and the role rules in the code as of 7 Dec 2026. Page names on screen may change slightly. Button wording is approximate.</footer>
+</section>
+</div>
+
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs";
+mermaid.initialize({ startOnLoad: true, theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default" });
+</script>
+</body>
+</html>

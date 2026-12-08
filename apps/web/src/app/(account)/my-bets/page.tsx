@@ -14,19 +14,29 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t('account.myBets.title') };
 }
 
-/** My Bets: Open / Settled tabs (`?tab=settled`), loaded in the browser with "load more". */
+/**
+ * My Bets (owner, 30 Nov 2026, like the sample he sent): All, Pending, Won, Lost, Refund and
+ * Jackpot (`?tab=`), each card folded until "Show details"; loaded in the browser with "load more".
+ * `?tab=settled` (every closed bet) still works for older links.
+ */
 export default async function MyBetsPage(props: PageProps<'/my-bets'>) {
   const [t, query] = await Promise.all([getT(), props.searchParams]);
   const tab = betTab(firstParam(query.tab));
   const tabs = [
-    { id: 'open', href: routes.myBets, label: t('account.myBets.tabs.open') },
-    { id: 'settled', href: accountPaths.settledBets, label: t('account.myBets.tabs.settled') },
+    { id: 'all', href: routes.myBets, label: t('account.myBets.tabs.all') },
+    { id: 'open', href: `${routes.myBets}?tab=open`, label: t('account.myBets.tabs.open') },
+    { id: 'won', href: `${routes.myBets}?tab=won`, label: t('account.myBets.tabs.won') },
+    { id: 'lost', href: `${routes.myBets}?tab=lost`, label: t('account.myBets.tabs.lost') },
+    { id: 'refund', href: `${routes.myBets}?tab=refund`, label: t('account.myBets.tabs.refund') },
     { id: 'jackpot', href: accountPaths.jackpotBets, label: t('account.myBets.tabs.jackpot') },
   ] as const;
   return (
     <>
       <PageTitle>{t('account.myBets.title')}</PageTitle>
-      <nav className="flex gap-2 px-3 pb-2" aria-label={t('account.myBets.title')}>
+      <nav
+        className="no-scrollbar flex gap-2 overflow-x-auto px-3 pb-2"
+        aria-label={t('account.myBets.title')}
+      >
         {tabs.map((item) => (
           <Link
             key={item.id}

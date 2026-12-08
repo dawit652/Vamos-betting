@@ -5,6 +5,7 @@ import { ApiClientError } from '@/lib/api/errors';
 import {
   DEPOSIT_QUICK_AMOUNTS,
   DEPOSIT_STATUS_LABEL,
+  depositStatusKey,
   WITHDRAWAL_STATUS_LABEL,
   checkAmount,
   clipboardAccount,
@@ -92,6 +93,18 @@ describe('deposits', () => {
     expect(isDepositFinal('failed')).toBe(true);
     expect(isDepositFinal('expired')).toBe(true);
   });
+  it('a transfer waits for the payment, never "for approval"; a flagged one is with staff', () => {
+    const transfer = { sendAmount: '1040' } as unknown as NonNullable<
+      Parameters<typeof depositStatusKey>[0]['transfer']
+    >;
+    const key = (status: 'created' | 'pending' | 'succeeded', underReview: boolean, t: boolean) =>
+      depositStatusKey({ status, underReview, transfer: t ? transfer : null });
+    expect(key('pending', false, true)).toBe('account.payments.deposit.status.awaitingPayment');
+    expect(key('created', false, true)).toBe('account.payments.deposit.status.awaitingPayment');
+    expect(key('pending', true, true)).toBe('account.payments.deposit.status.review');
+    expect(key('pending', false, false)).toBe('account.payments.deposit.status.pending');
+    expect(key('succeeded', false, true)).toBe('account.payments.deposit.status.succeeded');
+  });
   it('polls every 2 s at first and never slower than 5 s', () => {
     expect(depositPollDelayMs(0)).toBe(2000);
     expect(depositPollDelayMs(2)).toBe(3000);
@@ -178,15 +191,11 @@ describe('withdrawals', () => {
   it('marks the rules met or not yet met', () => {
     const state = (input: Parameters<typeof withdrawRules>[0]) =>
       Object.fromEntries(withdrawRules(input).map((r) => [r.id, r.state]));
-    expect(state({ kycStatus: 'verified', wageringRemaining: '0' })).toMatchObject({
-      kyc: 'ok',
-      wagering: 'ok',
-    });
-    expect(state({ kycStatus: 'pending', wageringRemaining: '500' })).toMatchObject({
-      kyc: 'todo',
-      wagering: 'todo',
-    });
-    expect(state({ kycStatus: null, wageringRemaining: null }).wagering).toBe('info');
+    expect(state({ wageringRemaining: '0' })).toMatchObject({ wagering: 'ok' });
+    expect(state({ wageringRemaining: '500' })).toMatchObject({ wagering: 'todo' });
+    expect(state({ wageringRemaining: null }).wagering).toBe('info');
+    // No "verify your identity first": a payout to the own phone needs none (owner, 30 Nov 2026).
+    expect(withdrawRules({ wageringRemaining: null }).map((r) => r.id)).not.toContain('kyc');
   });
 });
 
@@ -201,10 +210,12 @@ describe('paymentErrorMessage', () => {
       vars: { min: '10.00', max: '50,000.00' },
     });
     expect(
-      paymentErrorMessage(api('wagering_requirement_not_met', { remaining: '12550' })),
+      paymentErrorMessage(
+        api('wagering_requirement_not_met', { remaining: '12550', withdrawable: '60000' }),
+      ),
     ).toEqual({
       key: 'account.payments.errors.wagering',
-      vars: { remaining: '125.50' },
+      vars: { withdrawable: '600.00' },
     });
   });
   it('maps known codes and falls back to the generic message', () => {
@@ -232,6 +243,8 @@ describe('paymentErrorMessage', () => {
 describe('message keys exist in every shipped language', () => {
   const keys = [
     ...Object.values(DEPOSIT_STATUS_LABEL),
+    'account.payments.deposit.status.awaitingPayment',
+    'account.payments.deposit.status.review',
     ...Object.values(WITHDRAWAL_STATUS_LABEL),
     'account.payments.dev.wrongPin',
     'account.payments.deposit.failure.generic',

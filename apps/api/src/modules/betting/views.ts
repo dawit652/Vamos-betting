@@ -1,5 +1,6 @@
 import type {
   BetLegView,
+  CouponLegView,
   BetView,
   BookingCodeResponse,
   LocalizedNameValue,
@@ -7,6 +8,7 @@ import type {
   QuoteResponse,
 } from '@vamos/contracts';
 import {
+  amharicName,
   factoryMarketName,
   factorySelectionLabel,
   formatGameId,
@@ -44,10 +46,10 @@ export function eventName(selection: Pick<SelectionSnapshot, 'homeTeam' | 'awayT
   return `${selection.homeTeam.en} vs ${selection.awayTeam.en}`;
 }
 
-/** A team's name as a wire LocalizedName (only the languages it has). */
+/** A team's name as a wire LocalizedName, with its Amharic filled when it has none (amharicName). */
 function teamName(name: SelectionSnapshot['homeTeam']): LocalizedNameValue {
   const out: LocalizedNameValue = { en: name.en };
-  if (name.am !== undefined) out.am = name.am;
+  out.am = name.am !== undefined && name.am.trim() !== '' ? name.am : amharicName(name.en);
   if (name.om !== undefined) out.om = name.om;
   if (name.ti !== undefined) out.ti = name.ti;
   return out;
@@ -120,7 +122,18 @@ function slipLegView(
     available: leg.available,
     reason: leg.reason,
     live: leg.isLive,
+    competitionName: selection === null ? null : localized(selection.competitionName),
+    startTime: selection === null ? null : selection.startTime.toISOString(),
   };
+}
+
+/** A stored LocalizedName on the wire: only the languages it has. */
+function localized(name: SelectionSnapshot['competitionName']): LocalizedNameValue {
+  const out: LocalizedNameValue = { en: name.en };
+  if (name.am !== undefined) out.am = name.am;
+  if (name.om !== undefined) out.om = name.om;
+  if (name.ti !== undefined) out.ti = name.ti;
+  return out;
 }
 
 /** POST /betslip/quote. */
@@ -163,7 +176,38 @@ export function bookingCodeView(booking: BookingCode): BookingCodeResponse {
     createdAt: booking.createdAt.toISOString(),
     expiresAt: booking.expiresAt.toISOString(),
     legs: booking.legs.map(bookingLegView),
+    stake: booking.stake === null ? null : booking.stake.toString(),
   };
+}
+
+/** One match of a coupon on Check coupon (owner, 2 Dec 2026), its result decided by the caller. */
+export function couponLegView(
+  selection: SelectionSnapshot,
+  oddsMilli: number,
+  result: CouponLegView['result'],
+): CouponLegView {
+  return {
+    eventId: selection.eventId,
+    gameId: formatGameId(selection.gameId),
+    homeTeam: teamName(selection.homeTeam),
+    awayTeam: teamName(selection.awayTeam),
+    competitionName: localized(selection.competitionName),
+    startTime: selection.startTime.toISOString(),
+    marketName: marketName(selection),
+    selectionName: selectionName(selection),
+    oddsMilli,
+    score: scoreOf(selection),
+    result,
+  };
+}
+
+/** The match's score (in play, then final), or null before it has one. */
+function scoreOf(
+  selection: Pick<SelectionSnapshot, 'scoreHome' | 'scoreAway'>,
+): { home: number; away: number } | null {
+  return selection.scoreHome === null || selection.scoreAway === null
+    ? null
+    : { home: selection.scoreHome, away: selection.scoreAway };
 }
 
 export function betLegView(leg: UserBetLeg): BetLegView {
@@ -180,11 +224,13 @@ export function betLegView(leg: UserBetLeg): BetLegView {
     homeTeam: teamName(selection.homeTeam),
     awayTeam: teamName(selection.awayTeam),
     startTime: selection.startTime.toISOString(),
+    competitionName: localized(selection.competitionName),
     marketName: marketName(selection),
     selectionName: selectionName(selection),
     oddsMilli: leg.oddsMilli,
     live: leg.isLive,
     state: leg.state,
+    score: scoreOf(selection),
   };
 }
 

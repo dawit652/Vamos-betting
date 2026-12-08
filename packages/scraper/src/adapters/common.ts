@@ -188,6 +188,18 @@ export class ParseCollector {
   }
 
   /**
+   * The open record is valid but left out on purpose, as a normal state of the source (a match
+   * whose time is not fixed yet): it yields no observation but counts as accepted, so the page's
+   * yield stays comparable with earlier runs and the S1 shape check does not take it for a broken
+   * page (fix 4 Dec 2026: such pages were dropped as low_yield after these records were skipped).
+   */
+  acceptWithoutObservation(): void {
+    if (!this.recordOpen) return;
+    this.accepted += 1;
+    this.recordOpen = false;
+  }
+
+  /**
    * Like `accept` for a metered market feed's own fixtures and results (The Odds API): the same
    * validation, all or nothing, but the record is neither counted nor closed. Such a page keeps
    * `recordsAccepted` at 0, as its prices do, so the S1 shape check does not watch it (a quiet

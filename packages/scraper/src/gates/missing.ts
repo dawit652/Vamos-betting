@@ -1,4 +1,4 @@
-import { MISSING_AFTER_MS } from '../constants';
+import { MISSING_AFTER_MS, MISSING_HORIZON_MS } from '../constants';
 import type { ExistingEvent } from '../types';
 import { eventProblem, instant, isoOrNull, listOf, requireNow } from './internal';
 import { buildReviews, type GateReview } from './review';
@@ -30,8 +30,8 @@ export interface MissingFixture {
 }
 
 /**
- * The events to flag `fixture_missing`: not listed for MISSING_AFTER_MS or more
- * (exactly MISSING_AFTER_MS flags). An event given twice uses its latest
+ * The events to flag `fixture_missing`: still to come within MISSING_HORIZON_MS and not listed for
+ * MISSING_AFTER_MS or more (exactly MISSING_AFTER_MS flags), or never listed. An event given twice uses its latest
  * listing. Sorted by feedRef. Pure; throws only for an invalid `now`.
  */
 export function findMissingFixtures(
@@ -47,6 +47,9 @@ export function findMissingFixtures(
     const event = item?.event;
     if (eventProblem(event) !== null) continue;
     if (event.status !== 'scheduled' || event.resultedAt !== null || event.score !== null) continue;
+    // Only a match still to come within MISSING_HORIZON_MS (owner, 3 Dec 2026).
+    const startMs = instant(event.startTime);
+    if (startMs === null || startMs <= nowMs || startMs > nowMs + MISSING_HORIZON_MS) continue;
     const listed = item.lastListedAt;
     const listedMs = listed === null ? null : instant(listed);
     const invalid = listed !== null && listedMs === null;

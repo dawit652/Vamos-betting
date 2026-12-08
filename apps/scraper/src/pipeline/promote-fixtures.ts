@@ -6,8 +6,10 @@ import {
   listCurrentObservations,
   listScrapedEvents,
   listSourceKickoffFacts,
+  loadKickoffEvidence,
   lockEvent,
   recordEventPriced,
+  retireUnlistedScrapedEvent,
   setEventBettingOpen,
   upsertFixture,
   type LiveMessage,
@@ -21,10 +23,13 @@ import {
   CONFLICT_AGREED_RESOLUTION,
   decideFixture,
   DAY_MS,
+  earliestFreshKickoff,
+  pastStartKickoff,
   findMissingFixtures,
   FIXTURE_HORIZON_MS,
   fixtureFeedRef,
   holdSeveralClusters,
+  placeholderKickoffs,
   isCalibrated,
   KICKOFF_EVIDENCE_WINDOW_MS,
   matchEvent,
@@ -53,6 +58,8 @@ import type { ScraperContext } from '../context';
 import { publishAfterCommit } from '../lib/publish';
 import { priceEvent, type PricedMarket } from './event-pricing';
 import { halfTimeCheck, type HalfTimeCheck } from './half-time';
+import { asStatements, loaderOptions } from './kickoff-safety';
+import { boardSourceIds } from './run-source';
 import {
   auditScraper,
   display,
@@ -86,6 +93,7 @@ export interface PromoteFixturesSummary {
 const KICKOFF_ITEM_AGREED = 'every source agrees with the kickoff of the event again';
 const KICKOFF_ITEM_MOVED = 'the sources moved the kickoff';
 const KICKOFF_ITEM_CLOSED = 'the event has a result or is no longer scheduled';
+const KICKOFF_ITEM_EARLIEST = 'the event starts at the earliest kickoff a fresh source gives (F4d)';
 
 /** Fixture observations are read from this far back (clusters straddle the start) ... */
 const LOOK_BACK_MS = 2 * DAY_MS;
@@ -164,6 +172,19 @@ export async function promoteFixtures(
     );
     summary.kickoffItemsClosed += closed.length;
   };
+  /** F4d: records a kickoff disagreement answered without a person; returns the live deltas. */
+  const recordAnswer = async (
+    feedRef: string,
+    answer: DisagreementAnswer,
+  ): Promise<LiveMessage[]> => {
+    if (answer.answer === 'keep') {
+      await closeKickoffItem(feedRef, KICKOFF_ITEM_EARLIEST);
+      return [];
+    }
+    summary.kickoffMoved += 1;
+    openKickoffItems.delete(feedRef);
+    return answer.messages;
+  };
   // F6c: the open fixture_conflict items, the subjects this pass raised one for again, and the
   // clusters the gate found in agreement (read after the loop, see `stepConflictItems`).
   const openConflicts = await openConflictItems(ctx);
@@ -175,7 +196,26 @@ export async function promoteFixtures(
     }
   };
 
-  const clusters = clusterObservations(observations).filter((c) => policies.has(c.competitionId));
+  // F1p (G4): a whole round one source lists at one instant has no times: it neither creates,
+  // moves nor holds a kickoff.
+  const placeholders = placeholderKickoffs(observations);
+  if (placeholders.size > 0) {
+    ctx.logger.info(
+      {
+        placeholders: placeholders.size,
+        sources: [...new Set([...placeholders].map((o) => o.obs.sourceId))],
+      },
+      'fixture kickoffs read as time unknown (F1p)',
+    );
+  }
+  // A board's list (adapter 'board', the mr-x source) only compares: its rows speak about events we
+  // already have (F3's pairing and window), so they never create a fixture nor hold its creation.
+  const timed = withoutBoardOnlyFixtures(
+    observations.filter((o) => !placeholders.has(o)),
+    events,
+    await boardSourceIds(ctx),
+  );
+  const clusters = clusterObservations(timed).filter((c) => policies.has(c.competitionId));
   // O6: which competitions' new events get the half-time markets (read once, when first needed).
   let halfTime: Promise<HalfTimeCheck> | undefined;
   const halfTimeOf = async (competitionId: string): Promise<boolean> =>
@@ -196,9 +236,26 @@ export async function promoteFixtures(
         // Review finding 1: one decision for all the clusters of a fixture, taken once.
         if (several.first === index) {
           const decision = holdSeveralClusters(several.input);
-          noteRaised(decision);
-          await ctx.db.transaction((tx) => openGateReviews(tx, reviewsOf(decision), now));
-          summary.held += 1;
+          const input = several.input;
+          const target =
+            'event' in input ? events.find((e) => e.eventId === input.event.eventId) : undefined;
+          const answer =
+            target !== undefined && onlyKickoffDisagreement(decision, target.feedRef)
+              ? await answerDisagreement(ctx, target, policy, now)
+              : null;
+          if (target !== undefined && answer !== null) {
+            const answered = await recordAnswer(target.feedRef, answer);
+            summary.published += await publishAfterCommit(
+              ctx.redis,
+              answered,
+              ctx.channel,
+              ctx.logger,
+            );
+          } else {
+            noteRaised(decision);
+            await ctx.db.transaction((tx) => openGateReviews(tx, reviewsOf(decision), now));
+            summary.held += 1;
+          }
         }
         continue;
       }
@@ -245,6 +302,8 @@ export async function promoteFixtures(
       let messages: LiveMessage[] = [];
       /** The create found the feed_ref taken and raised `feed_ref_exists` (F3) instead. */
       let feedRefTaken = false;
+      /** F4d answered the disagreement: for F6c that is agreement (G3, 4 Dec 2026). */
+      let answered = false;
       switch (decision.action) {
         case 'create': {
           const created = await applyCreate(ctx, decision, pricing, now, kickoff);
@@ -271,11 +330,26 @@ export async function promoteFixtures(
           }
           break;
         }
-        case 'hold':
+        case 'hold': {
+          // F4d (D3): a kickoff disagreement the earliest fresh kickoff answers needs no person.
+          const target =
+            match.kind === 'existing'
+              ? events.find((e) => e.eventId === match.event.eventId)
+              : undefined;
+          const answer =
+            target !== undefined && onlyKickoffDisagreement(decision, target.feedRef)
+              ? await answerDisagreement(ctx, target, policy, now)
+              : null;
+          if (target !== undefined && answer !== null) {
+            messages = await recordAnswer(target.feedRef, answer);
+            answered = true;
+            break;
+          }
           noteRaised(decision);
           await ctx.db.transaction((tx) => openGateReviews(tx, reviewsOf(decision), now));
           summary.held += 1;
           break;
+        }
         case 'none':
           // F4: every source agrees with the event's kickoff, so a proposal to move it is stale.
           // (A closed event's item is closed after the loop, a postponed one's is kept.)
@@ -285,7 +359,7 @@ export async function promoteFixtures(
           break;
       }
       // F6c: recorded only once the decision was applied (a failed cluster agrees with nothing).
-      if (sourcesAgree(decision) && !feedRefTaken) {
+      if ((sourcesAgree(decision) || answered) && !feedRefTaken) {
         agreements.push(agreementOf(cluster, decision, match));
       }
       summary.published += await publishAfterCommit(ctx.redis, messages, ctx.channel, ctx.logger);
@@ -483,6 +557,37 @@ interface ClusterPlan {
    * one that raises it).
    */
   several: Map<number, { first: number; input: SeveralInput }>;
+}
+
+/**
+ * The observations fixture promotion clusters: every row of an ordinary source, and a board's rows
+ * (`boards`, adapter 'board') only where a scraped event of the same competition, home and away starts
+ * within MATCH_WINDOW_MS of them (rule F3's match). A board's list compares; it never creates.
+ */
+export function withoutBoardOnlyFixtures<T extends ResolvedObservation<FixtureObservation>>(
+  observations: readonly T[],
+  events: readonly Pick<
+    ScrapedEvent,
+    'competitionId' | 'homeTeamId' | 'awayTeamId' | 'startTime'
+  >[],
+  boards: ReadonlySet<string>,
+): T[] {
+  if (boards.size === 0) return [...observations];
+  const key = (competitionId: string, home: string, away: string) =>
+    `${competitionId}|${home}|${away}`;
+  const starts = new Map<string, number[]>();
+  for (const event of events) {
+    const k = key(event.competitionId, event.homeTeamId, event.awayTeamId);
+    starts.set(k, [...(starts.get(k) ?? []), event.startTime.getTime()]);
+  }
+  return observations.filter((o) => {
+    if (!boards.has(o.obs.sourceId)) return true;
+    const { competitionId, homeTeamId, awayTeamId } = o.names;
+    const kickoff = o.obs.kickoff.getTime();
+    return (starts.get(key(competitionId, homeTeamId, awayTeamId)) ?? []).some(
+      (start) => Math.abs(start - kickoff) <= MATCH_WINDOW_MS,
+    );
+  });
 }
 
 /** An event the scraper may still move: scheduled and not resulted. */
@@ -698,6 +803,84 @@ export async function pricingFor(
   };
 }
 
+type DisagreementAnswer = { answer: 'keep' } | { answer: 'moved'; messages: LiveMessage[] };
+
+/** A hold whose only question is F4's (or F4c's) `sources_disagree` about this event's kickoff. */
+function onlyKickoffDisagreement(decision: { action: string }, feedRef: string): boolean {
+  if (decision.action !== 'hold') return false;
+  const reviews = reviewsOf(decision);
+  const review = reviews[0];
+  if (reviews.length !== 1 || review === undefined) return false;
+  const reasons = review.payload.reasons;
+  return (
+    review.kind === 'kickoff_change' &&
+    review.subjectKey === feedRef &&
+    Array.isArray(reasons) &&
+    reasons.length === 1 &&
+    reasons[0] === 'sources_disagree'
+  );
+}
+
+/**
+ * Rule F4d (the owner's decision D3, 23 Nov 2026): answers a kickoff disagreement about one
+ * scheduled event with the earliest kickoff a fresh source gives (`earliestFreshKickoff`, on K2's
+ * evidence: the rows each source listed at its latest successful read, so a row a date-keyed source
+ * no longer lists does not count). Never in a switched-off competition (S4). `keep`: the start
+ * already is that kickoff; `moved`: moved to it (rule F4d, the move closes the item); null: a
+ * person decides (no answer, or the move was refused under the lock), the hold opens as before.
+ */
+async function answerDisagreement(
+  ctx: ScraperContext,
+  event: ScrapedEvent,
+  policy: CompetitionPolicy,
+  now: Date,
+): Promise<DisagreementAnswer | null> {
+  if (policy.enabled !== true) return null;
+  const evidence = (
+    await loadKickoffEvidence(ctx.db, { eventIds: [event.eventId], ...loaderOptions(now) })
+  ).get(event.eventId);
+  if (
+    evidence === undefined ||
+    evidence.event.status !== 'scheduled' ||
+    evidence.event.resultedAt !== null
+  ) {
+    return null;
+  }
+  const from = evidence.event.startTime;
+  const answer = earliestFreshKickoff({
+    start: from,
+    now,
+    statements: asStatements(evidence),
+    person: evidence.person,
+  });
+  if (answer.action === 'keep') return { answer: 'keep' };
+  let target: { to: Date; upstreams: readonly string[]; rule: 'F4d' | 'F4p' };
+  if (answer.action === 'move') {
+    target = { to: answer.to, upstreams: answer.upstreams, rule: 'F4d' };
+  } else {
+    // H3: a start that passed takes the later time every fresh source lists (F4p, on K2's
+    // evidence; applyKickoff re-checks betting closed and no bets under the lock).
+    const past = pastStartKickoff({ start: from, now, statements: asStatements(evidence) });
+    if (past === null) return null;
+    target = { ...past, rule: 'F4p' };
+  }
+  const moved = await applyKickoff(
+    ctx,
+    {
+      action: 'update-kickoff',
+      eventId: event.eventId,
+      feedRef: event.feedRef,
+      from,
+      to: target.to,
+      rule: target.rule,
+      upstreams: target.upstreams,
+    },
+    event,
+    now,
+  );
+  return moved.moved ? { answer: 'moved', messages: moved.messages } : null;
+}
+
 /** Why a trader is asked: the gate's reason codes, as text. */
 function reviewReason(payload: GateReview['payload']): string | null {
   const reasons = payload.reasons;
@@ -898,7 +1081,7 @@ export async function applyCreate(
  * Moves the kickoff of an event. The decision was taken on a snapshot, so
  * everything it rests on is checked again under the event's row lock: the
  * event is still scheduled, still starts at `decision.from`, and, for the
- * one-source rule F4b, still has betting closed (K4) and no bets. Otherwise nothing changes (the next
+ * one-source rule F4b (and F4e, F4p), still has betting closed (K4) and no bets. Otherwise nothing changes (the next
  * pass decides again from the current state).
  */
 export async function applyKickoff(
@@ -917,8 +1100,8 @@ export async function applyKickoff(
     if (current === undefined || current.startTime.getTime() !== decision.from.getTime()) {
       return { moved: false, messages: [] };
     }
-    if (decision.rule === 'F4b') {
-      // K4: the one-source move needs betting closed (it was checked on a snapshot).
+    if (decision.rule === 'F4b' || decision.rule === 'F4e' || decision.rule === 'F4p') {
+      // K4 (and F4e, F4p): the move needs betting closed and no bets (checked on a snapshot).
       if (locked.bettingOpen !== false) return { moved: false, messages: [] };
       const [bet] = await tx
         .select({ id: betLegs.id })
@@ -964,6 +1147,17 @@ export async function applyKickoff(
   });
 }
 
+/**
+ * G2 (4 Dec 2026): how long before kickoff a match no running source ever listed (F5
+ * `never_listed`) and nobody bet on is retired (cancelled, every market void, no money moves). By
+ * then a source that reads by date lists the next day's matches, so a real match under these team
+ * ids would have been listed.
+ */
+export const RETIRE_UNLISTED_LEAD_MS = 24 * 3_600_000;
+
+const neverListed = (reasons: unknown): boolean =>
+  Array.isArray(reasons) && reasons.includes('never_listed');
+
 async function flagMissing(
   ctx: ScraperContext,
   events: readonly ScrapedEvent[],
@@ -974,7 +1168,63 @@ async function flagMissing(
     now,
   );
   for (const item of missing) {
+    // G2: a match no running source ever listed, with no bet, is retired a day before kickoff.
+    const event = events.find((e) => e.eventId === item.eventId);
+    if (
+      event !== undefined &&
+      !event.hasBets &&
+      neverListed(item.review.payload.reasons) &&
+      event.startTime.getTime() - now.getTime() <= RETIRE_UNLISTED_LEAD_MS
+    ) {
+      const retired = await ctx.db.transaction(async (tx) => {
+        const outcome = await retireUnlistedScrapedEvent(tx, item.eventId, {
+          now,
+          leadMs: RETIRE_UNLISTED_LEAD_MS,
+        });
+        if (outcome === null) return null;
+        await auditScraper(tx, {
+          action: 'scrape.fixture.retired',
+          targetType: 'event',
+          targetId: item.eventId,
+          metadata: {
+            feedRef: item.feedRef,
+            kickoff: event.startTime.toISOString(),
+            rule: 'G2: no running source ever listed it, no bets',
+            marketsVoided: outcome.marketsVoided,
+          },
+        });
+        await closeReviewItemsBySubject(tx, item.feedRef, {
+          kinds: ['fixture_missing'],
+          resolution: 'auto: retired, no running source lists it and nobody bet on it (G2)',
+          now,
+        });
+        return outcome;
+      });
+      if (retired !== null) {
+        await publishAfterCommit(ctx.redis, retired.messages, ctx.channel, ctx.logger);
+        continue;
+      }
+    }
     await ctx.db.transaction((tx) => openGateReviews(tx, [item.review], now));
+  }
+  // Owner, 3 Dec 2026: an open item whose match is no longer flagged (listed again, started, or
+  // further away than MISSING_HORIZON_MS) is answered; the queue keeps what a person can act on.
+  const flagged = new Set(missing.map((item) => item.review.subjectKey));
+  const open = await ctx.db
+    .select({ subjectKey: scrapeReviewItems.subjectKey })
+    .from(scrapeReviewItems)
+    .where(
+      and(eq(scrapeReviewItems.kind, 'fixture_missing'), eq(scrapeReviewItems.status, 'open')),
+    );
+  for (const { subjectKey } of open) {
+    if (flagged.has(subjectKey)) continue;
+    await ctx.db.transaction((tx) =>
+      closeReviewItemsBySubject(tx, subjectKey, {
+        kinds: ['fixture_missing'],
+        resolution: 'listed again, started, or more than 7 days away (F5)',
+        now,
+      }),
+    );
   }
   return missing.length;
 }

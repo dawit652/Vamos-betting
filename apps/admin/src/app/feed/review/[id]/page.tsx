@@ -47,6 +47,9 @@ import {
   uncalibratedTeamRows,
 } from '@/lib/feed';
 import { formatDateTime, formatEtb, humanize } from '@/lib/format';
+import { boardAlias } from '@/lib/board-alias';
+import { describeError } from '@/lib/errors';
+import { similarTeamCandidates, type SimilarTeam } from '@/lib/feed-merge';
 
 type Resolve = (body: Record<string, unknown>) => Promise<void>;
 
@@ -161,6 +164,12 @@ function AddTeam({ raw, resolve }: { raw: string; resolve: Resolve }) {
   const [shortName, setShortName] = useState('');
   const [country, setCountry] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // A refused add: the similar clubs and the body to send again with `force`.
+  const [similar, setSimilar] = useState<{
+    message: string;
+    candidates: SimilarTeam[];
+    body: Record<string, unknown>;
+  } | null>(null);
   return (
     <div>
       <h3>Add as a new club</h3>
@@ -199,15 +208,44 @@ function AddTeam({ raw, resolve }: { raw: string; resolve: Resolve }) {
             return;
           }
           setError(null);
-          await resolve({
+          setSimilar(null);
+          const body = {
             decision: 'add_team',
             name: am.trim() === '' ? { en: name } : { en: name, am: am.trim() },
             shortName: short,
             ...(code === '' ? {} : { countryCode: code }),
-          });
+          };
+          try {
+            await resolve(body);
+          } catch (e) {
+            const candidates = similarTeamCandidates(e);
+            if (candidates === null) throw e;
+            setSimilar({ message: describeError(e), candidates, body });
+          }
         }}
       />
       {error !== null && <Notice>{error}</Notice>}
+      {similar !== null && (
+        <div>
+          <Notice>{similar.message}</Notice>
+          <ul>
+            {similar.candidates.map((c) => (
+              <li key={c.id}>
+                {c.name}
+                {c.shortName !== c.name ? ` (${c.shortName})` : ''}
+                {c.countryCode !== null ? `, ${c.countryCode}` : ''}
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">
+            Map the name to one of these instead, or create the club anyway if it is another club.
+          </p>
+          <ActionButton
+            label="Create anyway"
+            onAction={() => resolve({ ...similar.body, force: true })}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -265,7 +303,7 @@ function Disagreement({ payload }: { payload: unknown }) {
             <li key={r.code}>
               <strong>{r.label}</strong>
               {r.rule !== null && <span className="muted small"> (rule {r.rule})</span>}
-              {r.text !== null && <div className="small">{r.text}</div>}
+              {r.text !== null && <div className="small">{boardAlias(r.text)}</div>}
             </li>
           ))}
         </ul>
@@ -402,7 +440,7 @@ function UncalibratedTeams({ payload }: { payload: unknown }) {
           <tbody>
             {rows.map((t, i) => (
               <tr key={i}>
-                <td>{t.name}</td>
+                <td>{boardAlias(t.name)}</td>
                 <td>{t.matches ?? '–'}</td>
                 <td>{t.needed ?? '–'}</td>
               </tr>
@@ -656,7 +694,7 @@ function Body({
       const p = parseReviewPayload(kind, item.payload);
       return (
         <>
-          <p>{p?.detail ?? 'The sources disagree about this fixture.'}</p>
+          <p>{boardAlias(p?.detail ?? 'The sources disagree about this fixture.')}</p>
           <Disagreement payload={item.payload} />
         </>
       );
@@ -664,7 +702,7 @@ function Body({
     default: {
       const p = parseReviewPayload(kind, item.payload) as { detail?: string } | null;
       if (p === null) return raw();
-      return <p>{p.detail ?? '–'}</p>;
+      return <p>{boardAlias(p.detail ?? '–')}</p>;
     }
   }
 }
@@ -695,7 +733,7 @@ export default function ReviewItemPage() {
       {notice !== null && <Notice kind="ok">{notice}</Notice>}
       {item !== null && (
         <section className="panel">
-          <h2>{item.title}</h2>
+          <h2>{boardAlias(item.title)}</h2>
           <DefList
             rows={[
               ['Kind', kindLabel(item.kind)],

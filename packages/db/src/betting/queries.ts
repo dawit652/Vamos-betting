@@ -1,15 +1,10 @@
+import { betStatusesOf, type BetListFilter } from '@vamos/core';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { domainBadRequest } from '../errors';
 import type { DbExecutor } from '../ledger/types';
 import { betLegs, bets } from '../schema/betting';
-import { isUuid, loadSelectionSnapshots } from './selections';
-import {
-  CLOSED_BET_STATUSES,
-  OPEN_BET_STATUSES,
-  parseTerms,
-  type UserBet,
-  type UserBetLeg,
-} from './types';
+import { isUuid, loadSelectionSnapshots, type SelectionSnapshot } from './selections';
+import { parseTerms, type UserBet, type UserBetLeg } from './types';
 
 export type BetRow = typeof bets.$inferSelect;
 export type BetLegRow = typeof betLegs.$inferSelect;
@@ -34,6 +29,19 @@ export async function toUserBets(exec: DbExecutor, rows: readonly BetRow[]): Pro
     exec,
     legRows.map((leg) => leg.selectionId),
   );
+  return assembleUserBets(rows, legRows, snapshots);
+}
+
+/**
+ * Builds bet views from rows already loaded (pure): `legRows` ordered by bet and position, and
+ * the snapshots of their selections keyed by selection id. Keeps the order of `rows`; throws when
+ * a leg's selection has no snapshot.
+ */
+export function assembleUserBets(
+  rows: readonly BetRow[],
+  legRows: readonly BetLegRow[],
+  snapshots: ReadonlyMap<string, SelectionSnapshot>,
+): UserBet[] {
   const legsByBet = new Map<string, UserBetLeg[]>();
   for (const leg of legRows) {
     const selection = snapshots.get(leg.selectionId);
@@ -165,8 +173,11 @@ export function decodeBetCursor(cursor: string): BetCursor {
 
 export interface ListUserBetsOptions {
   userId: string;
-  /** open = pending acceptance or open; settled = won, lost, void, cashed out or rejected. */
-  status: 'open' | 'settled';
+  /**
+   * The bet history's filter (core betStatusesOf): open = pending acceptance or open; won, lost,
+   * refund (void, rejected, cancelled), all; settled = every closed bet.
+   */
+  status: BetListFilter;
   /** 1..MAX_BET_PAGE_SIZE. */
   limit: number;
   /** nextCursor of the previous page. */
@@ -189,8 +200,10 @@ export async function listUserBets(
     throw new RangeError(`limit must be an integer between 1 and ${MAX_BET_PAGE_SIZE}`);
   }
   if (!isUuid(userId)) return { items: [], nextCursor: null };
-  const statuses = options.status === 'open' ? OPEN_BET_STATUSES : CLOSED_BET_STATUSES;
-  const conditions: SQL[] = [eq(bets.userId, userId), inArray(bets.status, [...statuses])];
+  const conditions: SQL[] = [
+    eq(bets.userId, userId),
+    inArray(bets.status, [...betStatusesOf(options.status)]),
+  ];
   if (options.cursor !== undefined) {
     const cursor = decodeBetCursor(options.cursor);
     conditions.push(

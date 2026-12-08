@@ -20,6 +20,11 @@ import type {
   RgLimitsRequest,
   RgLimitsResponse,
   SessionResponse,
+  ShopPinResetCompleteRequest,
+  ShopPinResetStartRequest,
+  ShopPinResetStartResponse,
+  ShopPinResetStatusRequest,
+  ShopPinResetStatusResponse,
   SubmitKycRequest,
   UpdateMeRequest,
   VerifyOtpRequest,
@@ -43,6 +48,13 @@ export const authApi = {
   forgotPassword: (body: ForgotPasswordRequest) =>
     api.post<OtpSentResponse>('/auth/password/forgot', body),
   resetPassword: (body: ResetPasswordRequest) => api.post<OkResponse>('/auth/password/reset', body),
+  /** "Reset at a shop": the secret stays on this phone; only its hash goes to the start. */
+  shopResetStart: (body: ShopPinResetStartRequest) =>
+    api.post<ShopPinResetStartResponse>('/auth/password/shop-reset', body),
+  shopResetStatus: (body: ShopPinResetStatusRequest) =>
+    api.post<ShopPinResetStatusResponse>('/auth/password/shop-reset/status', body),
+  shopResetComplete: (body: ShopPinResetCompleteRequest) =>
+    api.post<OkResponse>('/auth/password/shop-reset/complete', body),
 };
 
 /** POST /me/exclusions answer (201). */
@@ -83,7 +95,8 @@ export const walletApi = {
     api.post<WalletResponse>('/wallet/demo-topup', { amount }, { idempotencyKey }),
 };
 
-export type BetListStatus = 'open' | 'settled';
+/** The bet history's filters (core BET_LIST_FILTERS): All, Pending, Won, Lost, Refund, Settled. */
+export type BetListStatus = 'all' | 'open' | 'won' | 'lost' | 'refund' | 'settled';
 
 export const betsApi = {
   list: (status: BetListStatus, cursor: string | null, signal?: AbortSignal) =>

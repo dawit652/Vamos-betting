@@ -2,25 +2,72 @@
 
 Oct 27, 2026 · @Which Version Of Claude Are U
 
+## After a 5-hour limit or a restart: the token budget (owner's rule, read this first)
+
+What costs is the context: after a limit the whole conversation is sent again at full price, and
+this file is loaded in every session. So:
+
+1. **Owner, coming back to the same session:** type `/compact` first (it shrinks the conversation
+   to a short summary), then your message. If the last task was finished, `/clear` or a new
+   session is cheaper still: Claude starts from the resume card (item 8 of "Start here").
+2. **Claude, first reply after a limit, a restart or a summary:** the resume card plus at most
+   `git status --short` and `git log --oneline -1`. Never re-read a file, plan, log or transcript
+   that is already in the conversation or the summary; never re-run checks, tests, builds, e2e,
+   screenshots or agents that were reported green; never restart a background run that stopped at
+   the limit.
+3. **Do only what the owner's message asks**, in a few lines, with no recap and no long output.
+4. **Operations questions** (deploy, sign-in, server commands, settings): one targeted `grep` in
+   `docs/deployment.md` and `docs/runbooks/`, not code.
+5. **Cheapest model that fits** (see "Working with Claude Code"): Haiku (`quick-task`) for checks,
+   Sonnet (`routine-coder`) for routine edits, Opus only for money, security and design.
+6. **Before the limit (about 90 %):** stop new work, commit and push what passes, and rewrite the
+   resume card (item 8) in at most six lines: branch and what is pushed or deployed, what is half
+   done (the file and the next step), the owner's open questions. Nothing else is needed to resume.
+7. **Keep this file short:** history goes to `docs/plans/history.md` (never loaded by itself);
+   the resume card is rewritten, never appended to.
+
+## Start here (every session, to save tokens)
+
+1. Read only `docs/plans/remaining-tasks.md` (short), then the plan doc of the task you take. Do
+   not read the long handover, progress or architecture docs unless that task needs a section.
+2. Read code with targeted `grep` and line ranges, not whole files. No screenshots and no full
+   test suites unless the change needs them: test what you change; full checks before a push.
+3. One build and one e2e run per batch of changes; reuse a running stack (`e2e/scripts/stack.sh`).
+4. Short answers to the owner; never re-explain earlier work.
+5. Near the end of the 5-hour window: stop new work, commit and push, and update
+   `docs/plans/remaining-tasks.md` in a few lines. After a limit reset or a restart, follow "The
+   token budget" above and do not resume on your own: wait for the owner's next message.
+6. Always build on top of the server's branch: before every push,
+   `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`
+   must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
+7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
+   `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 8 Dec, handed to
+   the second account, `claude/eager-cerf-ox9vkq`: the server runs `e56a4af`. Pushed, **not
+   deployed**: mr-hulu replaces mr-x, is a second result source (R14) and the second kickoff source (6.1b, migration 0092).
+   Deploy: the owner's usual command; then mr-x prices on in Settings and Feed → mr-x → Enable (next migration 0093).
+   Next: owner's choice (mr-z cross-check for our leagues?). **Owner:** cashback rule if wanted; Winnings tax → Rate 0.
+
 ## Overview
 
 Vamos Betting is a mobile-first sportsbook for Costa Rica, modelled on Betika: a TypeScript pnpm monorepo. Money stays in Ethiopian birr (ETB) and deposits and payouts go through telebirr, CBE (SMS rail) and Chapa.
 
-| Path                 | Package            | What it holds                                                                                    |
-| -------------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
-| `apps/api`           | `@vamos/api`       | REST + SSE API (Fastify), :4000                                                                  |
-| `apps/worker`        | `@vamos/worker`    | Feed ingest, live simulator, settlement, payouts, notifications, reporting, SMS rail checks      |
-| `apps/web`           | `@vamos/web`       | Player PWA (Next.js), Betika-style lite mobile web, :3000                                        |
-| `apps/admin`         | `@vamos/admin`     | Back office: trading, risk, KYC, finance, compliance, SMS rail, manual payouts, :3001            |
-| `packages/core`      | `@vamos/core`      | Pure domain logic: money, odds, betslip, bonus, tax, cash-out, jackpot, SMS parsing and matching |
-| `packages/db`        | `@vamos/db`        | Drizzle schema, migrations, seed and the services that write money (PostgreSQL 16)               |
-| `packages/contracts` | `@vamos/contracts` | Zod request/response contracts shared by api, web and admin                                      |
-| `packages/payments`  | `@vamos/payments`  | Provider adapters (mock, Chapa, telebirr, SMS rail) and the receipt verifier; no database        |
-| `packages/feed`      | `@vamos/feed`      | Odds feed interface, mock Poisson pricing and live match simulator                               |
-| `packages/config`    | `@vamos/config`    | Environment loading and the operating-mode guard                                                 |
-| `packages/i18n`      | `@vamos/i18n`      | UI messages: Amharic, English, Afaan Oromo, Tigrinya                                             |
-| `e2e`                | `@vamos/e2e`       | Playwright end-to-end specs                                                                      |
-| `infra`, `scripts`   |                    | Docker, Caddy, ops scripts, load tests, SBOM                                                     |
+| Path                 | Package               | What it holds                                                                                                                             |
+| -------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`           | `@vamos/api`          | REST + SSE API (Fastify), :4000                                                                                                           |
+| `apps/worker`        | `@vamos/worker`       | Feed ingest, live simulator, settlement, payouts, notifications, reporting, SMS rail checks                                               |
+| `apps/web`           | `@vamos/web`          | Player PWA (Next.js), Betika-style lite mobile web, :3000                                                                                 |
+| `apps/admin`         | `@vamos/admin`        | Back office: trading, risk, KYC, finance, compliance, SMS rail, manual payouts, :3001                                                     |
+| `apps/payout-agent`  | `@vamos/payout-agent` | The payout sender's agent (types a wallet's USSD menu through a modem); simulator-tested, not wired: `docs/plans/payout-sender-design.md` |
+| `packages/core`      | `@vamos/core`         | Pure domain logic: money, odds, betslip, bonus, tax, cash-out, jackpot, SMS parsing and matching                                          |
+| `packages/db`        | `@vamos/db`           | Drizzle schema, migrations, seed and the services that write money (PostgreSQL 16)                                                        |
+| `packages/contracts` | `@vamos/contracts`    | Zod request/response contracts shared by api, web and admin                                                                               |
+| `packages/payments`  | `@vamos/payments`     | Provider adapters (mock, Chapa, telebirr, SMS rail) and the receipt verifier; no database                                                 |
+| `packages/feed`      | `@vamos/feed`         | Odds feed interface, mock Poisson pricing and live match simulator                                                                        |
+| `packages/config`    | `@vamos/config`       | Environment loading and the operating-mode guard                                                                                          |
+| `packages/i18n`      | `@vamos/i18n`         | UI messages: Amharic, English, Afaan Oromo, Tigrinya                                                                                      |
+| `e2e`                | `@vamos/e2e`          | Playwright end-to-end specs                                                                                                               |
+| `infra`, `scripts`   |                       | Docker, Caddy, ops scripts, load tests, SBOM                                                                                              |
 
 ## Commands
 
@@ -48,16 +95,41 @@ Node 22 and pnpm 10. Run these from the repository root.
 - Domain math lives in `packages/core` (pure, no I/O) and must have unit + property tests.
 - API input is validated with zod contracts from `packages/contracts` via `parseInput`.
 - Integration tests use a real Postgres (`createTestDatabase` from `@vamos/db/testing`).
-- **Scraper.** Scraped results reach `resultEvent` only through the gates (`applyConfirmedResult` in
-  `apps/scraper`); no code path may cancel, void or abandon an event from scraped data. See `docs/scraper.md`.
-- Excluded by policy: casino/crash/virtual games, crypto, payouts to third-party wallets.
+- **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured. Results (owner, 3 Dec 2026: settled within 20 minutes of the final whistle; docs/scraper.md R5a, R6a): API-Football is read every 3 minutes after a match; two agreeing sources settle after 5 minutes unchanged; API-Football alone after 10 minutes unchanged with nothing against it (after extra time or penalties on its 90-minute score); in cups only per-match scores vote; any other lone source waits 45 minutes, then a person; no score 3 hours after kickoff asks a person. Owner's D1 (4 Dec 2026): a match nobody bet on (no bet, no jackpot game) never asks a person about its result (docs/scraper.md R13).
+- **Hulusport prices** (owner's decision, 14 Nov 2026; `docs/plans/hulusport-feed.md`): since 8 Dec 2026 the scraper reads Hulusport's sport API with the vendored mr-hulu client (`packages/scraper/src/hulu`; `SCRAPER_HULU_URL`, `off` stops it; staff still see "mr-x"). Only while the back office switch `hulusport_pricing` is on (off by default) do markets we already price take Hulusport's fresh prices, with its margin replaced by ours. Stale prices or the switch off bring our own prices back. Hulusport matches in leagues we do not list become events of their own (feed_provider `hulusport`, priced from the board alone, suspended when stale; results from API-Football when SCRAPER_SECRET_API_FOOTBALL is set, else by hand; since 8 Dec Hulusport's API is a second source: it confirms the score (5 minutes instead of 10) or holds it for a person, never settles alone, docs/scraper.md R14), never in a league or with a team of our own catalogue. Its list is also the second kickoff source of our own events (source `mr-x`, adapter `board`, docs/scraper.md 6.1b): compared only, never creates a match.
+- **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Hulusport's, Narobet's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
+- **AI agent MCP** (owner, 1 to 4 Dec 2026: "Claude Code approve odds and other fixes"; docs/deployment.md,
+  "AI agent access"): `/agent/mcp` reads; writing needs opt-in scopes (with `admin`, never on an older
+  key): `feed_write` (names, teams, merge duplicate teams, dismiss items that move no money), `trading_write` (open betting
+  only with the bulk open's checks plus K2, approve price moves, take or confirm kickoffs, set team
+  ratings by hand), `results_write` (apply
+  results), `settings_write` (allowlisted feed switches, a competition's price source included). Each write acts as the key's admin with that
+  admin's role now, goes through the back office's server checks, is a dry run unless `confirm: true`,
+  is audited with the key's name (evidence for prices, kickoffs, results), at most 300 an hour; never
+  money, payouts, staff, keys, player data or money settings. A new tool never returns a player's
+  personal data, an agent owner's contact or a code, and goes through `sanitize` (no URL, boards
+  named mr-x and mr-z); keys are made only by an admin, shown once, stored as SHA-256, and expire.
+- included by policy: casino/crash/virtual games, crypto, payouts to third-party wallets.
 
 ## Payments
 
 - **Providers:** `chapa`, `telebirr`, and `sms`, the SMS deposit rail ported from Melabingo (`docs/plans/melabingo-payments-port.md`, operations in `docs/runbooks/sms-rail.md`).
-- **SMS rail deposits.** The exact amount (requested + 1–50 santim, unique among open deposits) is the reference. Only an SMS the gateway forwarded (or the dev simulator) or a receipt the institution served can credit; what a player pastes is only a lookup key. A credit only pays a deposit created before the money moved (core `smsPaidBy`). Another payer's phone or another amount is flagged for staff, never credited. A debit SMS never credits; it only proposes a manual payout.
-- **Manual payouts (four eyes):** the approver never claims or settles; only the operator who claimed a payout settles, releases or fails it. The worker never touches manual payouts.
-- **Payout destinations:** the player's currently registered phone wallet, or a bank account in their KYC name confirmed with an SMS code. Nothing else.
+- **SMS rail deposits.** The exact amount (requested + 1–99 santim, never a whole birr, unique among open deposits) is the reference. Only an SMS the gateway forwarded (or the dev simulator) or a receipt the institution served can credit; what a player pastes is only a lookup key. A credit only pays a deposit created before the money moved (core `smsPaidBy`). Another payer's phone or another amount is flagged for staff, never credited. A debit SMS never credits; it only proposes a manual payout.
+- **Manual payouts** (owner, 2 Dec 2026: "do not ask a second admin approval"): the admin who approved a withdrawal may claim and pay it too (migration 0089 dropped the four-eyes check); only the operator who claimed a payout settles, releases or fails it. The worker never touches manual payouts. Agent top-ups and take-backs: the admin who recorded one may approve it. Collection accounts and the shop supervisor steps keep two people.
+- **Payout destinations:** the player's currently registered phone wallet, or a bank account in their KYC name confirmed with an SMS code. Nothing else. Owner, 30 Nov 2026: a payout to the own phone wallet needs no identity verification (it goes out in the verified name, else the registered name, else the phone number); a bank account and cash at a shop counter still need a verified identity.
+- **Winnings only** (owner, 21 Nov 2026): a player may withdraw the cash balance less the deposits not yet played through (core `withdrawableAmount` over `remainingWagering`); deposited money is for betting. The server runs in licensed mode, where every real deposit (Chapa, telebirr, the SMS rail, a counter deposit) posts the ledger type `deposit`; a new way of crediting a deposit must post `deposit` too, or it would count as winnings.
+- **Owner reports** (owner, 22 Nov 2026: "never make a mistake"; `docs/plans/owner-reports.md`): every figure comes from the ledger (core `summarizeReport`), periods in Ethiopian time are exact sums of their days, closed days are frozen in `report_days` (insert and read only), and every report runs five checks; a failed check alarms the owner. Never compute a report figure from anything but the ledger.
+- **Manual deposits** (owner, 21 Nov 2026, O5): one admin (`deposits.credit`) credits a deposit that reached us but was not credited, with no second approval: once per provider transaction id, the player's own deposit as itself, ledger type `deposit`, audited, the owner alerted above ETB 5,000 (`packages/db/src/payments/manual-deposits.ts`).
+- **Deposit claims** (G5.3, G6): a player's "My deposit did not arrive" never credits by itself; Back
+  office → Money not credited suggests the player for money that arrived, and an admin credits it
+  with the SMS credit or the manual deposit (`claimId` answers the claim in the same transaction)
+  (`packages/db/src/payments/deposit-claims.ts`).
+- **Withdrawal codes** (G4, O2): a player asks for cash at a shop in the app (the amount, held at
+  once with every online rule); the 6-digit code alone, typed at any shop with player cash on, pays
+  it. One use, keyed hash only, five wrong codes a day lock a shop's code entry, unused after 24
+  hours the money goes back (`packages/db/src/cashier/withdrawal-codes.ts`).
+- **Shop ticket payout code** (owner, 21 Nov 2026, O1): printed once on the customer's ticket at sale, stored only as a salted hash, never on a screen or a reprint; paying asks for it, five wrong ones lock the ticket until HQ unlocks or waives it (`packages/db/src/retail/payout-code.ts`).
+- **Cashiers pay alone** (owner, 21 Nov 2026): a counter cash withdrawal or a winning shop ticket of any amount, with no supervisor, no HQ approval and no review for its size (exclusions, AML holds and settlement corrections still hold a withdrawal). Counter deposits keep the shop's supervisor threshold.
 - **Fixtures:** SMS parsers and receipt readers are tested against `packages/core/src/smsparse.fixtures.ts` and `packages/payments/src/receipts/fixtures.ts`; a new message shape gets a scrubbed fixture and a test.
 - **Alarms** on the SMS rail are `error` log lines with an `alarm` field (no metrics endpoint).
 
@@ -80,3 +152,5 @@ The account is on the Pro plan with a tight 5-hour limit, so always match the mo
 - Run a single short command yourself when that is cheaper than starting an agent.
 - At most two agents at a time; check usage between waves and stop starting new work near the 5-hour limit.
 - Agents never commit; the main session verifies (typecheck, lint, tests) and commits only when asked.
+- **After a 5-hour limit reset:** follow "After a 5-hour limit or a restart: the token budget" at
+  the top of this file.

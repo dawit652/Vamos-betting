@@ -122,8 +122,17 @@ only x.5 lines with both sides are kept, and a market whose `last_update` is ove
 they are read by the next kickoff in the source's own price rows (every 10 min within 3 h,
 30 min within 24 h, 2 h within 14 days, else 6 h), slowed by the **credit guard** of its key
 (economy, minimal, stop: computed each scheduler pass from the `api_credits_*` columns of the
-key's runs this month). Its alarms are `source_broken` items with the reasons `budget_low`,
-`budget_exhausted`, `unauthorized`, `unexpected_cost` and `market_stale` (runbook
+key's runs this month). A key with a daily request limit (API-Football's odds, fix 4 Dec 2026) is
+guarded by today's limit alone (reset 00:00 UTC; under 20% left economy, 10% minimal, 1% stop),
+never by the monthly pace, and has no budget alarms (its own alarm is `rate_limit_low`). API-Football's
+odds pages (F1-F3, 5 Dec 2026; with a fixed 3 pages the Premier League's page 4, nine matches of the next
+round, was never read): its list runs in fixture-id order with the past week first, so a run reads page 1
+for `paging.total`, then from the last page back (follow-up requests: `ParseOutcome.followUps`, at most
+the adapter's `maxFollowUps` a run) until a page starts at or below the lowest fixture id the fixtures
+page names as still to come. At most `maxPages` (6) odds pages a run; a league that needs more opens
+`source_broken` with the reason `pages_missing` and texts the owner once; the next run that reads every
+page closes it. Its alarms are `source_broken` items with the reasons `budget_low`,
+`budget_exhausted`, `unauthorized` and `unexpected_cost` (runbook
 `docs/runbooks/odds-credits-low.md`); the back-office `/feed` page shows each key's credits
 and mode. The licensed-mode switch it once had (rule L3) was removed on the owner's decision.
 
@@ -174,9 +183,13 @@ same migration (`packages/db/test/app-role.test.ts` checks it).
   writes an audit record (`actor` = `SCRAPER_ACTOR`). After commit it publishes
   the live deltas the services return (as the worker does).
 - Everything is idempotent: re-running any step changes nothing.
-- Cadence (proposed, tune in shadow mode): fixtures every 15 min; results
-  every 5 min from kickoff + 90 min until the event is resulted, otherwise
-  every 60 min.
+- Cadence: fixtures every 15 min; results every 5 min from kickoff + 90 min until the event is
+  resulted (up to 6 h), otherwise every 60 min. A source whose adapter has `fastResults`
+  (API-Football by date) is read every 3 min (`RESULTS_HOT_INTERVAL_MS`) in that window (owner,
+  3 Dec 2026: results settled within 20 minutes of the final whistle; about 280 requests an hour
+  while a match waits, against 168 at 5 minutes). Every run reads all its days: kickoff evidence
+  (K2) and a source's freshness count only what the source listed in its latest ok run, so a run
+  that skipped days would hide the matches on them.
 - Not in version 1: live scores, headless-browser fetching.
 
 ## 6. Rules (normative)
@@ -190,11 +203,26 @@ Every rule has an id; tests cite the id in their names. Constants are in
   `(competitionId, homeTeamId, awayTeamId)` and kickoff proximity: after sorting
   by kickoff, an observation joins the previous cluster if it is within
   `CLUSTER_WINDOW_MS` of it. Home and away are never swapped to make a match.
+  **F1p** (G4, 4 Dec 2026; `placeholderKickoffs`): a source that lists a whole round of one
+  competition at one instant has no times for it (API-Football listed LaLiga's round 16 at Sunday
+  16:00 UTC while football-data.org gave Friday to Monday). A group of at least 5 scheduled fixtures
+  of one source at one instant is a placeholder when another upstream lists at least 3 of its
+  pairings within `KICKOFF_EVIDENCE_WINDOW_MS` and fewer than half of them at that instant; fixture
+  promotion then ignores those observations (they neither create, move nor hold a kickoff) and logs
+  `fixture kickoffs read as time unknown (F1p)`. A real common kickoff (the EFL's Saturday 15:00) has
+  the other upstream agreeing and is never one. The kickoff evidence of K1, K2 and F4d, read from the
+  database, still sees them.
 - **F2 Create.** A cluster creates an event only if: the competition policy is
   `enabled`; at least one observation says `scheduled`; the kickoff is within
   `(now + MIN_LEAD_MS, now + FIXTURE_HORIZON_MS]`; and the sources that saw it
   agree on the kickoff within `KICKOFF_TOLERANCE_MS`. Otherwise `fixture_conflict`
-  (or nothing, when the fixture is simply outside the window).
+  (or nothing, when the fixture is simply outside the window). **F2m** (G3, 4 Dec
+  2026): sources that disagree still create the event when one kickoff is given by
+  at least `MIN_INDEPENDENT_SOURCES` independent upstreams, more than all the others
+  together, with no source or upstream on both sides (typically the static openfootball
+  file missing a TV move); the event takes the earliest kickoff given (D3, as F4d
+  would), and an F4d answer on later passes counts as agreement for F6c, so the old
+  conflict closes.
 - **F3 Match an existing event.** Among scraped events with the same
   competition, home and away whose start is within `MATCH_WINDOW_MS` of the
   cluster: exactly one → that event (a reschedule keeps its `feed_ref`); none →
@@ -229,10 +257,57 @@ Every rule has an id; tests cite the id in their names. Constants are in
   (`sources_disagree`) or `fixture_conflict` is opened and nothing is moved or
   created. A cluster decided alone would flip the kickoff on every pass or
   create the fixture twice.
+- **F4d The earliest fresh kickoff** (the owner's decision D3, 23 Nov 2026; kept on 4 Dec 2026, D2:
+  a lone earlier openfootball time still wins over later live sources, as closing betting early costs
+  little and a past-posted bet can cost much;
+  `earliestFreshKickoff`, applied in `promote-fixtures.ts`). When F4 or F4c would ask a person
+  only because the sources disagree (`sources_disagree` about one scheduled event) and the
+  competition is enabled, the statements of K2 (rows each source listed at its latest successful
+  read, so the old-day row a keyless source leaves behind does not count) answer it: the earliest
+  kickoff a fresh source gives within `KICKOFF_TOLERANCE_MS` of the start → the start is kept and
+  an open item closes ("the event starts at the earliest kickoff a fresh source gives (F4d)");
+  earlier than the start, both later than `now + MIN_LEAD_MS` → the event moves there (audit
+  `scrape.fixture.kickoff_moved`, rule `F4d`, the move closes the item); every fresh source later,
+  at most `LATER_SUPPORT_MAX_MS` (48 h), while a listed source (fresh or not) still states the start
+  and the start is ahead and not 00:00 UTC → the start is kept too (H1, owner, 5 Dec 2026: TV moves
+  openfootball's static file missed, Birmingham v Watford). A person is still asked when no fresh
+  source gives a scheduled time, when any statement is a result, a void status or an invalid date,
+  when a fresh source says more than 48 h later or no source states the start any more (a later
+  move stays F4a's), or when the start or the new time is too close. An earlier or non-scheduled
+  statement that a person's confirmation of this start acknowledged (C3, below) is skipped (H2), so
+  a kickoff a person took is not moved back to the placeholder they answered. Betting then closes
+  no later than any fresh source says the match starts: a wrong source can only close it early.
+- **F4e A midnight start is a date without a time** (fix 4 Dec 2026, `dateOnlyMove`). A start at
+  exactly 00:00 UTC came from a date given without a time. Once no source agrees with the midnight
+  any more, the event takes the earliest time its sources give (any number of them), within
+  `DATE_ONLY_SHIFT_MAX_MS` (3 days), only with no bets and betting closed (re-checked under the
+  lock), its competition enabled, and the start and the new time later than `now + MIN_LEAD_MS`
+  (audit `scrape.fixture.kickoff_moved`, rule `F4e`). A real midnight kickoff has a source agreeing
+  with it and never moves here. A record whose status says the time is not fixed is no kickoff and
+  is skipped: football-data.org's `SCHEDULED` (`TIMED` once fixed), or the statuses a generic-json
+  source names in `fields.status.timeUnknown`. Such a record still counts as accepted, so the
+  page's yield stays comparable and the S1 shape check does not drop the page as `low_yield`.
+- **F4p A start that passed** (H3, owner, 5 Dec 2026; `pastStartMove`, and `pastStartKickoff` on
+  K2's statements when F4d holds). The start passed without the match starting (still
+  `scheduled`) and every source now gives one later time (within `KICKOFF_TOLERANCE_MS`; on K2's
+  statements, every fresh one, and none a result or a void status): the event takes the earliest of
+  them, from any number of sources, only with no bets and betting closed (re-checked under the
+  lock), its competition enabled, and the new time later than `now + MIN_LEAD_MS` and at most
+  `PAST_START_MOVE_MAX_MS` (7 days) ahead (audit `scrape.fixture.kickoff_moved`, rule `F4p`). Before
+  it F4 raised `event_about_to_start` on every pass and the sweep closed it as started (Tranmere v
+  Salford, 1 to 5 Dec). The move opens nothing: K2 still confirms the kickoff first.
 - **F5 Absence never cancels.** A fixture missing from a source changes
   nothing. An event no enabled source has listed in a successful run for
   `MISSING_AFTER_MS` opens `fixture_missing`. Nothing is cancelled because a
-  page did not contain it.
+  page did not contain it. Only a match still to come within `MISSING_HORIZON_MS` (7 days) is
+  flagged: a match further away is simply not on the sources' pages yet, and one that started is
+  `result_overdue`'s (R12). Open items about any other match close by themselves (owner, 3 Dec
+  2026). **F5r** (G2, 4 Dec 2026): a match no running source ever listed (`never_listed`, typically
+  one only a switched-off source gave) that nobody bet on is retired instead, once it is within
+  `RETIRE_UNLISTED_LEAD_MS` (24 hours) of kickoff: `retireUnlistedScrapedEvent` cancels it (every
+  market void, no money moves; re-checked under a row lock: scraped, scheduled, unresulted, not
+  started, no bet leg and no jackpot game), audit `scrape.fixture.retired`, and its
+  `fixture_missing` item is resolved. A match with a bet keeps the item for a person.
 - **F6 Postponed / cancelled** statuses are never applied automatically: they
   void bets. They open `cancellation_proposed` with the sources that said so.
 - **F6c Fixture conflicts close when the sources agree again.** A `fixture_conflict` raised only
@@ -279,7 +354,12 @@ Every rule has an id; tests cite the id in their names. Constants are in
   writes are `betting_open = true` (no actor), the audit `scrape.fixture.betting_opened`
   (`rule: 'F7b'`, the basis, the evidence key, `afterK1`, `calibration`) and the waiting items resolved by the
   scraper; the live delta is published after the COMMIT. A trader's close, a dismissed item, a
-  held re-price or `auto_open` off keeps the event closed.
+  held re-price or `auto_open` off keeps the event closed. Each pass counts the waiting events it
+  left closed by the first condition that failed (`held` in the `auto open run` log line, at info
+  every 15 minutes while events wait): `kickoff:<reasons>` (not confirmed, e.g.
+  `kickoff:not_stable`), `kickoff_question`, `reprice_held`, `person_decided`, `uncalibrated`
+  (neither O1 nor O1m), `price_checks` (O2), `policy`, `not_waiting`, `changed`, `no_evidence`.
+  `scripts/review-study.sh` (section M) shows the last lines.
 
 ### 6.1b Two kickoff sources everywhere (plan task 1.4)
 
@@ -295,12 +375,23 @@ with no trader's tick (A-5), also more than `KICKOFF_CONFIRM_LEAD_MS` ahead:
   reports more than 0 credits raises `unexpected_cost`. Default mode stays `odds`: nothing changes for
   existing sources. Draft: `docs/scraper-plan/data/source-theoddsapi-events-en1.json` (enable per competition
   in shadow first).
+- **mr-x, a board's list** (owner, 8 Dec 2026: "make mr-hulu a second match feed source for comparison";
+  The Odds API is cancelled and its sources have been off since 2 Dec, so API-Football was the only voice).
+  The Hulusport reader (`tasks/hulusport.ts`) writes each fresh prematch list (every 5 minutes) into the
+  source `mr-x` (adapter `board`, upstream `mr-x`; `tasks/hulusport-fixtures.ts`): only matches that are our
+  events (both teams resolve and exactly one scraped event of that home and away starts within
+  `CLUSTER_WINDOW_MS`), as scheduled fixtures with the event's competition. The scheduler never runs a
+  `board` source (`runSource` answers `skipped`), alias re-resolution leaves its rows alone (the reader
+  rewrites them), and fixture promotion keeps its rows only where one of our events is
+  (`withoutBoardOnlyFixtures`, F3's pairing and window): it never creates a fixture or holds a creation.
+  K1 to K6, F4 and F4d read it like any source. It is made **off** (`ensureBoardSource`); on, the list is
+  read even with `hulusport_pricing` off. A failed list read is a failed run (not fresh).
 - **The spine.** API-Football's by-date source (upstream different from `TheOddsAPI`) is the second voice.
   `countIndependent` already counts the two upstreams as two (K-rules unchanged: tolerance
   `KICKOFF_TOLERANCE_MS`, K1 closes at once on a lone earlier time, disagreement never confirms).
 - **Freshness of a list that never shows an ended match.** C1 needs both sources _fresh_, which needed a
   listed row that ended long ago; /events (like /odds) only lists matches not yet started. **Only a free
-  events source** (`theoddsapi` with `mode: 'events'`) is now also _known_ when its latest `ok` run started at
+  events source** (`theoddsapi` with `mode: 'events'`) **or a board's list** (adapter `board`) is now also _known_ when its latest `ok` run started at
   least `MIN_MATCH_DURATION_MS + SOURCE_STALE_AFTER_MS` after the kickoff of a fixture it had seen, and no
   longer lists it. Every other source stays strict: one that merely drops an ended match is neither known nor
   stale (test `rows a source no longer lists make it neither known nor stale`). A new events source counts
@@ -337,20 +428,34 @@ Definitions (used by every rule below):
   (`startTime`, `confirmedAt`, `evidenceKey`). A statement is _acknowledged_ when the record names exactly the
   event's current `start_time` and `statement.changed_at <= confirmedAt`; a record for another start is
   ignored, so any kickoff move voids it.
-- **Confirmed kickoff** at `now`: **C1** no dissenting statement and agreeing statements of fresh sources
-  from at least `MIN_INDEPENDENT_SOURCES` independent upstreams; or **C2** no dissenting statement,
-  `now >= start - KICKOFF_CONFIRM_LEAD_MS` and an agreeing statement of a fresh source with
-  `changed_at <= now - KICKOFF_STABLE_MS`; or **C3** a person record for this start and every dissenting
-  statement acknowledged.
+- **Blocking dissent:** every dissenting statement except a later scheduled fixture (D3, 23 Nov 2026):
+  betting closes at the start, before the time such a statement gives, so it cannot keep betting open
+  past the real kickoff. It is still named (`sources_disagree`) among the reasons of an unconfirmed kickoff.
+- **Supporting statement** (H1, owner, 5 Dec 2026): an agreeing statement, or a later scheduled fixture
+  at most `LATER_SUPPORT_MAX_MS` (48 h) after a start that is not 00:00 UTC (F4e's) while an agreeing
+  statement, fresh or not, still states the start. Betting closes at the start, before the time it gives.
+  A start no listed source states is never confirmed on later times.
+- **Confirmed kickoff** at `now`: **C1** no blocking dissent and supporting statements of fresh sources
+  from at least `MIN_INDEPENDENT_SOURCES` independent upstreams; or **C2** no blocking dissent,
+  `now >= start - KICKOFF_CONFIRM_LEAD_MS` and a supporting statement of a fresh source with
+  `changed_at <= now - KICKOFF_STABLE_MS`; or **C3** a person record for this start and every blocking
+  dissenting statement acknowledged. Taking a kickoff in the review queue ("Apply kickoff", or the
+  agent key's `apply_kickoff`) writes this record for the new start (H2, owner, 5 Dec 2026).
 - **Evidence key:** SHA-256 (hex) of the canonical JSON array `[startISO, statements]`, statements sorted by
   source id, kind and kickoff, each `[sourceId, kind, status, kickoffISO, changedAtISO]`: it names exactly
   what a person was shown.
 
 | Constant                     | Value  | Used by    |
 | ---------------------------- | ------ | ---------- |
-| `KICKOFF_CONFIRM_LEAD_MS`    | 72 h   | C2         |
+| `KICKOFF_CONFIRM_LEAD_MS`    | 30 d   | C2         |
 | `KICKOFF_STABLE_MS`          | 24 h   | C2         |
 | `KICKOFF_EVIDENCE_WINDOW_MS` | 7 days | statements |
+| `LATER_SUPPORT_MAX_MS`       | 48 h   | H1         |
+| `PAST_START_MOVE_MAX_MS`     | 7 days | F4p        |
+
+`KICKOFF_CONFIRM_LEAD_MS` was 72 h until the owner's decision of 22 Nov 2026 to unlock the odds of
+matches more than 72 hours away: a single fresh source that has held the kickoff for 24 hours, with
+no source disagreeing, now confirms it up to 30 days ahead (every match we list).
 
 Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_MS`, `MIN_MATCH_DURATION_MS`,
 `MIN_LEAD_MS`.
@@ -381,8 +486,11 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   bets) also needs betting **closed**; with betting open it is a `kickoff_change` with reason `betting_open`
   (warning). F4a (independent upstreams agree) still applies with betting open.
 - **K5 Void statuses stay with a person.** Postponed, cancelled and abandoned statements never trigger K1,
-  never change a status and never void anything (F6 and R7 unchanged); they only make the kickoff
-  unconfirmed.
+  never change a status and never void anything (F6 and R7 unchanged); they make the kickoff unconfirmed.
+  **K5v** (H4, owner, 5 Dec 2026: Rayo v Athletic stayed open while a source said postponed): such a
+  statement of a fresh source that nobody acknowledged closes open betting the way K1 does (same
+  conditions, audit `scrape.fixture.betting_closed` with `rule: 'K5v'` and the statements). Nothing is
+  voided and the status does not change: F6's `cancellation_proposed` item stays the person's question.
 - **K6 Idempotent and race-safe.** K1 changes something only while `betting_open` is true, so a second pass
   with the same data changes nothing (no audit, no item refresh). The scraper and the API take the event row
   lock and re-read event, statements and person record inside the transaction before deciding.
@@ -394,7 +502,23 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   person (S-5): a `finished` result of a scraped event entered in Trading
   (`POST /admin/trading/events/:id/result`) before `kickoff + MIN_MATCH_DURATION_MS` is refused with
   409 `match_not_over` (the details give the earliest moment); cancelling or postponing is never
-  delayed.
+  delayed. A result observation whose kickoff is more than `KICKOFF_TOLERANCE_MS` from the event's
+  start may be another match: `result_conflict` (`kickoff_mismatch`), for the gate and for a
+  trader's confirmation alike, except under R1b.
+- **R1b Another kickoff, safe to settle** (G5, 4 Dec 2026; `resultKickoffMove`). When every result
+  observation of the match agrees (within `KICKOFF_TOLERANCE_MS`) on one kickoff other than the
+  event's start, at most `RESULT_KICKOFF_SHIFT_MAX_MS` (48 hours) away, the mismatch is no finding
+  and the match is resulted as played then (R1's floor counts from the later of the two). Betting
+  on a scraped event closes at its start, so a LATER real kickoff is safe when
+  `MIN_INDEPENDENT_SOURCES` independent upstreams give it (it is the same match), or with nothing
+  at stake; an EARLIER one only with nothing at stake (bets taken after the real kickoff would
+  settle). Nothing at stake means no open bet (online or shop ticket) and no jackpot game
+  (`eventInJackpot`; a jackpot settles from the result too); `nothingAtStakeLocked` checks it again
+  when the result is applied, with the event, its markets and its selections locked in
+  `resultEvent`'s order (a bet being placed holds its selections until it commits), so a bet taken
+  meanwhile holds the result. A lone source with open bets, sources split, or a larger move stays a
+  question for a person. The event's start is not changed here (K1 to K6 and their
+  `kickoff_change` items do that).
 - **R2 Agreement.** A result is confirmed only if at least
   `MIN_INDEPENDENT_SOURCES` distinct **upstreams** each have a current
   `finished` observation for the fixture, with `scoreBasis = regular_time`, and
@@ -417,14 +541,34 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   (`DEFAULT_RESULT_CONFIRM_MS`, never below `MIN_RESULT_CONFIRM_MS`) and no
   observation changed to a conflicting state in that time.
 - **R5 Apply.** With the competition's `auto_results` on, the policy `enabled`
-  and `extra_time` off, apply with `resultEvent(status 'finished')`; otherwise
+  and `extra_time` off (or on, under R5a), apply with `resultEvent(status 'finished')`; otherwise
   open `result_ready` (with the exposure, R9) and a trader confirms. A policy
-  that is switched off (S4) or has `extra_time` (a source wrongly configured as
-  regular time could pass a longer-play score off) never applies by itself.
-  Same service either way.
+  that is switched off (S4) never applies by itself. Same service either way. An automatic result
+  also closes the event's open `score_basis_unknown`, `result_conflict` and `cancellation_proposed`
+  items: the gate applied it only with nothing against it (owner, 3 Dec 2026).
+- **R5a Cups: only per-match scores vote** (owner, 3 Dec 2026). In a competition with `extra_time`
+  on, a source configured as regular time for the whole competition could pass a longer-play score
+  off, so it never decides there. When an upstream that reads each match's basis
+  (`PER_MATCH_BASIS_UPSTREAMS`: API-Football, football-data.org) gives a regular-time score, only
+  those upstreams vote (R2, R6a); the other scores still count for dissent (R3) and basis (R10) and
+  must stand R4's wait. Without such a score the cup match goes to a person (`result_ready`), as
+  before.
 - **R6 Single source.** A final score from only one upstream, still alone
-  `UNVERIFIED_AFTER_MS` after the earliest possible end, opens
+  `UNVERIFIED_AFTER_MS` (45 minutes; owner, 3 Dec 2026, it was 6 hours) after the earliest
+  possible end, opens
   `result_unverified`. A trader can apply it, audited as an override.
+- **R6a One source that may decide alone** (owner's decision, 2 Dec 2026: "auto after 20 min";
+  3 Dec 2026: settled within 20 minutes of the final whistle, so the wait is now 10 minutes).
+  A final score that only API-Football reports (`SINGLE_SOURCE_RESULT_UPSTREAMS`, upstream
+  `api-sports`) is applied without a person once every observation of the match has stood
+  `SINGLE_SOURCE_CONFIRM_MS` (10 minutes, never less than the R4 wait), with nothing against it:
+  no finding at all (kickoff, score basis, dispute), a regular-time score (after extra time or
+  penalties, AET or PEN, API-Football's `score.fulltime` is the 90-minute score when it and
+  `score.extratime` add up to the goals; otherwise the basis is unknown and a person decides, R10),
+  the half time
+  when the event needs it, and the competition automatic as in R5. Any other lone upstream, or any
+  doubt, keeps R6. Two agreeing sources wait the R4 time, 5 minutes since the same decision (it was
+  15), so one source is never quicker than two.
 - **R7 No automatic cancel/void.** Results with status `cancelled`,
   `abandoned` or `postponed` are never applied automatically (they void bets):
   `cancellation_proposed`.
@@ -463,13 +607,42 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     source to `unknown` for the play-off weeks, or switch the competition's **extra time** on.
 - **R11 Idempotent.** Applying a result again changes nothing.
 - **R12 Overdue.** An event of an enabled competition that is still scheduled and unresulted
-  `MIN_MATCH_DURATION_MS + UNVERIFIED_AFTER_MS` after kickoff (7 h 45 min), with no open result item about
+  `OVERDUE_AFTER_KICKOFF_MS` after kickoff (3 hours; owner, 3 Dec 2026, it was 7 h 45 min), with no open result item about
   it (`result_ready`, `result_unverified`, `result_conflict`, `result_correction`, `score_basis_unknown`,
   `cancellation_proposed`), opens `result_overdue` with the event's exposure (R9). The gates only speak about
   a score they have seen, so without this a match no source has a score for was silent forever. A person
   looks the score up on an official site and enters it in Trading. Dismissing the item silences it for
   24 hours. It closes by itself when the event has a result, its kickoff moved later or another result item
   opens. It applies, cancels and voids nothing.
+- **R13 Nobody bet, nobody asked** (owner's decision D1, 4 Dec 2026). About a match nobody bet on
+  (`nobodyBetOn`: no bet leg of any status, online or shop ticket, and no jackpot game) no result
+  question goes to a person: the result pass opens no `result_ready`, `result_unverified`,
+  `result_conflict`, `score_basis_unknown` (`NOBODY_BET_QUIET_KINDS`) and R12 no `result_overdue`, as
+  no money depends on its result. The gates still apply a result by themselves when the sources
+  agree (R2 to R6a, R1b), so team ratings keep learning; a disagreement, a lone source, an unknown
+  basis or no score at all leaves the match without a result, and a person may still enter one in
+  Trading. Scraped events take no bet after their start, so "nobody bet" is final once the match
+  kicked off. `cancellation_proposed` (R7) and `result_correction` (R8) still ask.
+- **R14 Hulusport's API as a second source for Hulusport-only matches** (owner, 8 Dec 2026: "add
+  mr-hulu as a second result source"). The results of a Hulusport-only match (feed provider
+  `hulusport`, ref `e<match id>`) still come from API-Football (R6a: its 90-minute and half-time
+  scores). Once API-Football has a final score, Hulusport's API is asked about the same match (its
+  own document: status and score) while the back office switch `hulusport_pricing` is on, and
+  `decideHulusportResult` weighs it:
+  - the same score, and API-Football's match ended in 90 minutes (FT): the wait is 5 minutes instead
+    of 10, once Hulusport's score has stood 5 minutes too (one source is never quicker than two);
+  - another score, or `cancelled` or `postponed`: nothing is applied, a person decides (R3, R7); the
+    pass counts it as `held` and logs a warning. If Hulusport corrects itself, the match goes on;
+  - after extra time or penalties (AET, PEN) its score may include them, so it is not compared;
+  - not finished there (live, not started), not found, not read (HTTP error, 403, circuit open), the
+    switch off, or `SCRAPER_HULU_URL=off`: API-Football alone after 10 minutes, as before;
+  - a lone Hulusport score never settles anything (R6: a lone other upstream is for a person), and
+    Hulusport is not asked about a match API-Football has not finished. A retired board's plain
+    number ref is not asked either.
+    The scores applied are always API-Football's; the audit entry `scrape.board.result_applied` adds
+    `mrx`: `agrees`, `silent`, `not compared` or `absent`. Matches in leagues we list are not affected:
+    their results stay with R2 to R6a. Code: `decideHulusportResult` (packages/scraper),
+    `createHulusportResultsReader` and `runBoardResults` (apps/scraper).
 
 #### Trust and the result ladder in shadow
 
@@ -589,17 +762,17 @@ do, in one line of at most 160 characters with no personal data (`buildOwnerAler
 Nothing the alarming code does changes; the alert is added in the same transaction that opens the item
 (a small one of its own where the alarm was only a log line).
 
-| Alarm                                                                                                            | Written when                                               | Alert key                                    |
-| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------- |
-| `source_broken` (shape, or invalid configuration)                                                                | the item opens                                             | `source_broken\|<source id>`                 |
-| `source_stale` (S5)                                                                                              | the item opens                                             | `source_stale\|<source id>`                  |
-| `budget_low`, `budget_exhausted`, `budget_projection`, `unauthorized`, `unexpected_cost` (4.8)                   | the item opens, or `budget_low` becomes `budget_exhausted` | `<reason>\|<credit key>`                     |
-| `rate_limit_low` (6.7a)                                                                                          | the item opens                                             | `rate_limit_low\|<key variable>`             |
-| `ladder_shadow_failed`                                                                                           | once per pass that fails                                   | `ladder_shadow_failed`                       |
-| `market_family_moved` (6.5a)                                                                                     | the weekly family job suspends, returns or ends a family   | `market_family_moved\|<family>\|<week>`      |
-| `sms_receipt_rejected`, `sms_balance_drift`, `sms_gateway_silent`, `sms_review_backlog`, `manual_payout_waiting` | the check finds it, at most once per interval and key      | `<alarm>` (plus the SMS, or the institution) |
+| Alarm                                                                                                                                        | Written when                                               | Alert key                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------- |
+| `source_broken` (shape, or invalid configuration)                                                                                            | the item opens                                             | `source_broken\|<source id>`                 |
+| `source_stale` (S5)                                                                                                                          | the item opens                                             | `source_stale\|<source id>`                  |
+| `budget_low`, `budget_exhausted`, `budget_projection`, `unauthorized`, `unexpected_cost` (4.8)                                               | the item opens, or `budget_low` becomes `budget_exhausted` | `<reason>\|<credit key>`                     |
+| `rate_limit_low` (6.7a)                                                                                                                      | the item opens                                             | `rate_limit_low\|<key variable>`             |
+| `ladder_shadow_failed`                                                                                                                       | once per pass that fails                                   | `ladder_shadow_failed`                       |
+| `market_family_moved` (6.5a)                                                                                                                 | the weekly family job suspends, returns or ends a family   | `market_family_moved\|<family>\|<week>`      |
+| `sms_receipt_rejected`, `sms_balance_drift`, `sms_gateway_silent`, `sms_review_backlog`, `manual_payout_waiting`, `manual_payout_claim_idle` | the check finds it, at most once per interval and key      | `<alarm>` (plus the SMS, or the institution) |
 
-`market_stale` and `odds_out_of_line` are per match and do not alert. Deduplication: the worker texts one
+`odds_out_of_line` is per match and does not alert (`market_stale` is a log line, G6). Deduplication: the worker texts one
 key at most once per `OWNER_ALERT_MIN_INTERVAL_MINUTES` (default 30), counted from the time the alarm was
 raised, with one Redis key per alert key (`vamos:owner-alert:sent:<key>`); an alert inside the window is
 dropped and logged. If every number fails the window is given back and BullMQ retries the job. The SMS rail
@@ -623,6 +796,26 @@ jk bb as ac ca cd ud sv fsv vfb vfl tsg ssc`, with a number just before one at t
   resolves only when exactly one catalogue team of the sport matches (`via: name_relaxed`); otherwise
   the name stays unknown, as before. Competitions are never relaxed. A test on the seeded catalogue
   checks that no team name with a legal form added resolves to another team.
+- **L1 A mapping is learned by every source (owner, 23 Nov 2026; `docs/plans/name-learning.md`).** A
+  TEAM name no level above knows, that a person (or N4) mapped for ANOTHER source (a source-scoped
+  alias), resolves to that team (`via: learned`) when exactly one such team fits the record's
+  competition: the team has an event in it, or the competition is one country's (its category has a
+  country code) and the team has an event in a competition of the same country. An international
+  competition needs the first. Without a resolved competition, with no fitting team or with several,
+  the name stays unknown. A mapping that looks wrong (`suspiciousAlias`, L3) is never spread, nor a spelling
+  that several catalogue teams' names contain ("dynamo"). A COMPETITION name is learned only when it carries its provider's id, as
+  API-Football's do ("England - Premier League [39]"): the same spelling mapped for any other source
+  resolves; a plain name ("Ligue 1") never does, since several countries use it.
+- **L3 Guarded learning (23 Nov 2026).** No suggestion (N3), no automatic alias (N4) and no learned resolution
+  (L1) links a name to a reserve, youth, women's or national team unless the name says so (`variantConflict`:
+  II, B, 2 at the end, U17-U23, Sub 20, Jong, Primavera, W, Women, Frauen, Femenino..., or a team named only after
+  a country). N4 maps by itself only when two of the name's fixtures in the run agree on the team
+  (`AUTO_ALIAS_MIN_FIXTURES`), and `SCRAPER_AUTO_ALIAS` is on in the production compose. A daily check lists recent
+  aliases that look wrong for the owner (`docs/scraper-operations.md`).
+- **L2 A league by its provider id.** An unknown competition name with a provider id ("... [39]")
+  that no spelling knows resolves (`via: provider_id`) to the one competition that a source of the
+  SAME upstream mapped under another spelling with the same id: a renamed league is not asked again.
+  Team names carry no provider id in the stored rows, so teams are learned by L1 and N4 only.
 - **N2a Aliases act on stored data.** Removing or changing an alias (or a
   catalogue name) changes what is already stored: the promotion pass re-resolves
   the current observations of the sport when the names/aliases changed, un-maps
@@ -646,6 +839,28 @@ jk bb as ac ca cd ud sv fsv vfb vfl tsg ssc`, with a number just before one at t
   full-time upstreams protect the competition's results (R2); never after a person dismissed the name or removed an
   alias of the spelling. Only a source's fetch applies it. It writes an alias and nothing else: events, prices
   and results follow through re-resolution and the gates as for any alias.
+- **N5 Duplicate teams (owner's P3, 5 Dec 2026; `packages/db/src/scrape/team-merge.ts`).** One club is one
+  catalogue team.
+  - **Guard.** Adding a team (the review queue's add_team, by a person or the agent key) is refused with
+    `team_exists` when its normalised name or short name already is a team's name, short name or alias, and with
+    `team_similar` when a team of the same country (or one without a country) has the same name with the legal
+    form taken off (N2b), or else exactly one such team's name holds all the new name's words, or the other way
+    round ("Jagiellonia" and "Jagiellonia Bialystok"). The refusal names the candidates: map the name to one, or
+    send `force` when it really is another club. A board team is never a candidate.
+  - **Merge** (Back office → Feed → Aliases → Merge duplicate teams; the agent's `admin_teams_merge`;
+    `trading.status`; audited `scrape.team.merged`): the duplicate's events, source listings, price rows,
+    aliases, names (as aliases for every source), ratings (when the kept team has none) and logo move to the
+    kept team. A catalogue duplicate is deleted. A board team keeps its own board matches and stays for them
+    (a board finds its team by its own spelling first, so a merge never changes which board matches are
+    created); our sources find the kept team under its names. A board team is kept only over another board
+    team (both created by boards, e.g. two boards' spellings of one club), never over a catalogue team.
+    Refused when the two teams played each other (two clubs).
+  - **Twin events.** When the same match exists under both teams (one competition, the same home and away team
+    after the merge, both open, kickoffs at most 48 hours apart: `TWIN_WINDOW_MS`), the copy nobody bet on (no bet
+    leg, no jackpot game) is cancelled (every market void, no money moves), its fixture key is freed
+    (`…|merged:<id>`) and its review items close. The copy with bets stays, else the one a source listed last,
+    else the older one. Both with bets, or a copy already live: refused, a person decides. A dry run (Preview in
+    the back office, the agent without `confirm`) runs the whole merge and rolls it back.
 - **T1 Time zones.** `zonedToUtc` uses an explicit IANA zone. A local time that
   does not exist (DST gap) or is ambiguous (DST overlap) is rejected with an
   issue; the record is dropped. Never guessed.
@@ -655,6 +870,17 @@ jk bb as ac ca cd ud sv fsv vfb vfl tsg ssc`, with a number just before one at t
 - **O1 Calibrated teams.** Both teams' `ratings` must carry `matches >=
 MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   ratings are never used to price real bets.
+- **O1h Board backing (18 Nov 2026, the owner's locked odds).** Teams that are not both calibrated
+  and a fresh Hulusport board linked to the event (switch `hulusport_pricing` on,
+  BOARD_PRICES_MAX_AGE_MS) that explains its own 1X2 and goal line (`boardGoalsFit`, the conditions
+  of O5): the WHOLE book is priced from the board's expected goals (`priceFootball`, then the
+  factory's markets from the same goals, then `boardRule` over the markets the board quotes), key
+  `brd1|<digest>` (`isBoardPricedKey`). It counts as a market price that backs opening: the re-price
+  takes it (A-1 waives the bound for the first one on a closed match without bets), the hand-over
+  closes `ratings_uncalibrated` and asks to open, F7b and a person may open it (O1m's
+  `backedByMarket` and `assertScrapedEventMayOpen` accept the board key in any competition), and A2
+  suspends it (`market_lapsed`) as soon as the board is no longer fresh. Calibrated teams keep the
+  model with `boardRule`.
 - **O1m Market backing (2026-11, R-1 of `docs/feed-quality-plan.md`).** Opening betting (F7b, a
   trader's "Open betting" and the Trading switch) needs O1 **or** O1m. O1m: its competition's policy
   takes market prices, the event's stored prices
@@ -755,10 +981,15 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   - A market-priced event whose market is no longer usable **keeps its prices**: it does not fall
     back to the model by itself (a person switches the competition back to `model` if wanted).
     Within `MARKET_LAPSE_LEAD_MS` of kickoff its markets are suspended until a fresh market prices
-    it again (A2); a `market_stale` alarm opens within 24 h, whatever the reason (P-7).
+    it again (A2); within 24 h of kickoff each pass logs a warning `alarm: market_stale`, whatever
+    the reason (P-7). It is no review item (owner, 4 Dec 2026, G6: nobody can act on it and the kept
+    prices expire by themselves); an item opened before closes on the next pass.
   - An event priced from the market whose teams are not calibrated is handed to a trader's "Open
     betting" item only when O1m holds (3 distinct books, one sharp); with auto_open on, F7b then
-    opens it once the kickoff is confirmed (K2). Re-pricing itself never opens betting.
+    opens it once the kickoff is confirmed (K2). Re-pricing itself never opens betting. While such
+    a match only waits for bookmaker prices nobody has anything to do, so its `ratings_uncalibrated`
+    item is parked (resolved by the scraper as `{"decision":"awaiting_market"}`, fix 4 Dec 2026) and
+    handed over like an open one, once: a dismissed approval is not asked again.
   - The `odds_approval` payload says where the prices came from (`pricing`: `source`, `books`,
     `residual`, or the `fallback` reason: `no_consensus`, `no_totals` or `poor_fit`); the audit
     of `scrape.fixture.repriced` and
@@ -771,7 +1002,7 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   `docs/feed-quality-plan.md`).** A half-time market (`ht_1x2`, the only market type with
   `period: 'half_time'`) settles on the half-time score, so an event that has one waits for a half
   time before R2 applies its result. Where no source gives half time, every such result waited for
-  R6 (7 h 45 min after kickoff) and a person. With `SCRAPER_HALF_TIME_MARKETS=covered`:
+  R6 (2 h 30 min after kickoff) and a person. With `SCRAPER_HALF_TIME_MARKETS=covered`:
   - A competition is **covered** when at least one ENABLED source gives a full-time score with a
     half time (`sourceCapabilities`: `fullTime && halfTime`, the "HT" column of `sources coverage`)
     and one of its configured competition labels resolves to the competition (N2, through the
@@ -807,12 +1038,13 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   1.01 to 1000 ignored). Markets the books do not quote (handicaps, both teams to score, half time,
   correct score, lines no book lists) are never touched.
   - **Always (measurement):** the selections priced above it are listed (`outOfLine`, ours and the
-    best book's price and name). The re-pricing pass raises a `source_broken` item with reason
+    best book's price and name). While they are not capped, the re-pricing pass raises a warning
+    `source_broken` item with reason
     `odds_out_of_line`, subject `odds_out_of_line|<eventId>`, payload `selections` (each with
     `ourOddsMilli`, `bestOddsMilli`, `bestBookmaker`), `capped`, `eventId`, `feedRef`, `kickoff`. It
     is refreshed every pass while it holds and resolved when no selection is out of line any more,
     or when the event leaves the pass (kickoff within `MIN_LEAD_MS`, a result, policy removed). It is
-    not looked at while a market-priced event keeps old prices (market_stale speaks then) and is
+    not looked at while a market-priced event keeps old prices (the market_stale warning speaks then) and is
     closed for teams that are not calibrated (they are not priced from). The audit of
     `scrape.fixture.repriced` (and of the hand-over) carries `outOfLine` and `capped`.
   - **`SCRAPER_CAP_AT_BEST_PRICE=off` (default):** the prices stay as they are; the item is a
@@ -822,8 +1054,9 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
     cap pushes outside the overround bounds, or a cap larger than O3's bound, is held for a person
     like any re-price. The pricing key gets the capped selections appended
     (`<key>|cap:1x2|1=2000,…`, `cappedPricingKey`), so a move of the best book price alone re-prices
-    the event (and when the books lengthen again, the cap lifts and our own price comes back). The
-    item is info ("capped"). A trader's `apply_reprice` of a capped model proposal compares the
+    the event (and when the books lengthen again, the cap lifts and our own price comes back). A
+    capped event needs nothing from a person, so no item stays open: it closes as "capped at the best
+    bookmaker price automatically" (owner, 3 Dec 2026: 202 such notices filled the queue). A trader's `apply_reprice` of a capped model proposal compares the
     ratings without the cap part (`uncappedPricingKey`).
   - A new event (no id yet) has no book prices: the first re-pricing pass applies O7.
   - Switch it on after the shadow measurement (the open and resolved `odds_out_of_line` items, and
@@ -924,6 +1157,35 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   closed in one transaction that locks the event row, then its items, and checks the conditions
   again. Nothing else changes (no event, market, price, bet or `scrape_event_pricing`), and a second
   pass closes nothing.
+- **Q2 Stale review items.** The second part of the sweeper (`sweepStaleReviewItems`, right after Q1
+  in the promotion pass). Three cases, same style as Q1 (resolution `auto: <reason>`, resolved by the
+  scraper, audit `scrape.review.swept` with `rule: 'Q2'` per item, a transaction per subject or item
+  that locks and reads again, idempotent, nothing else changes):
+  `source_disabled`: `source_broken` and `source_stale` items on `source|<id>` whose `scrape_sources`
+  row does not exist or has `enabled = false` (other subjects, such as credit alarms, are left
+  alone); `name_not_seen`: `unknown_team` and `unknown_competition` items with
+  `updated_at < now - NAME_NOT_SEEN_MS` (7 days; `openReviewItem` moves `updated_at` on every sighting,
+  so no source showed the name for a week). The items are resolved, not dismissed: no
+  `payload.dismissals` is added, so a name that appears again opens a new item and N4 auto-aliasing
+  treats it as new.
+  **Q2c (owner, 23 Nov 2026)**, questions the match has answered (`matchItemReason`):
+  `kickoff_change` (also K1's `|earlier`) once the match has a result, was cancelled or kicked off,
+  but never when a bet has a leg on it (a person checks for bets after the real kickoff);
+  `fixture_missing` once it has a result or was cancelled (a match past its start without a result
+  stays, `result_overdue` follows it); `fixture_conflict` once it kicked off or ended, and for a
+  fixture never created `FIXTURE_DAY_PAST_MS` (2 days) after the day in its feed_ref. Reasons
+  `event_resulted`, `event_cancelled`, `event_started`, `fixture_past`. Results are never swept,
+  except under Q2d.
+  **Q2d (owner's decision D1, 4 Dec 2026; R13)**, result questions nobody needs to answer:
+  `result_ready`, `result_unverified`, `result_conflict`, `score_basis_unknown` and `result_overdue`
+  about a match that has started and that nobody bet on (no bet leg of any status, no jackpot
+  game): reason `nobody_bet`. It closes the items opened before R13; a match with a bet or a
+  jackpot game keeps its items.
+  **Q2e (G2, 4 Dec 2026)**, names from a switched-off source: `unknown_team` and
+  `unknown_competition` items whose `payload.sourceId` has no enabled `scrape_sources` row close at
+  once (reason `source_disabled`, same resolution as `name_not_seen`). The alias re-resolution after
+  a mapping change (`reresolveChangedAliases`) no longer re-raises the unknown names of a
+  switched-off source.
 - **M1 Prices at betting close (2026-11, M-1 of `docs/feed-quality-plan.md`; measurement only).** The
   promotion pass (`captureClosePrices`, after F7b) records once, for every scraped, scheduled,
   unresulted event with betting open whose betting closes within `CLOSE_CAPTURE_WINDOW_MS` (10 min;
@@ -1075,7 +1337,7 @@ normative):
 | `SCRAPER_ROBOTS`                   | `enforce`        | `enforce` or `off`; `off` is refused in licensed mode                                                                                                                                                                  |
 | `SCRAPER_PORT`                     | `4200`           | health server (0 = off)                                                                                                                                                                                                |
 | `SCRAPER_MAX_CONCURRENCY`          | `4`              | parallel hosts                                                                                                                                                                                                         |
-| `SCRAPER_RESULT_CONFIRM_MINUTES`   | `15`             | R4 wait, minimum 5                                                                                                                                                                                                     |
+| `SCRAPER_RESULT_CONFIRM_MINUTES`   | `5`              | R4 wait, minimum 5                                                                                                                                                                                                     |
 | `SCRAPER_MIN_RATING_MATCHES`       | `8`              | O1                                                                                                                                                                                                                     |
 | `SCRAPER_HALF_TIME_MARKETS`        | `all`            | O6: `all`, or `covered`: half-time markets only where a source gives half time                                                                                                                                         |
 | `SCRAPER_CAP_AT_BEST_PRICE`        | `off`            | O7: `off` (flag only), or `on`: cap the 1X2 and over/under prices at the best fresh book price                                                                                                                         |
@@ -1184,7 +1446,8 @@ command line is wrong. Commands that need the database use `DATABASE_URL` from
 | `sources upsert --file source.json`                                                | Checks the config with `createAdapter` (the runner's own check, so config errors such as a score without a status map are listed), then upserts.                                                                                                       |
 | `dry-parse --source-file source.json --document page.html`                         | Parses a saved page; prints observations and issues. No database, no network. Options: `--url`, `--at`, `--content-type`, `--limit`.                                                                                                                   |
 | `dry-fetch --source-file source.json`                                              | Fetches the planned URLs through the `PoliteFetcher` (allow-list, robots.txt, rate limit; the `auth` key from its `SCRAPER_SECRET_*` variable) and parses; prints only. Writes nothing.                                                                |
-| `aliases import --file aliases.csv`                                                | Bulk team and competition aliases. Idempotent; one bad row stops the import and nothing is written.                                                                                                                                                    |
+| `aliases import --file aliases.csv [--skip-problems]`                              | Bulk team and competition aliases. Idempotent; one bad row stops the import and nothing is written; with `--skip-problems` (the deploy, L4) bad rows are skipped and an alias someone removed is never added again.                                    |
+| `aliases export`                                                                   | Every alias in the import's columns on standard output (L4).                                                                                                                                                                                           |
 | `aliases list [--kind team\|competition] [--q text]`                               | Aliases newest first with their ids; `--q` matches the name or the target.                                                                                                                                                                             |
 | `aliases remove --id <id>`                                                         | Removes one alias (audited). The next promotion pass re-resolves the observations that used it.                                                                                                                                                        |
 | `ratings backfill --file results.json --competition <slug> [--dry-run]`            | Learns ratings from historical results; prints before and after per team.                                                                                                                                                                              |

@@ -169,8 +169,8 @@ test('cash out a running accumulator through the confirm sheet', async ({ page }
 
   let offerNet = '0';
   await test.step('My Bets offers to cash out the bet with the won leg', async () => {
-    await page.goto('/my-bets');
-    const card = page.locator('article').filter({ hasText: `Bet ${survivor.shortId}` });
+    await page.goto('/my-bets?tab=open');
+    const card = page.locator('article').filter({ hasText: `#${survivor.shortId}` });
     await expect(card).toBeVisible();
     await expect(page.locator('article')).toHaveCount(1);
     const button = card.getByRole('button', { name: /^Cash out ETB / });
@@ -187,9 +187,9 @@ test('cash out a running accumulator through the confirm sheet', async ({ page }
 
   const other = await page.context().newPage();
   await test.step('a second tab of the player shows the bet on My Bets', async () => {
-    await other.goto('/my-bets');
+    await other.goto('/my-bets?tab=open');
     await expect(
-      other.locator('article').filter({ hasText: `Bet ${survivor.shortId}` }),
+      other.locator('article').filter({ hasText: `#${survivor.shortId}` }),
     ).toBeVisible();
     // Its stream is open only while it is in view.
     expect(await other.evaluate(() => document.visibilityState)).toBe('visible');
@@ -201,7 +201,7 @@ test('cash out a running accumulator through the confirm sheet', async ({ page }
 
   const sheet = page.getByRole('dialog', { name: 'Cash out this bet' });
   await test.step('the confirm sheet survives the tab going out of view and back', async () => {
-    const card = page.locator('article').filter({ hasText: `Bet ${survivor.shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${survivor.shortId}` });
     await card.getByRole('button', { name: /^Cash out ETB / }).click();
     await expect(sheet).toBeVisible();
     await expect(sheet.getByText('Your stake')).toBeVisible();
@@ -276,7 +276,7 @@ test('cash out a running accumulator through the confirm sheet', async ({ page }
     await expect(page.getByText('You have no open bets.')).toBeVisible();
     // ...and shown as cashed out under Settled.
     await page.goto('/my-bets?tab=settled');
-    const card = page.locator('article').filter({ hasText: `Bet ${survivor.shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${survivor.shortId}` });
     await expect(card).toBeVisible();
     await expect(card.locator('header')).toContainText('Cashed out');
     await expect(card.getByRole('button', { name: /^Cash out ETB / })).toHaveCount(0);

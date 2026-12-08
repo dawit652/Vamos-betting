@@ -1,3 +1,4 @@
+import { BOARD_SOURCE_ADAPTER } from '@vamos/core';
 import {
   isDue,
   backoffAfterFailures,
@@ -10,9 +11,11 @@ import {
   marketOddsPollIntervalMs,
   meteredResultsPollIntervalMs,
   MIN_LEAD_MS,
+  RESULTS_HOT_INTERVAL_MS,
   resultsPollIntervalMs,
   utcMonthStart,
   type CreditGuardMode,
+  type CreditPeriod,
   type SourceAdapter,
 } from '@vamos/scraper';
 import {
@@ -27,7 +30,11 @@ import {
 import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import { meteredPolling, type MeteredPolling } from '../lib/source-competition';
-import { syncBudgetAlarm, syncProjectionAlarm } from '../pipeline/credit-alarms';
+import {
+  closeMonthlyCreditAlarms,
+  syncBudgetAlarm,
+  syncProjectionAlarm,
+} from '../pipeline/credit-alarms';
 import { runSource } from '../pipeline/run-source';
 
 export const SCHEDULER_INTERVAL_MS = 30_000;
@@ -96,8 +103,19 @@ function logSkips(ctx: ScraperContext, polling: ReadonlyMap<string, MeteredPolli
 const lastModes = new Map<string, CreditGuardMode>();
 
 /**
+ * A key whose sources count a daily request limit (`rateLimit`: API-Football) and no monthly
+ * credits (`usage`): its guard reads today's limit (CreditPeriod `day`).
+ */
+export function creditPeriodOf(adapters: readonly (SourceAdapter | null)[]): CreditPeriod {
+  const daily = adapters.some((a) => a?.rateLimit !== undefined);
+  const monthly = adapters.some((a) => a?.usage !== undefined);
+  return daily && !monthly ? 'day' : 'month';
+}
+
+/**
  * The credit guard of each key used by these odds sources (rules G1, G2, 4.7), from this month's
  * runs, with its alarm kept in step (budget_low, budget_exhausted: 4.8) and every change logged.
+ * A daily-limited key is guarded by today's limit and has no budget alarms (closeMonthlyCreditAlarms).
  */
 async function guardModes(
   ctx: ScraperContext,
@@ -115,6 +133,7 @@ async function guardModes(
       usage,
       sources.map((s) => s.updatedAt),
       now,
+      creditPeriodOf(sources.map(adapterOf)),
     );
     const before = lastModes.get(key);
     if (before !== status.mode && (before !== undefined || status.mode !== 'normal')) {
@@ -142,6 +161,10 @@ async function guardModes(
       };
       const projection = creditProjection(status, now);
       await ctx.db.transaction(async (tx) => {
+        if (status.period === 'day') {
+          await closeMonthlyCreditAlarms(tx, ref);
+          return;
+        }
         await syncBudgetAlarm(tx, ref, status);
         await syncProjectionAlarm(tx, ref, status, projection);
       });
@@ -161,7 +184,11 @@ function pollIntervalMs(
     purposes.some((purpose) => purpose === kind || purpose === 'both');
   const intervals: number[] = [];
   if (wants('fixtures')) intervals.push(fixturesPollIntervalMs());
-  if (wants('results')) intervals.push(resultsPollIntervalMs(now, pending));
+  if (wants('results')) {
+    // Full runs every RESULTS_HOT_INTERVAL_MS (fastResults, owner 3 Dec 2026: results within 20 minutes).
+    const fastMs = adapter?.fastResults === true ? RESULTS_HOT_INTERVAL_MS : undefined;
+    intervals.push(resultsPollIntervalMs(now, pending, fastMs));
+  }
   return Math.min(...(intervals.length > 0 ? intervals : [fixturesPollIntervalMs()]));
 }
 
@@ -191,7 +218,10 @@ export async function runDueSources(
 ): Promise<SchedulerSummary> {
   const now = ctx.clock();
   const random = options.random ?? (() => Math.random() * 0.1);
-  const sources = (await listSources(ctx.db)).filter((source) => source.enabled);
+  // A board's source is written by its reader (tasks/hulusport.ts), never fetched here.
+  const sources = (await listSources(ctx.db)).filter(
+    (source) => source.enabled && source.adapter !== BOARD_SOURCE_ADAPTER,
+  );
   const summary: SchedulerSummary = { due: 0, ran: 0, locked: 0 };
   if (sources.length === 0) return summary;
 

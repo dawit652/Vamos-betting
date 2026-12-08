@@ -22,7 +22,9 @@
 #   5. checks out origin/<branch> (detached HEAD), builds every image and starts the stack
 #      (`up -d --wait`: postgres and redis, then the migrate job, then the services);
 #   6. runs scripts/smoke.sh (read-only); if the stack is unhealthy or the smoke test fails, it
-#      puts the previous images back and recreates the services from them.
+#      puts the previous images back and recreates the services from them;
+#   7. saves the learned names, then schedules the daily disk cleanup (infra/scripts/disk-cleanup.sh,
+#      /etc/cron.d/vamos-disk-cleanup) and runs it once.
 # The migrations it runs stay applied after a rollback. From release v0.2.0 on they only add tables,
 # columns and indexes or loosen a rule (0047 to 0052), so the previous images keep working on the
 # migrated database; the dump is there for anything else (docs/runbooks/restore-from-backup.md).
@@ -120,6 +122,43 @@ scripts/smoke.sh --production \
   --web "http://$HOST:${WEB_PORT:-3000}" \
   --admin "http://$HOST:${ADMIN_PORT:-3001}" \
   --worker "http://$HOST:${WORKER_PORT:-4100}" || rollback
+
+# L4 (docs/plans/name-learning.md): the learned names, kept as a dated file on the server, and the
+# file in git loaded (it never changes an alias, never re-adds a removed one, never guesses a team).
+# A failure here does not undo the deploy: the database keeps every alias anyway.
+ALIASES_DIR="$BACKUP_DIR/aliases"
+mkdir -p "$ALIASES_DIR"
+if docker compose run --rm --no-deps -T scraper node dist/cli.js aliases export \
+  > "$ALIASES_DIR/aliases-$STAMP.csv"; then
+  echo "aliases saved to $ALIASES_DIR/aliases-$STAMP.csv"
+else
+  echo "warning: the alias export failed (the database still holds every alias)" >&2
+fi
+if [[ -f docs/scraper-plan/data/aliases.csv ]]; then
+  docker compose run --rm --no-deps -T \
+    -v "$PWD/docs/scraper-plan/data/aliases.csv:/in/aliases.csv:ro" \
+    scraper node dist/cli.js aliases import --file /in/aliases.csv --skip-problems \
+    || echo "warning: the alias import failed" >&2
+fi
+
+# The daily disk cleanup (owner, 30 Nov 2026: on 28 Nov the disk filled with build leftovers and the
+# database stopped). Every deploy writes the cron line (03:37 each night) and runs it once: the build
+# cache older than a day, rollback images but the last two deploys, backups older than 14 days (the
+# newest dump always kept). A failure here does not undo the deploy.
+if [[ -d /etc/cron.d && -w /etc/cron.d ]]; then
+  cat >/etc/cron.d/vamos-disk-cleanup <<CRON
+# Written by infra/scripts/deploy-full.sh: the daily disk cleanup (docs/deployment.md, "Disk space").
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+37 3 * * * root KEEP_DAYS=14 KEEP_DEPLOYS=2 BACKUP_DIR=$BACKUP_DIR COMPOSE_PROJECT_NAME=$PROJECT bash $PWD/infra/scripts/disk-cleanup.sh >>/var/log/vamos-disk-cleanup.log 2>&1
+CRON
+  chmod 644 /etc/cron.d/vamos-disk-cleanup
+  echo "daily disk cleanup scheduled (/etc/cron.d/vamos-disk-cleanup)"
+else
+  echo "warning: /etc/cron.d is not writable: the daily disk cleanup is not scheduled" >&2
+fi
+KEEP_DAYS=14 KEEP_DEPLOYS=2 COMPOSE_PROJECT_NAME="$PROJECT" bash infra/scripts/disk-cleanup.sh ||
+  echo "warning: the disk cleanup failed (the deploy itself is done)" >&2
 
 echo "done: the whole stack runs $(git log -1 --format='%h'). To go back to the previous images:"
 for service in "${!BACKUP[@]}"; do

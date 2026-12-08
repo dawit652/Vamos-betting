@@ -1,3 +1,5 @@
+import { boardAlias } from './board-alias';
+
 /** A failed API call: `status` 0 means no answer, `code` is the API's machine-readable code. */
 export class ApiClientError extends Error {
   readonly status: number;
@@ -59,10 +61,10 @@ export function describeError(error: unknown): string {
     ) {
       const issues = (error.details as { issues?: unknown }).issues;
       if (Array.isArray(issues) && issues.length > 0) {
-        return `Invalid setting: ${issues.map(String).join('; ')}`;
+        return boardAlias(`Invalid setting: ${issues.map(String).join('; ')}`);
       }
     }
-    return MESSAGES[error.code] ?? error.message;
+    return boardAlias(MESSAGES[error.code] ?? error.message);
   }
-  return error instanceof Error ? error.message : 'Something went wrong.';
+  return error instanceof Error ? boardAlias(error.message) : 'Something went wrong.';
 }

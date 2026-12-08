@@ -1,5 +1,7 @@
 import type { BetStatus, BetView, LegState } from '@vamos/contracts';
+import { betInFilter } from '@vamos/core';
 import type { MessageKey } from '@vamos/i18n/translate';
+import type { BetListStatus } from '@/lib/api/account';
 
 /** Display rules for My Bets (pure). */
 
@@ -13,6 +15,8 @@ export const BET_STATUS_LABEL: Readonly<Record<BetStatus, MessageKey>> = {
   void: 'account.myBets.status.void',
   cashed_out: 'account.myBets.status.cashed_out',
   rejected: 'account.myBets.status.rejected',
+  // Shop tickets only (never a player's own bet): shown like a void bet, the stake went back.
+  cancelled: 'account.myBets.status.void',
 };
 
 export const LEG_STATE_LABEL: Readonly<Record<LegState, MessageKey>> = {
@@ -30,6 +34,7 @@ const STATUS_TONE: Readonly<Record<BetStatus, Tone>> = {
   lost: 'negative',
   void: 'muted',
   rejected: 'muted',
+  cancelled: 'muted',
 };
 
 const LEG_TONE: Readonly<Record<LegState, Tone>> = {
@@ -81,6 +86,7 @@ export function betPayout(bet: Pick<BetView, 'status' | 'stake' | 'potentialNet'
       return { label: 'account.myBets.paidOut', amount: bet.settledNet ?? '0' };
     case 'void':
     case 'rejected':
+    case 'cancelled':
       return { label: 'account.myBets.refunded', amount: bet.settledNet ?? bet.stake };
   }
 }
@@ -100,13 +106,19 @@ export function isPositiveAmount(wire: string | null | undefined): boolean {
 }
 
 /** `?tab=` of My Bets: "settled", "jackpot" or the default "open". */
-export function betTab(raw: string | undefined): 'open' | 'settled' | 'jackpot' {
-  return raw === 'settled' || raw === 'jackpot' ? raw : 'open';
+/** The tabs of My Bets (owner, 30 Nov 2026): All first, then Pending, Won, Lost, Refund, Jackpot. */
+export type BetTab = BetListStatus | 'jackpot';
+
+const BET_TABS: readonly BetTab[] = ['all', 'open', 'won', 'lost', 'refund', 'settled', 'jackpot'];
+
+/** The tab of `?tab=`: All when missing or unknown (`settled` stays for older links). */
+export function betTab(raw: string | undefined): BetTab {
+  return BET_TABS.find((tab) => tab === raw) ?? 'all';
 }
 
-/** Whether a bet belongs on the Open tab (running or waiting for live acceptance) or the Settled tab. */
-export function belongsToTab(bet: Pick<BetView, 'status'>, tab: 'open' | 'settled'): boolean {
-  return (bet.status === 'open' || bet.status === 'pending_acceptance') === (tab === 'open');
+/** Whether a bet belongs on a tab (core betInFilter): a live update moves it in or out. */
+export function belongsToTab(bet: Pick<BetView, 'status'>, tab: BetListStatus): boolean {
+  return betInFilter(bet.status, tab);
 }
 
 /**
@@ -118,7 +130,7 @@ export function belongsToTab(bet: Pick<BetView, 'status'>, tab: 'open' | 'settle
 export function reconcileBet<T extends Pick<BetView, 'id' | 'status'>>(
   items: readonly T[],
   bet: T,
-  tab: 'open' | 'settled',
+  tab: BetListStatus,
 ): T[] {
   const index = items.findIndex((item) => item.id === bet.id);
   const belongs = belongsToTab(bet, tab);

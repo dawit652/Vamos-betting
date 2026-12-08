@@ -24,6 +24,8 @@ import { Id, IsoDateTime, OddsMilli, Santim } from './common';
  * - `PUT /admin/feed/competitions/:id` is listed with its strictest permission,
  *   `settings.edit`; a request that only turns flags off needs just
  *   `trading.status` (`competitionPolicyPermission`).
+ * - `PUT /admin/feed/hulusport` and `PUT /admin/feed/narobet` likewise: turning a board's prices on
+ *   needs `settings.edit`, turning them off (back to our own prices) just `trading.status`.
  */
 export const FEED_ROUTE_PERMISSIONS = {
   'GET /admin/feed/health': 'trading.view',
@@ -38,11 +40,20 @@ export const FEED_ROUTE_PERMISSIONS = {
   'GET /admin/feed/aliases': 'trading.view',
   'POST /admin/feed/aliases': 'trading.status',
   'DELETE /admin/feed/aliases/:id': 'trading.status',
+  'GET /admin/feed/teams': 'trading.view',
+  'POST /admin/feed/teams/merge': 'trading.status',
   'PUT /admin/feed/sources/:id': 'trading.status',
   'GET /admin/feed/competitions': 'trading.view',
   'PUT /admin/feed/competitions/:id': 'settings.edit',
   'GET /admin/feed/market-families': 'trading.view',
   'POST /admin/feed/market-families/:family/reset': 'settings.edit',
+  'GET /admin/feed/hulusport': 'trading.view',
+  'PUT /admin/feed/hulusport': 'settings.edit',
+  'GET /admin/feed/narobet': 'trading.view',
+  'PUT /admin/feed/narobet': 'settings.edit',
+  'PUT /admin/feed/narobet/events': 'settings.edit',
+  'GET /admin/feed/apifootball': 'trading.view',
+  'PUT /admin/feed/apifootball': 'settings.edit',
 } as const satisfies Record<string, StaffPermission>;
 export type FeedRoute = keyof typeof FEED_ROUTE_PERMISSIONS;
 
@@ -58,6 +69,7 @@ export const FEED_ADAPTERS = [
   'therundown',
   'theoddsapi',
   'apifootball',
+  'board',
 ] as const;
 export const FEED_DATA_CLASSES = ['fixtures', 'results'] as const;
 export const FEED_FIXTURE_STATUSES = ['scheduled', 'postponed', 'cancelled'] as const;
@@ -273,6 +285,146 @@ export const SetSourceEnabledResponse = z.object({ source: SourceHealthView });
 export type SetSourceEnabledResponse = z.infer<typeof SetSourceEnabledResponse>;
 
 // ---------------------------------------------------------------------------
+// Hulusport prices (GET /admin/feed/hulusport, PUT /admin/feed/hulusport; docs/plans/hulusport-feed.md).
+
+/** What the scraper last read from the mr-x board of Hulusport prices. */
+export const HulusportBoardView = z.object({
+  /** Upcoming matches on the board (with odds mr-x has read). */
+  upcoming: z.number().int().nonnegative(),
+  /** Of those, linked to a Nahubet match by their two teams and kickoff. */
+  linked: z.number().int().nonnegative(),
+  /** Linked, with prices fresh enough to use. */
+  fresh: z.number().int().nonnegative(),
+  lastReadAt: IsoDateTime.nullable(),
+  newestPricesAt: IsoDateTime.nullable(),
+  /** Upcoming matches that did not link, soonest first: names to map with an alias. */
+  unlinked: z.array(
+    z.object({
+      competition: z.string(),
+      home: z.string(),
+      away: z.string(),
+      kickoff: IsoDateTime,
+      /** Both team names resolved, but no single Nahubet match has them at that time. */
+      teamsResolved: z.boolean(),
+    }),
+  ),
+});
+export type HulusportBoardView = z.infer<typeof HulusportBoardView>;
+
+export const HulusportPricingResponse = z.object({
+  /** On: matches with fresh Hulusport prices take them, with our margin. Off: our own prices. */
+  enabled: z.boolean(),
+  updatedAt: IsoDateTime.nullable(),
+  updatedBy: z.string().nullable(),
+  /** Hulusport prices older than this are not used. */
+  maxAgeMinutes: z.number().int().positive(),
+  board: HulusportBoardView,
+  /** Hulusport matches Nahubet does not list itself, shown as matches of their own. */
+  events: z.object({
+    upcoming: z.number().int().nonnegative(),
+    bettingOpen: z.number().int().nonnegative(),
+    /** Kicked off more than two hours ago and no result yet: a person enters it. */
+    awaitingResultTotal: z.number().int().nonnegative(),
+    awaitingResult: z.array(
+      z.object({
+        eventId: z.string(),
+        gameId: z.number().int(),
+        competition: z.string(),
+        home: z.string(),
+        away: z.string(),
+        kickoff: IsoDateTime,
+      }),
+    ),
+  }),
+});
+export type HulusportPricingResponse = z.infer<typeof HulusportPricingResponse>;
+
+export const SetHulusportPricingRequest = z.strictObject({ enabled: z.boolean() });
+export type SetHulusportPricingRequest = z.infer<typeof SetHulusportPricingRequest>;
+
+// ---------------------------------------------------------------------------
+// Narobet prices (GET /admin/feed/narobet, PUT /admin/feed/narobet; docs/plans/narobet-feed.md).
+
+export const NarobetPricingResponse = z.object({
+  /**
+   * On: matches Nahubet already prices take Narobet's fresh prices for the markets we price, with
+   * our margin (Hulusport's come first while its switch is on). Off: our own prices.
+   */
+  enabled: z.boolean(),
+  updatedAt: IsoDateTime.nullable(),
+  updatedBy: z.string().nullable(),
+  /**
+   * How old Narobet prices may be, by the time left to the kickoff: a step applies to kickoffs
+   * within `withinMinutes`; the last step (`withinMinutes` null) to every later kickoff.
+   */
+  freshness: z.array(
+    z.object({
+      withinMinutes: z.number().int().positive().nullable(),
+      maxAgeMinutes: z.number().int().positive(),
+    }),
+  ),
+  /** What the scraper last read from mr-z (the same counts as Hulusport's board). */
+  board: HulusportBoardView,
+  /**
+   * Narobet matches Nahubet does not list, shown as matches of their own (switch `narobet_events`,
+   * docs/plans/narobet-events.md): off by default; listed up to `horizonDays` ahead.
+   */
+  events: z.object({
+    enabled: z.boolean(),
+    horizonDays: z.number().int().min(1).max(30),
+    updatedAt: IsoDateTime.nullable(),
+    updatedBy: z.string().nullable(),
+    upcoming: z.number().int().nonnegative(),
+    bettingOpen: z.number().int().nonnegative(),
+    /** Kicked off more than two hours ago and no result yet. */
+    awaitingResultTotal: z.number().int().nonnegative(),
+    awaitingResult: z.array(
+      z.object({
+        eventId: z.string(),
+        gameId: z.number().int(),
+        competition: z.string(),
+        home: z.string(),
+        away: z.string(),
+        kickoff: IsoDateTime,
+      }),
+    ),
+  }),
+});
+export type NarobetPricingResponse = z.infer<typeof NarobetPricingResponse>;
+
+export const SetNarobetPricingRequest = z.strictObject({ enabled: z.boolean() });
+export type SetNarobetPricingRequest = z.infer<typeof SetNarobetPricingRequest>;
+
+/** API-Football's bookmaker prices on trial (docs/plans/feed-gaps-2026-11-23.md, E2). */
+export const ApiFootballPricingResponse = z.object({
+  /** On: its prices count like The Odds API's. Off (the default): stored and compared only. */
+  enabled: z.boolean(),
+  updatedAt: IsoDateTime.nullable(),
+  updatedBy: z.string().nullable(),
+  /** Over the last 3 hours. */
+  sources: z.number().int(),
+  rows: z.number().int(),
+  matches: z.number().int(),
+  compared: z.number().int(),
+  medianDiffPercent: z.number().nullable(),
+});
+export type ApiFootballPricingResponse = z.infer<typeof ApiFootballPricingResponse>;
+
+export const SetApiFootballPricingRequest = z.strictObject({ enabled: z.boolean() });
+export type SetApiFootballPricingRequest = z.infer<typeof SetApiFootballPricingRequest>;
+
+/** PUT /admin/feed/narobet/events: the switch and/or the horizon (1..30 days). */
+export const SetNarobetEventsRequest = z
+  .strictObject({
+    enabled: z.boolean().optional(),
+    horizonDays: z.number().int().min(1).max(30).optional(),
+  })
+  .refine((body) => body.enabled !== undefined || body.horizonDays !== undefined, {
+    message: 'enabled or horizonDays is required',
+  });
+export type SetNarobetEventsRequest = z.infer<typeof SetNarobetEventsRequest>;
+
+// ---------------------------------------------------------------------------
 // Competition policy (GET /admin/feed/competitions, PUT /admin/feed/competitions/:id).
 
 /** Where a competition's prices come from: the team-rating model (default) or a licensed bookmaker-odds feed first. */
@@ -422,6 +574,81 @@ export type CreateAliasResponse = z.infer<typeof CreateAliasResponse>;
  */
 export const RemoveAliasResponse = z.object({ removed: AliasView });
 export type RemoveAliasResponse = z.infer<typeof RemoveAliasResponse>;
+
+// ---------------------------------------------------------------------------
+// Duplicate teams (Fix E, P3; docs/scraper.md "Duplicate teams").
+
+/** GET /admin/feed/teams: football teams whose name, short name or alias contains `q`. */
+export const TeamSearchQuery = z.object({
+  q: z.string().trim().min(1).max(120),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type TeamSearchQuery = z.infer<typeof TeamSearchQuery>;
+
+export const TeamSearchRowView = z.object({
+  id: z.string(),
+  name: z.string(),
+  shortName: z.string(),
+  countryCode: z.string().nullable(),
+  /** A team a board match created: it is kept only over another board team. */
+  board: z.boolean(),
+  /** Events not yet resulted that are still open (scheduled, postponed, live). */
+  openEvents: Count,
+  events: Count,
+  aliases: Count,
+  /** The alias that matched when none of the team's own names did. */
+  matchedAlias: z.string().nullable(),
+});
+export type TeamSearchRowView = z.infer<typeof TeamSearchRowView>;
+
+/** Exact names first, then the teams with the most open events. */
+export const TeamSearchResponse = z.object({ total: Count, teams: z.array(TeamSearchRowView) });
+export type TeamSearchResponse = z.infer<typeof TeamSearchResponse>;
+
+/**
+ * POST /admin/feed/teams/merge (audited): the duplicate's events, sources, aliases, names,
+ * ratings and logo move to the kept team; of a twin pair (the same match under both teams) the
+ * copy nobody bet on is cancelled. `dryRun: true` runs the whole merge and rolls it back: the
+ * preview. 404 `team`; 409 `merge_keep_board`, `merge_teams_met`, `merge_twin_has_bets`,
+ * `merge_twin_live`; 422 `merge_same_team`, `merge_other_sport`.
+ */
+export const MergeTeamsRequest = z.strictObject({
+  keepTeamId: Id,
+  dropTeamId: Id,
+  dryRun: z.boolean().default(false),
+});
+export type MergeTeamsRequest = z.infer<typeof MergeTeamsRequest>;
+
+export const MergedTwinView = z.object({
+  /** The copy, cancelled: every market void, no money moves. */
+  cancelledEventId: z.string(),
+  cancelledGameId: z.string(),
+  keptEventId: z.string(),
+  keptGameId: z.string(),
+});
+export type MergedTwinView = z.infer<typeof MergedTwinView>;
+
+export const MergeTeamsResponse = z.object({
+  dryRun: z.boolean(),
+  keep: z.object({ id: z.string(), name: z.string(), shortName: z.string() }),
+  drop: z.object({ id: z.string(), name: z.string(), shortName: z.string(), board: z.boolean() }),
+  eventsMoved: Count,
+  /** A board team keeps its board events (they never use our teams). */
+  boardEventsLeft: Count,
+  twins: z.array(MergedTwinView),
+  observationsMoved: Count,
+  marketOddsMoved: Count,
+  aliasesMoved: Count,
+  /** The duplicate's names, now aliases of the kept team for every source. */
+  aliasesAdded: z.array(z.string()),
+  /** Names that already map to a third team: left as they are for a person to check. */
+  aliasesSkipped: z.array(z.string()),
+  ratingsCopied: z.boolean(),
+  logoMoved: z.boolean(),
+  /** A catalogue duplicate is deleted; a board team stays for its board events. */
+  dropDeleted: z.boolean(),
+});
+export type MergeTeamsResponse = z.infer<typeof MergeTeamsResponse>;
 
 // ---------------------------------------------------------------------------
 // Review queue payloads. Each kind's `payload` has the shape below; the wire
@@ -704,7 +931,9 @@ export type ReviewDetailResponse = z.infer<typeof ReviewDetailResponse>;
  * - apply_result: result_ready / result_unverified: apply the score the item
  *   proposes. The request carries no score: the server applies the one in the
  *   item's payload, so a client cannot invent one.
- * - apply_kickoff: kickoff_change: move the event to the proposed kickoff.
+ * - apply_kickoff: kickoff_change: move the event to the proposed kickoff, or to `kickoff`, any
+ *   time a source of ours gives for the match (H2; the server checks it against the sources), and
+ *   record the person's confirmation of that start (K2's C3).
  * - apply_reprice: odds_approval items that propose a re-price (rule O3, see
  *   `isRepriceItem`): set the prices the item proposes on the event. The
  *   request carries no price: the server applies the proposal stored in the
@@ -740,10 +969,12 @@ export const ResolveReviewRequest = z.discriminatedUnion('decision', [
     /** ISO 3166-1 alpha-2, or with a subdivision as the catalogue has it (GB-ENG). */
     countryCode: TeamCountryCode.optional(),
     sourceId: Id.optional(),
+    /** Fix E: create it although a similar team exists (409 team_similar), after checking. */
+    force: z.boolean().optional(),
   }),
   z.strictObject({ decision: z.literal('open_betting') }),
   z.strictObject({ decision: z.literal('apply_result'), note: Note.optional() }),
-  z.strictObject({ decision: z.literal('apply_kickoff') }),
+  z.strictObject({ decision: z.literal('apply_kickoff'), kickoff: IsoDateTime.optional() }),
   z.strictObject({ decision: z.literal('apply_reprice') }),
 ]);
 export type ResolveReviewRequest = z.infer<typeof ResolveReviewRequest>;

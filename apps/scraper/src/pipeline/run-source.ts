@@ -25,7 +25,7 @@ import {
   type ScrapeRunTrigger,
   type ScrapeSource,
 } from '@vamos/db';
-import type { ScrapeRunStatus } from '@vamos/core';
+import { BOARD_SOURCE_ADAPTER, type ScrapeRunStatus } from '@vamos/core';
 import { createHash } from 'node:crypto';
 import {
   buildAliasIndex,
@@ -35,6 +35,7 @@ import {
   normalizeName,
   resolveCompetition,
   resolveTeam,
+  pagesMissingReview,
   safeParse,
   sourceBrokenReview,
   suggestCompetitions,
@@ -42,8 +43,10 @@ import {
   toRawDocument,
   MARKET_ODDS_LINK_WINDOW_MS,
   MARKET_ODDS_MAX_AGE_MS,
+  PAGES_MISSING_ISSUE,
   SHAPE_BASELINE_RUNS,
   type AliasIndex,
+  type FetchPlanItem,
   type FetchResult,
   type MarketOddsObservation,
   type Observation,
@@ -57,7 +60,8 @@ import {
   resolveUnauthorized,
   syncRateLimitAlarm,
 } from './credit-alarms';
-import { scrapeObservations } from '@vamos/db/schema';
+import { scrapeObservations, scrapeSources } from '@vamos/db/schema';
+import { eq } from 'drizzle-orm';
 import { tryLock } from '../lib/lock';
 import { secretProblemMessage } from '../lib/secrets';
 import type { ScraperContext } from '../context';
@@ -105,6 +109,22 @@ const RANK: Record<'ok' | 'broken' | 'failed' | 'blocked', number> = {
   blocked: 3,
 };
 type Outcome = keyof typeof RANK;
+
+/** The counts a pages_missing issue carries (F3), read defensively: an issue is JSON. */
+function pagesMissingDetail(issue: ScrapeRunIssueJson): {
+  total: number | null;
+  read: number;
+  limit: number;
+} {
+  const context: Record<string, unknown> = issue.context ?? {};
+  const count = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    total: count(context.total),
+    read: count(context.read) ?? 0,
+    limit: count(context.limit) ?? 0,
+  };
+}
 
 interface ResolvedIds {
   competitionId: string | null;
@@ -167,10 +187,12 @@ export function resolveNames(
   unknown: UnknownName[],
 ): ResolvedIds {
   const query = (raw: string) => ({ sportId: input.sport, sourceId: input.sourceId, raw });
-  const competition = resolveCompetition(index, query(input.competition));
-  const home = resolveTeam(index, query(input.home));
-  const away = resolveTeam(index, query(input.away));
   const idOf = (r: Resolution): string | null => (r.status === 'resolved' ? r.id : null);
+  const competition = resolveCompetition(index, query(input.competition));
+  // L1: a team name another source's mapping taught is checked against this competition.
+  const teamQuery = (raw: string) => ({ ...query(raw), competitionId: idOf(competition) });
+  const home = resolveTeam(index, teamQuery(input.home));
+  const away = resolveTeam(index, teamQuery(input.away));
   const contextOf = (side: 'home' | 'away'): UnknownFixtureContext | null => {
     const competitionId = idOf(competition);
     const opponentId = idOf(side === 'home' ? away : home);
@@ -387,6 +409,11 @@ export async function runSource(
   source: ScrapeSource,
   options: { trigger: ScrapeRunTrigger },
 ): Promise<RunSourceResult> {
+  if (source.adapter === BOARD_SOURCE_ADAPTER) {
+    // Written by its board's reader (tasks/hulusport.ts): there is nothing to fetch.
+    ctx.logger.debug({ sourceId: source.id }, 'a board source is not run; skipping');
+    return { status: 'skipped', runId: null, requests: 0, fixtures: 0, results: 0 };
+  }
   const lock = await tryLock(ctx.redis, sourceLockKey(source.id), SOURCE_LOCK_TTL_MS);
   if (lock === null) {
     ctx.logger.debug({ sourceId: source.id }, 'source is locked by another run; skipping');
@@ -492,8 +519,14 @@ async function execute(
           answered: 0,
           reading: null as RateLimitReading | null,
         };
+  /** The planned requests, then the follow-ups their pages called for (F1), each URL once. */
+  const queue: FetchPlanItem[] = [...plan];
+  const queued = new Set(queue.map((item) => item.url));
+  const followUpLimit = adapter.maxFollowUps ?? 0;
+  let followUps = 0;
   try {
-    for (const item of plan) {
+    for (let index = 0; index < queue.length; index += 1) {
+      const item = queue[index]!;
       counts.requests += 1;
       const result: FetchResult = await ctx.fetcher.fetch(item, {
         allowedHosts: adapter.allowedHosts,
@@ -692,6 +725,27 @@ async function execute(
       counts.results += stored.results;
       pagesParsed += 1;
       currentUrl = null;
+      // F1: the pages a stored page calls for, after the planned ones (a broken page adds none).
+      for (const next of parsed.followUps ?? []) {
+        if (queued.has(next.url)) continue;
+        if (followUps >= followUpLimit) {
+          issues.push({
+            severity: 'error',
+            code: PAGES_MISSING_ISSUE,
+            message: `the pages call for more than the ${followUpLimit} requests a run may add`,
+            context: {
+              url: next.url,
+              total: null,
+              read: pagesParsed,
+              limit: plan.length + followUpLimit,
+            },
+          });
+          break;
+        }
+        queued.add(next.url);
+        queue.push(next);
+        followUps += 1;
+      }
     }
   } catch (error) {
     // A bug or an archive/database failure: the run failed, whatever was committed stays valid.
@@ -704,14 +758,42 @@ async function execute(
 
   const status: ScrapeRunStatus = outcome;
   const errorText = issues.find((i) => i.fatal || i.code === 'run_crashed')?.message ?? null;
+  /** F3: pages left unread; the first such issue of the run speaks for it. */
+  const pagesMissing = issues.find((i) => i.code === PAGES_MISSING_ISSUE);
   await ctx.db.transaction(async (tx) => {
-    // Only a run that parsed a page shows the source parses again; a 304 shows nothing.
-    if (status === 'ok' && pagesParsed > 0) {
+    // Only a run that parsed a page shows the source parses again; a 304 shows nothing. A run
+    // that left pages unread is not whole: its item stays open.
+    if (status === 'ok' && pagesParsed > 0 && pagesMissing === undefined) {
       await closeReviewItemsBySubject(tx, subjectKey, {
         kinds: ['source_broken'],
         resolution: 'the source parses as before again',
         now: ctx.clock(),
       });
+    }
+    if (pagesMissing !== undefined) {
+      const review = pagesMissingReview(source.id, run.id, pagesMissingDetail(pagesMissing));
+      const opened = await openReviewItem(tx, {
+        kind: review.kind,
+        subjectKey: review.subjectKey,
+        severity: review.severity,
+        title: review.title,
+        payload: review.payload,
+        now: ctx.clock(),
+      });
+      // Once per episode, like a broken page.
+      if (opened.created) {
+        await enqueueOwnerAlert(
+          tx,
+          ctx.config.ownerAlerts,
+          {
+            alarm: 'source_broken',
+            sourceId: source.id,
+            sourceName: source.name,
+            reason: 'pages_missing',
+          },
+          ctx.clock(),
+        );
+      }
     }
     await finishRun(tx, run.id, {
       status,
@@ -1133,6 +1215,23 @@ async function reresolveUnresolvedObservations(ctx: ScraperContext): Promise<num
   return updated;
 }
 
+async function enabledSourceIds(ctx: ScraperContext): Promise<Set<string>> {
+  const rows = await ctx.db
+    .select({ id: scrapeSources.id })
+    .from(scrapeSources)
+    .where(eq(scrapeSources.enabled, true));
+  return new Set(rows.map((row) => row.id));
+}
+
+/** The sources a board's reader writes (adapter 'board'), enabled or not. */
+export async function boardSourceIds(ctx: Pick<ScraperContext, 'db'>): Promise<Set<string>> {
+  const rows = await ctx.db
+    .select({ id: scrapeSources.id })
+    .from(scrapeSources)
+    .where(eq(scrapeSources.adapter, BOARD_SOURCE_ADAPTER));
+  return new Set(rows.map((row) => row.id));
+}
+
 /** Resolved observations are re-resolved for kickoffs in this window around now. */
 const RERESOLVE_BACK_MS = 14 * 24 * 3_600_000;
 const RERESOLVE_AHEAD_MS = 150 * 24 * 3_600_000;
@@ -1176,8 +1275,12 @@ export async function reresolveChangedAliases(ctx: ScraperContext): Promise<numb
       ctx.logger.warn({ sport }, 'alias re-resolution reached its row limit');
     }
     const unknown: UnknownName[] = [];
+    // G2: the rows of a switched-off source are kept consistent but never raise a name again.
+    const running = await enabledSourceIds(ctx);
+    // A board's rows carry the ids its reader linked (tasks/hulusport.ts), rewritten on every read.
+    const boards = await boardSourceIds(ctx);
     for (const row of rows) {
-      if (row.sport !== sport) continue;
+      if (row.sport !== sport || boards.has(row.sourceId)) continue;
       const ids = resolveNames(
         index,
         {
@@ -1188,7 +1291,7 @@ export async function reresolveChangedAliases(ctx: ScraperContext): Promise<numb
           away: row.awayRaw,
           kickoff: row.kickoff,
         },
-        unknown,
+        running.has(row.sourceId) ? unknown : [],
       );
       if (
         ids.competitionId === row.competitionId &&

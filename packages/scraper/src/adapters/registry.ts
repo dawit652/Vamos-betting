@@ -57,6 +57,9 @@ export function createAdapter(row: SourceRow): CreateAdapterResult {
         return build(TheOddsApiConfigSchema, row, 'licensed_api', createTheOddsApiAdapter);
       case 'apifootball':
         return build(ApiFootballConfigSchema, row, 'licensed_api', createApiFootballAdapter);
+      case 'board':
+        // Written by its board's reader (apps/scraper tasks/hulusport.ts), never fetched by the runner.
+        return { ok: false, errors: ['adapter: a board source is written by its reader, not run'] };
       default:
         return { ok: false, errors: [`adapter: unknown adapter "${String(row.adapter)}"`] };
     }

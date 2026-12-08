@@ -216,7 +216,10 @@ export interface ParseIssue {
 export interface ParseStats {
   /** Candidate records found in the document before validation. */
   recordsSeen: number;
-  /** Records that became valid observations. */
+  /**
+   * Records that became valid observations, or valid records left out on purpose as a normal
+   * state of the source (a match whose time is not fixed yet), so the yield stays comparable.
+   */
   recordsAccepted: number;
 }
 
@@ -227,6 +230,13 @@ export interface ParseOutcome {
   marketOdds: MarketOddsObservation[];
   issues: ParseIssue[];
   stats: ParseStats;
+  /**
+   * Requests this page calls for in the same run, for an API whose answers alone say how many
+   * pages there are (API-Football's odds, rule F2). The runner fetches them after the planned
+   * requests, in order, never a URL twice and at most the adapter's `maxFollowUps` in one run; a
+   * page that fails, or is not stored (broken), adds none.
+   */
+  followUps?: FetchPlanItem[];
 }
 
 /**
@@ -246,6 +256,18 @@ export interface FetchPlanItem {
   headers?: Record<string, string>;
   /** Sent only to the origin of `url`; a redirect to another origin drops it. */
   auth?: RequestAuthRef;
+  /**
+   * `image`: the answer must be a PNG, JPEG, WebP or GIF image (anything else is refused); it is
+   * returned as bytes, never as a validated or block-checked page. robots.txt, the allow-list,
+   * the rate limit and the size cap apply as for a document. Default `document`.
+   */
+  accept?: 'document' | 'image';
+  /**
+   * `false`: always the full body, never a conditional request (no If-None-Match or
+   * If-Modified-Since), for a page that another page of the same run depends on (a 304 would
+   * leave nothing to read it with).
+   */
+  revalidate?: false;
 }
 
 /**
@@ -258,7 +280,16 @@ export interface SourceAdapter {
   readonly allowedHosts: readonly string[];
   /** The requests of one run. */
   plan(now: Date): FetchPlanItem[];
+  /**
+   * Owner, 3 Dec 2026 (results within 20 minutes): while a match is in its result window the
+   * scheduler runs this source every RESULTS_HOT_INTERVAL_MS. Every run is a full run: kickoff
+   * evidence (K2) and a source's freshness read only what it listed in its latest ok run, so a
+   * run that skipped days would hide the matches on them.
+   */
+  readonly fastResults?: boolean;
   parse(doc: RawDocument): ParseOutcome;
+  /** The most requests the pages of one run may add (`ParseOutcome.followUps`); absent: none. */
+  readonly maxFollowUps?: number;
   /** A metered API: what it says each response cost, and what one request should cost. */
   readonly usage?: ApiUsageReader;
   /**

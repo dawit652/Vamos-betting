@@ -268,6 +268,9 @@ describe('POST /betslip/quote', () => {
           available: true,
           reason: null,
           live: false,
+          // The bet details a slip shows per match (GS7): its league and kick-off.
+          competitionName: { en: 'Ethiopian Premier League' },
+          startTime: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
         },
         expect.objectContaining({
           selectionId: sel.bAway,
@@ -382,6 +385,8 @@ describe('POST /bets', () => {
           oddsMilli: 1850,
           live: false,
           state: 'open',
+          // No score before kick-off.
+          score: null,
         },
       ],
     });
@@ -449,6 +454,8 @@ describe('POST /bets', () => {
     expect(bet.acceptAfter).not.toBeNull();
     expect(new Date(bet.acceptAfter!).getTime()).toBeGreaterThan(NOW.getTime());
     expect(bet.legs[0]?.live).toBe(true);
+    // The match's score travels with the leg (owner, 5 Dec 2026: My Bets shows "Home 2-1 Away").
+    expect(bet.legs[0]?.score).toEqual({ home: 0, away: 0 });
   });
 
   it('replays the same request with the same key without a second stake', async () => {
@@ -721,9 +728,13 @@ describe('GET /me/bets', () => {
     const cursor = await myBets(owner, '?cursor=nonsense');
     expect(cursor.statusCode).toBe(400);
     expect(apiError(cursor).code).toBe('invalid_cursor');
-    const status = await myBets(owner, '?status=won');
+    const status = await myBets(owner, '?status=nonsense');
     expect(status.statusCode).toBe(400);
     expect(apiError(status).code).toBe('validation_error');
+    // The bet history's tabs (owner, 30 Nov 2026) are filters the API takes.
+    for (const tab of ['all', 'open', 'won', 'lost', 'refund', 'settled']) {
+      expect((await myBets(owner, `?status=${tab}`)).statusCode, tab).toBe(200);
+    }
   });
 
   it("shows only the player's own bets", async () => {

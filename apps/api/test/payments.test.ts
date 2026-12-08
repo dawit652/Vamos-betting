@@ -757,10 +757,11 @@ describe('withdrawals', () => {
     await depositAndApprove(player, 2_000_000n);
   });
 
-  it('requires KYC, the registered phone and wagered deposits', async () => {
+  it('requires the registered phone and wagered deposits, not KYC (owner, 30 Nov 2026)', async () => {
+    // A payout to the player's own phone needs no verified identity: the next rule answers.
     const noKyc = await postWithdrawal(player, { amount: '10000' });
-    expect(noKyc.statusCode).toBe(403);
-    expect(apiError(noKyc).code).toBe('kyc_required');
+    expect(noKyc.statusCode).toBe(422);
+    expect(apiError(noKyc).code).toBe('wagering_requirement_not_met');
 
     await verifyKyc(player);
 
@@ -768,7 +769,8 @@ describe('withdrawals', () => {
     expect(wagering.statusCode).toBe(422);
     expect(apiError(wagering)).toMatchObject({
       code: 'wagering_requirement_not_met',
-      details: { remaining: '2000000' },
+      // Nothing won yet: deposited money is never withdrawn (owner, 21 Nov 2026).
+      details: { remaining: '2000000', withdrawable: '0' },
     });
     const list = WithdrawalsResponse.parse(
       (
@@ -780,6 +782,7 @@ describe('withdrawals', () => {
       ).json(),
     );
     expect(list.wageringRemaining).toBe('2000000');
+    expect(list.withdrawable).toBe('0');
 
     // From here on the deposits count as wagered (and the deposit-then-withdraw AML rule,
     // tested in 'AML on withdrawal requests', is off).

@@ -113,7 +113,7 @@ test('bet and balance by text message, an invalid command gets the help reply', 
     expect((await getWallet(page.request)).cash).toBe((BigInt(TOP_UP) - stake).toString());
 
     await page.goto('/my-bets');
-    const card = page.locator('article').filter({ hasText: `Bet ${shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${shortId}` });
     await expect(card).toBeVisible();
     await expect(card).toContainText('Single');
     await expect(card).toContainText('Open');
@@ -199,7 +199,7 @@ test('a bet completed through the USSD phone emulator', async ({ page }) => {
     );
     const shortId = open[0]!.shortId;
     await page.goto('/my-bets');
-    await expect(page.locator('article').filter({ hasText: `Bet ${shortId}` })).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: `#${shortId}` })).toBeVisible();
   });
 });
 

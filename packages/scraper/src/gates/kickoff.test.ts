@@ -7,13 +7,18 @@ import {
   KICKOFF_EVIDENCE_WINDOW_MS,
   KICKOFF_STABLE_MS,
   KICKOFF_TOLERANCE_MS,
+  LATER_SUPPORT_MAX_MS,
+  MIN_LEAD_MS,
   MINUTE_MS,
+  PAST_START_MOVE_MAX_MS,
 } from '../constants';
 import type { ExistingEvent } from '../types';
 import { countIndependent } from './confirmation';
 import {
   assessKickoff,
   earlierKickoffAction,
+  earliestFreshKickoff,
+  pastStartKickoff,
   kickoffEvidenceKey,
   type KickoffAssessment,
   type KickoffPersonRecord,
@@ -22,10 +27,10 @@ import {
 import { KICKOFF, makeEvent } from './testkit';
 
 const START = KICKOFF;
-/** Inside the lead window (72 h before the start), so C2 can apply. */
+/** Inside the lead window (KICKOFF_CONFIRM_LEAD_MS before the start), so C2 can apply. */
 const NEAR = START - 24 * HOUR_MS;
-/** Far from the start: only C1 or C3 can confirm. */
-const FAR = START - 10 * DAY_MS;
+/** Far from the start, beyond the lead window (30 days since 22 Nov 2026): only C1 or C3 confirm. */
+const FAR = START - KICKOFF_CONFIRM_LEAD_MS - 10 * DAY_MS;
 
 interface Spec {
   source?: string;
@@ -47,7 +52,7 @@ function st(spec: Spec = {}): KickoffStatement {
     kind: spec.kind ?? 'fixture',
     status: spec.status ?? 'scheduled',
     kickoff: new Date(START + (spec.offset ?? 0)),
-    changedAt: new Date(spec.changedAt ?? START - 20 * DAY_MS),
+    changedAt: new Date(spec.changedAt ?? FAR - 20 * DAY_MS),
     sourceFresh: spec.fresh ?? true,
   };
 }
@@ -227,16 +232,16 @@ describe('C1 two upstreams', () => {
     expect(a.basis).toBe('C1');
   });
 
-  it('C1 any dissenting statement blocks it', () => {
+  it('C1 any blocking dissent blocks it; a later scheduled fixture does not (D3)', () => {
     const two = [st({ source: 'a' }), st({ source: 'b' })];
     for (const dissent of [
-      st({ source: 'c', offset: HOUR_MS }),
       st({ source: 'c', offset: -HOUR_MS, fresh: false }),
       st({ source: 'c', status: 'postponed' }),
       st({ source: 'c', kind: 'result', status: 'finished', offset: -2 * DAY_MS }),
     ]) {
       expect(assess([...two, dissent]).confirmed).toBe(false);
     }
+    expect(assess([...two, st({ source: 'c', offset: HOUR_MS })]).basis).toBe('C1');
   });
 
   it('C1 a not-fresh row naming another upstream for a source cannot widen independence', () => {
@@ -259,12 +264,14 @@ describe('C1 two upstreams', () => {
       expect(a).toMatchObject({ confirmed: true, basis: 'C1', reasons: [], earlier: [] });
     });
 
-    it('times within the tolerance of the start agree; one just outside it does not', () => {
+    it('times within the tolerance of the start agree; one just earlier does not, one later supports (H1)', () => {
       const within = KICKOFF_TOLERANCE_MS - MINUTE_MS;
       expect(assess([oddsApi({ offset: within }), spine({ offset: -within })]).basis).toBe('C1');
-      const out = assess([oddsApi({ offset: KICKOFF_TOLERANCE_MS + MINUTE_MS }), spine()]);
+      const out = assess([oddsApi({ offset: -KICKOFF_TOLERANCE_MS - MINUTE_MS }), spine()]);
       expect(out.confirmed).toBe(false);
-      expect(out.reasons).toContain('sources_disagree');
+      expect(out.reasons).toContain('earlier_kickoff_reported');
+      const later = assess([oddsApi({ offset: KICKOFF_TOLERANCE_MS + MINUTE_MS }), spine()]);
+      expect(later.basis).toBe('C1');
     });
 
     it('disagreeing times do not confirm, and the earlier one is an earlier-kickoff statement (K1)', () => {
@@ -272,7 +279,9 @@ describe('C1 two upstreams', () => {
       expect(a.confirmed).toBe(false);
       expect(a.reasons).toContain('earlier_kickoff_reported');
       expect(a.earlier.map((e) => e.sourceId)).toEqual(['theoddsapi-events-en1']);
-      const later = assess([oddsApi({ offset: 3 * HOUR_MS }), spine()]);
+      // H1: a later time supports the start up to LATER_SUPPORT_MAX_MS, not beyond.
+      expect(assess([oddsApi({ offset: 3 * HOUR_MS }), spine()]).basis).toBe('C1');
+      const later = assess([oddsApi({ offset: LATER_SUPPORT_MAX_MS + MINUTE_MS }), spine()]);
       expect(later.confirmed).toBe(false);
       expect(later.reasons).toContain('sources_disagree');
     });
@@ -339,15 +348,19 @@ describe('C2 close and stable', () => {
     expect(a.reasons).toEqual(['not_stable']);
   });
 
-  it('C2 any dissent blocks it', () => {
+  it('C2 any blocking dissent blocks it; a later scheduled fixture does not (D3)', () => {
     for (const dissent of [
-      st({ source: 'b', offset: HOUR_MS }),
       st({ source: 'b', offset: -HOUR_MS }),
       st({ source: 'b', status: 'cancelled' }),
       st({ source: 'b', kind: 'result', status: 'finished', offset: -DAY_MS }),
-      st({ source: 'b', fresh: false, offset: KICKOFF_TOLERANCE_MS + 1 }),
     ]) {
       expect(assess([st({ source: 'a' }), dissent], { now: NEAR }).confirmed).toBe(false);
+    }
+    for (const later of [
+      st({ source: 'b', offset: 3 * DAY_MS }),
+      st({ source: 'b', fresh: false, offset: KICKOFF_TOLERANCE_MS + 1 }),
+    ]) {
+      expect(assess([st({ source: 'a' }), later], { now: NEAR }).basis).toBe('C2');
     }
   });
 
@@ -392,7 +405,7 @@ describe('C3 person', () => {
   it('C3 acknowledged dissent is not listed as a reason', () => {
     const changedAt = FAR - HOUR_MS;
     const ack = person({ confirmedAt: new Date(changedAt) });
-    const ackedLater = st({ source: 'c', offset: HOUR_MS, changedAt });
+    const ackedLater = st({ source: 'c', offset: 3 * DAY_MS, changedAt });
     const newVoid = st({ source: 'd', status: 'postponed', changedAt: changedAt + 5 });
     const a = assess([dissent(changedAt), ackedLater, newVoid], { person: ack });
     expect(a.reasons).toEqual(['void_status_reported']);
@@ -428,10 +441,13 @@ describe('K2 reasons', () => {
 
   it('K2 earlier_kickoff_reported and sources_disagree: scheduled statements before and after the start', () => {
     expect(assess([st({ offset: -HOUR_MS })]).reasons).toEqual(['earlier_kickoff_reported']);
-    expect(assess([st({ offset: HOUR_MS })]).reasons).toEqual(['sources_disagree']);
+    expect(assess([st({ offset: 3 * DAY_MS })]).reasons).toEqual(['sources_disagree']);
     expect(
-      assess([st({ source: 'a', offset: -HOUR_MS }), st({ source: 'b', offset: HOUR_MS })]).reasons,
+      assess([st({ source: 'a', offset: -HOUR_MS }), st({ source: 'b', offset: 3 * DAY_MS })])
+        .reasons,
     ).toEqual(['earlier_kickoff_reported', 'sources_disagree']);
+    // H1: a lone later time supports nothing while no source states our start.
+    expect(assess([st({ offset: HOUR_MS })]).reasons).toEqual(['sources_disagree']);
   });
 
   it('K2 void_status_reported: a postponed or cancelled fixture', () => {
@@ -656,6 +672,14 @@ const agrees = (s: KickoffStatement): boolean =>
   s.status === 'scheduled' &&
   Math.abs(s.kickoff.getTime() - START) <= KICKOFF_TOLERANCE_MS;
 
+/** H1: also a later scheduled fixture within LATER_SUPPORT_MAX_MS (START is not date-only), at most. */
+const supports = (s: KickoffStatement): boolean =>
+  agrees(s) ||
+  (s.kind === 'fixture' &&
+    s.status === 'scheduled' &&
+    s.kickoff.getTime() - START > KICKOFF_TOLERANCE_MS &&
+    s.kickoff.getTime() - START <= LATER_SUPPORT_MAX_MS);
+
 const run = (
   statements: readonly KickoffStatement[],
   now: number,
@@ -691,7 +715,7 @@ describe('properties', () => {
         if (action === 'close') {
           expect(event.bettingOpen).toBe(true);
           expect(event.status).toBe('scheduled');
-          expect(a.earlier.length).toBeGreaterThan(0);
+          expect(a.earlier.length + a.voided.length).toBeGreaterThan(0);
         }
       }),
       { numRuns: NUM_RUNS },
@@ -722,11 +746,11 @@ describe('properties', () => {
     expect(closed).toBeGreaterThan(20);
   });
 
-  it('P3 confirmation is anti-monotone in dissent: o not agreeing, confirmed(S + o) implies confirmed(S)', () => {
+  it('P3 confirmation is anti-monotone in dissent: o not supporting, confirmed(S + o) implies confirmed(S)', () => {
     let confirmedWith = 0;
     fc.assert(
       fc.property(inputArb, statementArb, ({ statements, now, person: p }, o) => {
-        fc.pre(!agrees(o));
+        fc.pre(!supports(o));
         if (run([...statements, o], now, p).confirmed) {
           confirmedWith++;
           expect(run(statements, now, p).confirmed).toBe(true);
@@ -737,11 +761,13 @@ describe('properties', () => {
     expect(confirmedWith).toBeGreaterThan(5);
   });
 
-  it('P4 one upstream needs the lead or a person', () => {
+  it('P4 one supporting upstream needs the lead or a person', () => {
     let confirmed = 0;
     fc.assert(
       fc.property(inputArb, ({ statements, now, person: p }) => {
-        const voices = statements.filter(agrees).map((s) => ({
+        // H1: a later time supports the start like an agreeing one, so it is a voice for C1 too
+        // (`supports` over-approximates: the rule also needs a source stating the start).
+        const voices = statements.filter(supports).map((s) => ({
           sourceId: s.sourceId,
           upstream: s.upstream,
         }));
@@ -828,10 +854,10 @@ describe('properties', () => {
     );
   });
 
-  it('P9 freshness: with no fresh agreeing statement the basis is never C1 or C2', () => {
+  it('P9 freshness: with no fresh supporting statement the basis is never C1 or C2', () => {
     fc.assert(
       fc.property(inputArb, ({ statements, now, person: p }) => {
-        fc.pre(!statements.some((s) => agrees(s) && s.sourceFresh));
+        fc.pre(!statements.some((s) => supports(s) && s.sourceFresh));
         expect(['C1', 'C2']).not.toContain(run(statements, now, p).basis);
       }),
       { numRuns: NUM_RUNS * 2 },
@@ -855,5 +881,321 @@ describe('properties', () => {
     expect(seen.C2).toBeGreaterThan(0);
     expect(seen.C3).toBeGreaterThan(0);
     expect(seen.none).toBeGreaterThan(0);
+  });
+});
+
+describe('D3 (owner, 23 Nov 2026): later statements do not block K2, and F4d answers a disagreement', () => {
+  const answer = (statements: readonly KickoffStatement[], opts: { now?: number } = {}) =>
+    earliestFreshKickoff({ start: new Date(START), now: new Date(opts.now ?? NEAR), statements });
+
+  it('K2: a later scheduled fixture no longer blocks C1 or C2; it is named while unconfirmed', () => {
+    const later = st({ source: 'c', offset: 3 * DAY_MS });
+    expect(assess([st({ source: 'a' }), st({ source: 'b' }), later], { now: FAR })).toMatchObject({
+      confirmed: true,
+      basis: 'C1',
+      reasons: [],
+    });
+    expect(assess([st({ source: 'a' }), later], { now: NEAR })).toMatchObject({
+      confirmed: true,
+      basis: 'C2',
+    });
+    expect(assess([st({ source: 'a' }), later], { now: FAR }).reasons).toEqual([
+      'sources_disagree',
+      'too_early_for_single_source',
+    ]);
+    // An earlier statement still blocks (K1).
+    const earlier = st({ source: 'c', offset: -3 * HOUR_MS });
+    expect(
+      assess([st({ source: 'a' }), st({ source: 'b' }), earlier], { now: FAR }).confirmed,
+    ).toBe(false);
+  });
+
+  it('K2/C3: a later statement after the person looked keeps C3; an earlier one does not', () => {
+    const person: KickoffPersonRecord = {
+      startTime: new Date(START),
+      confirmedAt: new Date(FAR - DAY_MS),
+      evidenceKey: 'k',
+    };
+    const later = st({ source: 'c', offset: 3 * HOUR_MS, changedAt: FAR });
+    expect(assess([later], { now: FAR, person })).toMatchObject({ confirmed: true, basis: 'C3' });
+    const earlier = st({ source: 'c', offset: -3 * HOUR_MS, changedAt: FAR });
+    expect(assess([earlier], { now: FAR, person }).confirmed).toBe(false);
+  });
+
+  it('F4d keep: the start already is the earliest fresh kickoff (within the tolerance)', () => {
+    expect(answer([st({ source: 'a' }), st({ source: 'b', offset: 3 * HOUR_MS })])).toEqual({
+      action: 'keep',
+    });
+    const within = -(KICKOFF_TOLERANCE_MS - MINUTE_MS);
+    expect(
+      answer([st({ source: 'a', offset: within }), st({ source: 'b', offset: 3 * HOUR_MS })]),
+    ).toEqual({ action: 'keep' });
+    // A stale source's earlier time does not count (K1 keeps betting closed on it).
+    expect(
+      answer([st({ source: 'a', offset: -2 * HOUR_MS, fresh: false }), st({ source: 'b' })]),
+    ).toEqual({ action: 'keep' });
+    // Outside the evidence window: ignored, as in K2.
+    expect(
+      answer([st({ source: 'a', offset: -KICKOFF_EVIDENCE_WINDOW_MS - 1 }), st({ source: 'b' })]),
+    ).toEqual({ action: 'keep' });
+  });
+
+  it('F4d move: a fresh source gives an earlier time; upstreams are those that give it', () => {
+    expect(
+      answer([
+        st({ source: 'a', upstream: 'u2', offset: -2 * HOUR_MS }),
+        st({ source: 'b', upstream: 'u3' }),
+        st({ source: 'c', upstream: 'u1', offset: -2 * HOUR_MS + MINUTE_MS }),
+      ]),
+    ).toEqual({ action: 'move', to: new Date(START - 2 * HOUR_MS), upstreams: ['u1', 'u2'] });
+  });
+
+  it('F4d hold: no fresh statement, a result, a void status, an invalid date, later only, too close', () => {
+    const early = st({ source: 'a', offset: -2 * HOUR_MS });
+    expect(answer([])).toEqual({ action: 'hold' });
+    expect(answer([st({ fresh: false, offset: -2 * HOUR_MS })])).toEqual({ action: 'hold' });
+    const result = st({ source: 'r', kind: 'result', status: 'finished', offset: -DAY_MS });
+    expect(answer([early, result])).toEqual({ action: 'hold' });
+    expect(answer([early, st({ source: 'b', status: 'postponed' })])).toEqual({ action: 'hold' });
+    const invalid = { ...st({ source: 'b' }), kickoff: new Date(Number.NaN) };
+    expect(answer([early, invalid])).toEqual({ action: 'hold' });
+    // Later only, beyond LATER_SUPPORT_MAX_MS (within it, H1 keeps the start).
+    expect(
+      answer([
+        st({ source: 'a', offset: LATER_SUPPORT_MAX_MS + MINUTE_MS }),
+        st({ source: 'b', offset: 3 * DAY_MS }),
+      ]),
+    ).toEqual({ action: 'hold' });
+    // The new time at or before now + MIN_LEAD_MS (10 minutes).
+    expect(answer([early, st({ source: 'b' })], { now: START - 2 * HOUR_MS - MINUTE_MS })).toEqual({
+      action: 'hold',
+    });
+  });
+
+  it('F4d property: a move only goes earlier, to the earliest fresh kickoff', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            offset: fc.integer({ min: -3 * DAY_MS, max: 3 * DAY_MS }),
+            fresh: fc.boolean(),
+            up: fc.integer({ min: 0, max: 3 }),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+        (specs) => {
+          const statements = specs.map((x, i) =>
+            st({ source: `s${i}`, upstream: `u${x.up}`, offset: x.offset, fresh: x.fresh }),
+          );
+          const out = answer(statements);
+          if (out.action !== 'move') return;
+          const fresh = statements.filter((s) => s.sourceFresh).map((s) => s.kickoff.getTime());
+          expect(out.to.getTime()).toBe(Math.min(...fresh));
+          expect(out.to.getTime()).toBeLessThan(START - KICKOFF_TOLERANCE_MS);
+        },
+      ),
+    );
+  });
+});
+
+describe('H1 (owner, 5 Dec 2026): a later time within LATER_SUPPORT_MAX_MS supports the start', () => {
+  const MIDNIGHT = START - (START % DAY_MS);
+
+  // openfootball's static time: listed, not fresh.
+  const of = st({ source: 'openfootball', upstream: 'openfootball', fresh: false });
+
+  it('C1 from our time and two sources a quarter of an hour later (a TV move openfootball missed)', () => {
+    const a = assess(
+      [
+        of,
+        st({ source: 'apifootball', upstream: 'API-Sports', offset: 15 * MINUTE_MS }),
+        st({ source: 'football-data', upstream: 'football-data', offset: 15 * MINUTE_MS }),
+      ],
+      { now: FAR },
+    );
+    expect(a).toMatchObject({ confirmed: true, basis: 'C1', reasons: [], earlier: [] });
+  });
+
+  it('our time and a later one from another upstream are two voices: C1 before the lead window', () => {
+    // P4's counterexample (5 Dec 2026): one fresh source states our start, another an hour later.
+    const ours = st({ source: 's1', upstream: 'u1' });
+    const later = st({ source: 's3', upstream: ' u2', offset: HOUR_MS });
+    const now = START - KICKOFF_CONFIRM_LEAD_MS - 1;
+    expect(assess([later, ours], { now })).toMatchObject({ confirmed: true, basis: 'C1' });
+    // The same upstream under another spelling is one voice: outside the lead window, no basis.
+    expect(assess([{ ...later, upstream: ' U1 ' }, ours], { now }).confirmed).toBe(false);
+  });
+
+  it('C1 from later times while a source states our start, at most LATER_SUPPORT_MAX_MS later', () => {
+    const two = (offset: number) => [
+      st({ source: 'a', offset }),
+      st({ source: 'b', offset: offset + MINUTE_MS }),
+    ];
+    expect(assess([of, ...two(LATER_SUPPORT_MAX_MS - MINUTE_MS)]).basis).toBe('C1');
+    const beyond = assess([of, ...two(LATER_SUPPORT_MAX_MS + MINUTE_MS)]);
+    expect(beyond.confirmed).toBe(false);
+    expect(beyond.reasons).toContain('sources_disagree');
+    // No source states our start: later times alone never confirm it (F4a moves it, or a person).
+    const alone = assess(two(HOUR_MS));
+    expect(alone.confirmed).toBe(false);
+    expect(alone.reasons).toEqual(['sources_disagree']);
+  });
+
+  it('C2 from one later time unchanged for KICKOFF_STABLE_MS inside the lead window', () => {
+    const one = st({ source: 'a', offset: HOUR_MS, changedAt: NEAR - KICKOFF_STABLE_MS });
+    expect(assess([of, one], { now: NEAR }).basis).toBe('C2');
+    expect(assess([of, { ...one, sourceFresh: false }], { now: NEAR }).reasons).toEqual([
+      'source_not_fresh',
+      'sources_disagree',
+    ]);
+  });
+
+  it('a date-only start (00:00 UTC) is never supported by a later time (F4e moves it)', () => {
+    const at = (hours: number, source: string) =>
+      st({ source, offset: MIDNIGHT + hours * HOUR_MS - START });
+    const listedMidnight = st({ source: 'fd', fresh: false, offset: MIDNIGHT - START });
+    const a = assess([listedMidnight, at(19, 'a'), at(19, 'b')], { start: MIDNIGHT });
+    expect(a.confirmed).toBe(false);
+    expect(a.reasons).toContain('sources_disagree');
+  });
+
+  it('an earlier time still blocks whatever the later ones say (K1)', () => {
+    const a = assess([
+      st({ source: 'a', offset: HOUR_MS }),
+      st({ source: 'b', offset: HOUR_MS }),
+      st({ source: 'c', offset: -HOUR_MS }),
+    ]);
+    expect(a.confirmed).toBe(false);
+    expect(a.earlier.map((e) => e.sourceId)).toEqual(['c']);
+  });
+
+  it('F4d keep: every fresh source later, within LATER_SUPPORT_MAX_MS, the start still ahead', () => {
+    const answer = (statements: readonly KickoffStatement[], start = START, now = NEAR) =>
+      earliestFreshKickoff({ start: new Date(start), now: new Date(now), statements });
+    const later = [
+      of,
+      st({ source: 'a', offset: 2 * HOUR_MS }),
+      st({ source: 'b', offset: 3 * HOUR_MS }),
+    ];
+    expect(answer(later)).toEqual({ action: 'keep' });
+    // No source states our start any more: a person decides (or F4a moves it).
+    expect(answer(later.slice(1))).toEqual({ action: 'hold' });
+    // One fresh source beyond it: a person decides (a later move needs F4a's agreement).
+    expect(answer([...later, st({ source: 'c', offset: 3 * DAY_MS })])).toEqual({ action: 'hold' });
+    // A start that passed is not kept (F4p moves it, or a person decides).
+    expect(answer(later, START, START + MINUTE_MS)).toEqual({ action: 'hold' });
+    // A date-only start: F4e's.
+    const fromMidnight = [
+      st({ source: 'fd', fresh: false, offset: MIDNIGHT - START }),
+      st({ source: 'a', offset: MIDNIGHT + 19 * HOUR_MS - START }),
+    ];
+    expect(answer(fromMidnight, MIDNIGHT, MIDNIGHT - DAY_MS)).toEqual({ action: 'hold' });
+  });
+});
+
+describe('H4 (K5v, owner, 5 Dec 2026): a fresh void status closes betting, it never voids', () => {
+  const now = new Date(START - DAY_MS);
+  const open = makeEvent({ bettingOpen: true, startTime: new Date(START) });
+
+  it('a fresh postponed, cancelled or abandoned statement closes open betting', () => {
+    for (const status of ['postponed', 'cancelled'] as const) {
+      const a = assess([st({ source: 'a' }), st({ source: 'b', status })], { now: now.getTime() });
+      expect(a.voided.map((v) => v.sourceId)).toEqual(['b']);
+      expect(a.earlier).toEqual([]);
+      expect(earlierKickoffAction(open, a, now)).toBe('close');
+    }
+    const abandoned = st({ source: 'c', kind: 'result', status: 'abandoned' });
+    expect(earlierKickoffAction(open, assess([abandoned], { now: now.getTime() }), now)).toBe(
+      'close',
+    );
+  });
+
+  it('not a stale source, not an acknowledged statement, not a closed or started event', () => {
+    const stale = st({ source: 'b', status: 'postponed', fresh: false });
+    expect(assess([stale], { now: now.getTime() }).voided).toEqual([]);
+    const changedAt = START - 3 * DAY_MS;
+    const acked = st({ source: 'b', status: 'postponed', changedAt });
+    const a = assess([acked], {
+      now: now.getTime(),
+      person: person({ confirmedAt: new Date(changedAt) }),
+    });
+    expect(a.voided).toEqual([]);
+    const voided = assess([st({ source: 'b', status: 'cancelled' })], { now: now.getTime() });
+    expect(earlierKickoffAction({ ...open, bettingOpen: false }, voided, now)).toBe('none');
+    expect(earlierKickoffAction(open, voided, new Date(START + MINUTE_MS))).toBe('none');
+  });
+});
+
+describe('H2 (owner, 5 Dec 2026): F4d does not undo a kickoff a person took', () => {
+  const confirmedAt = NEAR - HOUR_MS;
+  const took = person({ startTime: new Date(START), confirmedAt: new Date(confirmedAt) });
+  const placeholder = (changedAt: number) =>
+    st({ source: 'apifootball', offset: -3 * HOUR_MS, changedAt });
+  const answer = (statements: readonly KickoffStatement[], p: KickoffPersonRecord | null) =>
+    earliestFreshKickoff({ start: new Date(START), now: new Date(NEAR), statements, person: p });
+
+  it('an earlier time the person answered is skipped: the start is kept', () => {
+    const statements = [placeholder(confirmedAt - DAY_MS), st({ source: 'football-data' })];
+    expect(answer(statements, null)).toMatchObject({ action: 'move' });
+    expect(answer(statements, took)).toEqual({ action: 'keep' });
+  });
+
+  it('a change after the confirmation, or a record for another start, counts again', () => {
+    expect(
+      answer([placeholder(confirmedAt + MINUTE_MS), st({ source: 'football-data' })], took),
+    ).toMatchObject({ action: 'move' });
+    const other = person({
+      startTime: new Date(START - HOUR_MS),
+      confirmedAt: new Date(confirmedAt),
+    });
+    expect(
+      answer([placeholder(confirmedAt - DAY_MS), st({ source: 'football-data' })], other),
+    ).toMatchObject({ action: 'move' });
+  });
+
+  it('answered statements alone leave nothing fresh: a person decides', () => {
+    expect(answer([placeholder(confirmedAt - DAY_MS)], took)).toEqual({ action: 'hold' });
+  });
+});
+
+describe('F4p on K2 evidence (H3, owner, 5 Dec 2026): pastStartKickoff', () => {
+  const now = START + HOUR_MS;
+  const moved = START + 2 * DAY_MS;
+  const past = (statements: readonly KickoffStatement[], at = now) =>
+    pastStartKickoff({ start: new Date(START), now: new Date(at), statements });
+
+  it('the start passed and every fresh source gives one later time: that time', () => {
+    expect(
+      past([
+        st({ source: 'a', upstream: 'u2', offset: moved - START }),
+        st({ source: 'b', upstream: 'u1', offset: moved - START + MINUTE_MS }),
+        // A stale source's old time does not count, as in F4d.
+        st({ source: 'c', fresh: false }),
+      ]),
+    ).toEqual({ to: new Date(moved), upstreams: ['u1', 'u2'] });
+  });
+
+  it('null: start ahead, fresh sources disagree, any result or void status, nothing fresh', () => {
+    const later = st({ source: 'a', offset: moved - START });
+    expect(past([later], START - MINUTE_MS)).toBeNull();
+    expect(past([later, st({ source: 'b', offset: moved - START + HOUR_MS })])).toBeNull();
+    expect(past([later, st({ source: 'b', status: 'postponed' })])).toBeNull();
+    expect(past([later, st({ source: 'r', kind: 'result', status: 'finished' })])).toBeNull();
+    expect(past([{ ...later, sourceFresh: false }])).toBeNull();
+    expect(past([])).toBeNull();
+  });
+
+  it('null: a new time too close or too far ahead', () => {
+    expect(past([st({ source: 'a', offset: now + MIN_LEAD_MS - START })])).toBeNull();
+    // Beyond the move's bound (and K2's window of the old start, so it is not read at all).
+    const far = now + PAST_START_MOVE_MAX_MS + MINUTE_MS;
+    expect(past([st({ source: 'a', offset: far - START })])).toBeNull();
+    expect(
+      pastStartKickoff({
+        start: new Date(START),
+        now: new Date(START + 6 * DAY_MS),
+        statements: [st({ source: 'a', offset: 6 * DAY_MS + PAST_START_MOVE_MAX_MS })],
+      }),
+    ).toBeNull();
   });
 });

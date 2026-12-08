@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CashedOutView, CashOutOfferView } from './cashout';
 import { LocalizedNameSchema, SportCodeSchema } from './catalog';
-import { Id, OddsMilli, PageQuery, Santim } from './common';
+import { Id, IsoDateTime, OddsMilli, PageQuery, Santim } from './common';
 
 /**
  * Betslip, bet placement, booking codes and "My bets".
@@ -22,7 +22,8 @@ export const Stake = Santim.refine((value) => !value.startsWith('-') && /[1-9]/.
 export const OddsChangePolicySchema = z.enum(['none', 'higher', 'any']);
 export type OddsChangePolicy = z.infer<typeof OddsChangePolicySchema>;
 
-export const BetChannelSchema = z.enum(['web', 'sms', 'ussd']);
+/** `shop`: a ticket sold at a shop's counter (agent-shops.md phase 3). */
+export const BetChannelSchema = z.enum(['web', 'sms', 'ussd', 'shop']);
 export type BetChannel = z.infer<typeof BetChannelSchema>;
 
 export const BetStatusSchema = z.enum([
@@ -33,6 +34,8 @@ export const BetStatusSchema = z.enum([
   'void',
   'cashed_out',
   'rejected',
+  /** A shop ticket cancelled before its first kick-off (the stake went back). */
+  'cancelled',
 ]);
 export type BetStatus = z.infer<typeof BetStatusSchema>;
 
@@ -109,6 +112,10 @@ export const QuoteLeg = z.object({
   reason: UnavailableReasonSchema.nullable(),
   /** The event is live: a bet waits for delayed acceptance. */
   live: z.boolean(),
+  /** The match's competition (null when the selection does not exist); always sent by the API. */
+  competitionName: LocalizedNameSchema.nullable().optional(),
+  /** The match's kick-off (null when the selection does not exist); always sent by the API. */
+  startTime: IsoDateTime.nullable().optional(),
 });
 export type QuoteLeg = z.infer<typeof QuoteLeg>;
 
@@ -147,11 +154,18 @@ export const BetLegView = z.object({
   homeTeam: LocalizedNameSchema,
   awayTeam: LocalizedNameSchema,
   startTime: z.string(),
+  /** The match's competition (country and league), for the bet's details; always sent by the API. */
+  competitionName: LocalizedNameSchema.optional(),
   marketName: LocalizedNameSchema,
   selectionName: LocalizedNameSchema,
   oddsMilli: z.number().int(),
   live: z.boolean(),
   state: LegStateSchema,
+  /**
+   * The match's score once it has one (in play, then final), e.g. 2-1; null before kick-off
+   * (owner, 5 Dec 2026: a settled bet shows each match's result). Optional for older servers.
+   */
+  score: z.object({ home: z.number().int(), away: z.number().int() }).nullable().optional(),
 });
 export type BetLegView = z.infer<typeof BetLegView>;
 
@@ -202,8 +216,13 @@ export const CashOutResponse = z.object({
 });
 export type CashOutResponse = z.infer<typeof CashOutResponse>;
 
+/**
+ * GET /me/bets: `open` (Pending), `won`, `lost`, `refund` and `all`, the filters of the bet
+ * history (owner, 30 Nov 2026; core BET_LIST_FILTERS), and `settled` (every closed bet). Without
+ * a status, the open bets, as before.
+ */
 export const MyBetsQuery = PageQuery.extend({
-  status: z.enum(['open', 'settled']).default('open'),
+  status: z.enum(['all', 'open', 'won', 'lost', 'refund', 'settled']).default('open'),
 });
 export type MyBetsQuery = z.infer<typeof MyBetsQuery>;
 
@@ -218,6 +237,8 @@ export const CreateBookingCodeRequest = z.object({
     .array(z.object({ selectionId: Id }))
     .min(1)
     .max(MAX_SLIP_LEGS),
+  /** A visitor's slip ID to pay at a shop (GS3): the stake chosen, kept with the code. */
+  stake: Stake.optional(),
 });
 export type CreateBookingCodeRequest = z.infer<typeof CreateBookingCodeRequest>;
 
@@ -226,5 +247,46 @@ export const BookingCodeResponse = z.object({
   createdAt: z.string(),
   expiresAt: z.string(),
   legs: z.array(QuoteLeg),
+  /** The stake of a visitor's slip ID (GS3), or null for a shared slip. */
+  stake: Santim.nullable(),
 });
 export type BookingCodeResponse = z.infer<typeof BookingCodeResponse>;
+
+/**
+ * GET /booking-codes/:code/status (public; docs/plans/guest-slips-and-staff.md, GS4): Check coupon
+ * for a slip ID. A slip ID can be guessed, so this never names the ticket, the shop or the result:
+ * the ticket number printed on the ticket checks those (GET /tickets/:number).
+ */
+/**
+ * One match of a coupon on Check coupon (owner, 2 Dec 2026): what was picked and how it stands.
+ * `result` is core couponLegResult: won, lost or void once settled; live while it is played;
+ * pending before kick-off; awaiting once played and not settled yet.
+ */
+export const CouponLegView = z.object({
+  eventId: z.string(),
+  gameId: z.string(),
+  homeTeam: LocalizedNameSchema,
+  awayTeam: LocalizedNameSchema,
+  competitionName: LocalizedNameSchema,
+  startTime: z.string(),
+  marketName: LocalizedNameSchema,
+  selectionName: LocalizedNameSchema,
+  oddsMilli: z.number().int(),
+  score: z.object({ home: z.number().int(), away: z.number().int() }).nullable(),
+  result: z.enum(['won', 'lost', 'void', 'live', 'pending', 'awaiting']),
+});
+export type CouponLegView = z.infer<typeof CouponLegView>;
+
+export const BookingCodeStatusResponse = z.object({
+  code: z.string(),
+  state: z.enum(['awaiting_payment', 'sold', 'expired']),
+  /** The visitor's stake (GS3), or null for a shared slip. */
+  stake: Santim.nullable(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  /** When a shop first sold it as a ticket that is not cancelled. */
+  soldAt: z.string().nullable(),
+  /** Its picks, each with its match's result (public: anyone can load the slip and see results). */
+  legs: z.array(CouponLegView).optional(),
+});
+export type BookingCodeStatusResponse = z.infer<typeof BookingCodeStatusResponse>;

@@ -52,6 +52,11 @@ export const TeamView = z.object({
   id: z.string(),
   name: LocalizedNameSchema,
   shortName: z.string(),
+  /**
+   * Present when the team has a logo (GET /teams/:id/logo): a version to put in the image URL, so a
+   * new logo is not hidden by a cached one. Absent: show a flag or the initials.
+   */
+  logo: z.string().optional(),
 });
 
 export const EventSummary = z.object({
@@ -74,6 +79,11 @@ export const EventSummary = z.object({
   mainMarket: MarketView.nullable(),
   /** Number of other open markets ("+N markets"). */
   marketCount: z.number().int(),
+  /**
+   * Number of selections of exactly the markets marketCount counts (Hulusport-style "503+" badge).
+   * Optional so an older API answer still parses.
+   */
+  optionCount: z.number().int().optional(),
 });
 export type EventSummary = z.infer<typeof EventSummary>;
 
@@ -92,8 +102,8 @@ export type EventListMarket = z.infer<typeof EventListMarket>;
 const HOUR_MS = 60 * 60_000;
 /** Africa/Addis_Ababa is UTC+3 all year (no daylight saving). */
 const ADDIS_ABABA_OFFSET_MS = 3 * HOUR_MS;
-/** The list's `day` may be today or up to this many days ahead (Addis Ababa calendar). */
-export const EVENT_DAY_MAX_AHEAD = 14;
+/** The list's `day` may be today or up to this many days ahead (Addis Ababa calendar; owner, 23 Nov 2026). */
+export const EVENT_DAY_MAX_AHEAD = 30;
 
 /** The Addis Ababa calendar date (YYYY-MM-DD) that is `daysAhead` days after the one containing `now`. */
 export function addisAbabaDate(now: Date, daysAhead = 0): string {
@@ -101,7 +111,7 @@ export function addisAbabaDate(now: Date, daysAhead = 0): string {
   return local.toISOString().slice(0, 10);
 }
 
-/** Whether `day` (already shaped YYYY-MM-DD) is a real date from today to today + 14 in Addis Ababa. */
+/** Whether `day` (already shaped YYYY-MM-DD) is a real date from today to today + EVENT_DAY_MAX_AHEAD in Addis Ababa. */
 export function isEventDayInRange(day: string, now: Date): boolean {
   return day >= addisAbabaDate(now) && day <= addisAbabaDate(now, EVENT_DAY_MAX_AHEAD);
 }
@@ -116,6 +126,10 @@ const EventDay = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
   .refine(isCalendarDate, { message: 'Not a calendar date' });
+
+/** EventListQuery.top: 1 to 20 competition slugs, comma-separated. */
+export const EVENT_LIST_TOP_MAX = 20;
+const EVENT_LIST_TOP_RE = /^[a-z0-9][a-z0-9_-]{0,99}(?:,[a-z0-9][a-z0-9_-]{0,99}){0,19}$/;
 
 export const EventListQuery = z.object({
   sport: SportCodeSchema.default('football'),
@@ -134,6 +148,12 @@ export const EventListQuery = z.object({
   market: EventListMarket.default('1x2'),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   cursor: z.string().optional(),
+  /**
+   * Competition slugs listed first, in this order (comma-separated, at most 20): the Top leagues
+   * (owner, 2 Dec 2026: Today and Upcoming start from the top leagues). The other competitions
+   * follow by start time. Omitted: start time only.
+   */
+  top: z.string().regex(EVENT_LIST_TOP_RE).optional(),
 });
 export type EventListQuery = z.infer<typeof EventListQuery>;
 

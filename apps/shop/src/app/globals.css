@@ -1,0 +1,944 @@
+/*
+ * The shop app: large, plain and touch-friendly, for a counter PC or a small POS screen.
+ * Light only (a bright shop, and the receipt prints black on white).
+ */
+:root {
+  --bg: #f1f4f2;
+  --panel: #ffffff;
+  --ink: #121a16;
+  --muted: #55645d;
+  --line: #cfd8d3;
+  --accent: #0b7a47;
+  --accent-ink: #ffffff;
+  --danger: #b3261e;
+  --danger-soft: #fdecea;
+  --ok-soft: #e2f2ea;
+  color-scheme: light;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Noto Sans Ethiopic',
+    sans-serif;
+  font-size: 18px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+a {
+  color: var(--accent);
+}
+
+h1 {
+  font-size: 1.6rem;
+  margin: 0 0 12px;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 0 0 12px;
+}
+
+.pad {
+  padding: 20px;
+}
+
+.narrow {
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.85rem;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.topbar .muted {
+  color: #d5eadf;
+}
+
+.topbar nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.topbar nav a {
+  color: var(--accent-ink);
+  text-decoration: none;
+  padding: 12px 16px;
+  border-radius: 8px;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.topbar nav a[aria-current='page'] {
+  background: rgb(255 255 255 / 0.2);
+  font-weight: 700;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+  margin: 0 auto 20px;
+  max-width: 900px;
+}
+
+.narrow .card {
+  max-width: none;
+}
+
+form {
+  display: grid;
+  gap: 14px;
+}
+
+label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+select {
+  font: inherit;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 12px;
+}
+
+label.check input {
+  min-height: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+input,
+textarea {
+  font: inherit;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+}
+
+input:focus,
+textarea:focus {
+  outline: 3px solid var(--accent);
+  border-color: var(--accent);
+}
+
+button {
+  font: inherit;
+  min-height: 52px;
+  padding: 10px 22px;
+  border-radius: 8px;
+  border: 2px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.topbar button {
+  background: transparent;
+  border-color: rgb(255 255 255 / 0.6);
+  color: var(--accent-ink);
+}
+
+/* A disabled button says "not now"; only a button doing work shows the busy cursor. */
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+button[aria-busy='true'] {
+  cursor: progress;
+}
+
+.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-weight: 600;
+}
+
+.notice {
+  background: var(--ok-soft);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-weight: 600;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+
+.summary div {
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.summary dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.summary dd {
+  margin: 4px 0 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+td.num,
+th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.variance-bad {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/*
+ * Receipts print alone on thermal paper (80 or 58 mm roll), on ONE page with no margins (owner,
+ * 2 Dec 2026): with no margin the browser has no room for its header and footer (the "Nahubet"
+ * title, the address, the date). The page size is the driver's own paper (printed from the top
+ * left), unless this device chose "the ticket's own length": then lib/print.ts sets the page
+ * height to the receipt's just before it prints. The receipt is at most the roll's width and
+ * never wider than the paper (an 80 mm driver prints 72.1 mm wide), so nothing is cut or shrunk.
+ */
+@page {
+  margin: 0;
+}
+@page receipt80 {
+  margin: 0;
+}
+@page receipt58 {
+  margin: 0;
+}
+.receipt-80 {
+  page: receipt80;
+  width: 100%;
+  max-width: 76mm;
+}
+
+.receipt-58 {
+  page: receipt58;
+  width: 100%;
+  max-width: 54mm;
+}
+
+/* This device's print settings (Printer page, lib/print-settings.ts) set these on the root. */
+:root {
+  --print-font-size: 13px;
+  --print-font-weight: 400;
+  --print-text-stroke: 0px;
+  --print-rule-width: 1px;
+  --print-line-height: normal;
+  --print-font-family: ui-monospace, 'Courier New', monospace;
+  --print-side-margin: 0mm;
+  --print-barcode-height: 40px;
+}
+
+.receipt {
+  margin: 0 auto;
+  padding: 8px calc(8px + var(--print-side-margin));
+  background: #fff;
+  color: #000;
+  font-family: var(--print-font-family);
+  font-size: var(--print-font-size);
+  font-weight: var(--print-font-weight);
+  line-height: var(--print-line-height);
+  -webkit-text-stroke: var(--print-text-stroke) #000;
+  text-align: center;
+  border: 1px dashed var(--line);
+}
+
+/* A printer whose roll differs from the shop's (print settings, "Paper width"). */
+:root[data-print-paper='58'] .receipt {
+  page: receipt58;
+  width: 100%;
+  max-width: 54mm;
+}
+
+:root[data-print-paper='80'] .receipt {
+  page: receipt80;
+  width: 100%;
+  max-width: 76mm;
+}
+
+.receipt hr {
+  border: 0;
+  border-top: var(--print-rule-width) dashed #000;
+  margin: 8px 0;
+}
+
+.receipt .receipt-amount {
+  font-size: 1.6em;
+  font-weight: 700;
+  margin: 8px 0;
+}
+
+.receipt .receipt-copy {
+  border: 2px solid #000;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 2px 0;
+  margin: 6px 0;
+}
+
+/* Printed, never shown on screen (the ticket's payout code). */
+.print-only {
+  display: none;
+}
+
+.ticket-payout-code {
+  margin: 4px 0 0;
+  text-align: center;
+}
+
+.ticket-payout-digits {
+  font-size: 1.6em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+/* One ticket, one sheet: never split across pages when the paper is long enough. */
+.receipt.ticket {
+  break-inside: avoid;
+}
+
+/*
+ * What prints. `:root.printing` repeats these rules on screen for the moment lib/print.ts measures
+ * the receipt (no repaint happens in between), so the page it sets is exactly as tall as the print.
+ */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  /* Only the receipt prints: everything else on a page with a receipt is left out. */
+  body:has(.receipt) *:not(.receipt):not(:has(.receipt)):not(.receipt *) {
+    display: none !important;
+  }
+
+  /* Nothing around it takes room (a margin or padding after it would start a second page). */
+  html,
+  body,
+  body :has(.receipt) {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    background: #fff;
+  }
+
+  .receipt {
+    border: 0;
+  }
+
+  /*
+   * The whole document prints on the receipt's page. With only the receipt on its named page,
+   * Chrome started a new default page after it (an empty sheet with the date and title line).
+   */
+
+  body:has(.receipt-80) {
+    page: receipt80;
+  }
+
+  body:has(.receipt-58) {
+    page: receipt58;
+  }
+
+  :root[data-print-paper='80'] body:has(.receipt) {
+    page: receipt80;
+  }
+
+  :root[data-print-paper='58'] body:has(.receipt) {
+    page: receipt58;
+  }
+}
+:root.printing .no-print {
+  display: none !important;
+}
+
+:root.printing .print-only {
+  display: block !important;
+}
+
+:root.printing body:has(.receipt) *:not(.receipt):not(:has(.receipt)):not(.receipt *) {
+  display: none !important;
+}
+
+:root.printing,
+:root.printing body,
+:root.printing body :has(.receipt) {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+}
+
+:root.printing .receipt {
+  border: 0;
+}
+
+/* The sell page's slip and the printed ticket. */
+textarea {
+  width: 100%;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.slip {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.slip-leg {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+
+.slip-bad {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.odds-changed {
+  background: #fff2b3;
+  font-weight: 700;
+  padding: 0 4px;
+}
+
+.receipt.ticket {
+  text-align: left;
+}
+
+.ticket .ticket-logo {
+  font-size: 1.4em;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* The Amharic name first, bold and large (owner, 2 Dec 2026), then the Latin one. */
+.ticket-logo-am {
+  display: block;
+  font-family: Nyala, Ebrima, 'Noto Sans Ethiopic', 'Abyssinica SIL', sans-serif;
+  font-size: 1.6em;
+  font-weight: 800;
+  line-height: 1.15;
+  -webkit-text-stroke: 0.5px #000;
+}
+
+.ticket-logo-en {
+  display: block;
+  font-size: 0.8em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.ticket .ticket-leg {
+  margin-bottom: 8px;
+}
+
+.ticket .ticket-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ticket .ticket-net {
+  font-weight: 700;
+  font-size: 1.15em;
+}
+
+.ticket .ticket-cancelled {
+  border: 3px solid #000;
+  font-size: 1.5em;
+  font-weight: 700;
+  text-align: center;
+  padding: 6px 0;
+  margin: 8px 0;
+}
+
+.ticket .receipt-copy {
+  text-align: center;
+}
+
+.barcode {
+  text-align: center;
+}
+
+.barcode svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: var(--print-barcode-height);
+}
+
+.barcode .barcode-text {
+  letter-spacing: 0.15em;
+  margin-top: 2px;
+}
+
+.pay-banner {
+  border-radius: 8px;
+  padding: 14px;
+  margin: 12px 0;
+  font-size: 1.4em;
+  font-weight: 700;
+  text-align: center;
+  border: 2px solid var(--border, #999);
+}
+
+.pay-banner.pay-good {
+  background: var(--ok-soft);
+  border-color: var(--accent);
+}
+
+.pay-banner.pay-warn {
+  background: #fff4d6;
+  border-color: #c58b00;
+}
+
+.pay-banner.pay-bad {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.pay-amount {
+  font-size: 1.6em;
+}
+
+.ticket .slip-amount {
+  font-size: 1.6em;
+  font-weight: 700;
+  text-align: center;
+  margin: 8px 0;
+}
+
+.ticket .slip-sign {
+  margin-top: 28px;
+  border-top: 1px solid #000;
+  padding-top: 4px;
+}
+
+/* The agent's top-up balance on the desk and the Sell page. */
+.topup .topup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.topup h2 {
+  margin: 0;
+}
+
+.topup .topup-amount {
+  font-size: 1.6em;
+}
+
+.topup p {
+  margin: 10px 0 0;
+}
+
+.topup-low {
+  border: 2px solid #b26a00;
+  background: #fff6e0;
+}
+
+.topup-warning {
+  color: #6b4100;
+  font-weight: 700;
+}
+
+.topup-empty {
+  border: 2px solid var(--danger);
+  background: var(--danger-soft);
+}
+
+/*
+ * The Sell page: the customer's code, then the ticket, then the other ways to add matches. On a
+ * wide screen the ticket stays in view beside them.
+ */
+.sell-grid {
+  display: grid;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.sell-grid .card {
+  max-width: none;
+  width: 100%;
+}
+
+.sell-button {
+  width: 100%;
+  font-size: 1.15em;
+}
+
+@media (min-width: 980px) {
+  .sell-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 460px);
+    grid-template-areas:
+      'booking ticket'
+      'game ticket'
+      'matches ticket';
+    column-gap: 20px;
+    align-items: start;
+  }
+
+  .sell-booking {
+    grid-area: booking;
+  }
+
+  .sell-game {
+    grid-area: game;
+  }
+
+  .sell-matches {
+    grid-area: matches;
+  }
+
+  .sell-ticket {
+    grid-area: ticket;
+    position: sticky;
+    top: 12px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+  }
+
+  .ticket-bar {
+    display: none !important;
+  }
+}
+
+/* On a phone, while the ticket is scrolled away: how many matches, and a way back to it. */
+.ticket-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -20px -20px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-top: 2px solid var(--accent);
+  font-weight: 700;
+}
+
+/* The sales dashboard: period buttons, then one card per figure group. */
+.period-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.period-tabs button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.dash-custom {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  align-items: end;
+  margin-top: 14px;
+}
+
+.dash-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.dash-bar p {
+  margin: 0;
+}
+
+.dash-shop {
+  flex: 1 1 220px;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  max-width: 900px;
+  margin: 0 auto 20px;
+}
+
+.dash-grid .card {
+  margin: 0;
+}
+
+.dash-rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.dash-rows div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-rows dt {
+  color: var(--muted);
+}
+
+.dash-rows dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-rows dd.dash-sub {
+  flex-basis: 100%;
+  margin-top: -4px;
+  font-weight: 400;
+}
+
+.dash-negative {
+  color: var(--danger);
+}
+
+/*
+ * The fixture sheet (Fixture page): on the receipt printer it is a `.receipt` (the print rules
+ * above apply), on A4 a page of its own with a table.
+ */
+.fixture-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.fixture-leagues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+}
+
+.fixture-leagues label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fixture-league-buttons {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.fixture-roll {
+  margin-top: 16px;
+}
+
+.fixture-roll .fixture-league {
+  text-align: left;
+}
+
+.fixture-league-title {
+  font-weight: 700;
+  margin: 8px 0 2px;
+  border-bottom: var(--print-rule-width) solid #000;
+}
+
+.fixture-match {
+  padding: 3px 0;
+  break-inside: avoid;
+}
+
+.fixture-match + .fixture-match {
+  border-top: var(--print-rule-width) dotted #000;
+}
+
+.fixture-match-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fixture-odds {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5ch;
+}
+
+.fixture-page {
+  margin-top: 16px;
+  padding: 12px;
+  background: #fff;
+  color: #000;
+  border: 1px dashed var(--line);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.fixture-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+
+.fixture-page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fixture-page th,
+.fixture-page td {
+  border: 1px solid #999;
+  padding: 2px 5px;
+}
+
+.fixture-page thead {
+  display: table-header-group;
+}
+
+.fixture-page tr {
+  break-inside: avoid;
+}
+
+.fixture-page-league th {
+  background: #eee;
+  text-align: left;
+}
+
+.fixture-page p {
+  margin: 6px 0 0;
+}
+
+@page fixturePage {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+.fixture-page {
+  page: fixturePage;
+}
+
+@media print {
+  /* Only the sheet prints: everything else on its page is left out. */
+  body:has(.fixture-page) *:not(.fixture-page):not(:has(.fixture-page)):not(.fixture-page *) {
+    display: none !important;
+  }
+
+  body:has(.fixture-page),
+  body :has(.fixture-page) {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: #fff;
+    page: fixturePage;
+  }
+
+  .fixture-page {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+  }
+}

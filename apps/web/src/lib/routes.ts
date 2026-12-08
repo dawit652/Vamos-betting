@@ -29,6 +29,9 @@ export const routes = {
   search: '/search',
   myBets: '/my-bets',
   jackpot: '/jackpot',
+  /** Placeholder pages (coming soon); not sports, so no lists or API calls. */
+  games: '/games',
+  bingo: '/bingo',
   account: '/account',
   wallet: '/wallet',
   deposit: '/wallet/deposit',
@@ -41,6 +44,7 @@ export const routes = {
   register: '/register',
   forgotPassword: '/forgot-password',
   help: '/help',
+  ticketCheck: '/ticket',
   terms: '/terms',
   privacy: '/privacy',
   responsibleGambling: '/responsible-gambling',

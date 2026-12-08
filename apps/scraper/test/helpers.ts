@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import {
   type CatalogIds,
   type ScrapeSource,
 } from '@vamos/db';
+import { betLegs, bets, users } from '@vamos/db/schema';
 import { createTestDatabase } from '@vamos/db/testing';
 import { FileRawArchive, PoliteFetcher } from '@vamos/scraper';
 import { Redis } from 'ioredis';
@@ -34,7 +35,7 @@ export const HOUR = 3_600_000;
 export const URL_A = 'https://raw.githubusercontent.com/test/en1.json';
 export const URL_B = 'https://api.example.com/events';
 
-export type Hit = { status: number; body: string; headers?: Record<string, string> };
+export type Hit = { status: number; body: string | Uint8Array; headers?: Record<string, string> };
 
 export interface Harness {
   ctx: ScraperContext;
@@ -82,6 +83,13 @@ export interface HarnessOptions {
   factoryMarkets?: boolean;
   /** OWNER_ALERT_PHONES (plan task 1.11), comma separated; default unset (alerts off). */
   ownerAlertPhones?: string;
+  /**
+   * SCRAPER_HULU_URL (Hulusport's API, read with the mr-hulu client); default `off`, so no test
+   * builds the reader against the real API. Tests of the reader pass a fake (test/hulu-api.ts).
+   */
+  huluUrl?: string;
+  /** SCRAPER_NAROBET_URL (mr-z, docs/plans/narobet-feed.md); default unset. */
+  narobetUrl?: string;
 }
 
 // --- documents -----------------------------------------------------------------
@@ -192,6 +200,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.ownerAlertPhones === undefined
       ? {}
       : { OWNER_ALERT_PHONES: options.ownerAlertPhones }),
+    SCRAPER_HULU_URL: options.huluUrl ?? 'off',
+    ...(options.narobetUrl === undefined ? {} : { SCRAPER_NAROBET_URL: options.narobetUrl }),
   });
 
   let clock = new Date(T0);
@@ -328,4 +338,61 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       await db.drop();
     },
   };
+}
+
+/**
+ * An open single on the event's first selection, with its own player (no ledger posting: the scraper
+ * never settles bets). Owner's decision D1 (4 Dec 2026): a result question is only asked about a
+ * match someone bet on, so a test of a person's result decision places one first.
+ */
+export async function placeBet(h: Harness, eventId: string, stake = 10_000n): Promise<void> {
+  const [selection] = (
+    await h.pool.query<{ id: string; market_id: string; odds_milli: number }>(
+      `SELECT s.id, s.market_id, s.odds_milli FROM selections s JOIN markets m ON m.id = s.market_id
+        WHERE m.event_id = $1 ORDER BY s.id LIMIT 1`,
+      [eventId],
+    )
+  ).rows;
+  if (selection === undefined) throw new Error(`placeBet: event ${eventId} has no selection`);
+  const unique = randomBytes(4).readUInt32BE(0);
+  const [user] = await h.ctx.db
+    .insert(users)
+    .values({
+      phone: `+2519${String(unique % 100_000_000).padStart(8, '0')}`,
+      passwordHash: 'x',
+      dateOfBirth: '1990-01-01',
+      status: 'active',
+      termsAcceptedAt: h.now(),
+    })
+    .returning({ id: users.id });
+  const [bet] = await h.ctx.db
+    .insert(bets)
+    .values({
+      userId: user!.id,
+      shortId: `T${unique.toString(36).toUpperCase()}`,
+      betType: 'single',
+      stake,
+      totalOddsMilli: BigInt(selection.odds_milli),
+      potentialGrossPayout: 0n,
+      potentialBonus: 0n,
+      potentialTax: 0n,
+      potentialNetPayout: 0n,
+      status: 'open',
+      oddsChangePolicy: 'none',
+      idempotencyKey: randomUUID(),
+      terms: { betRules: {}, multiBonus: {}, tax: {} },
+      placedAt: h.now(),
+    })
+    .returning({ id: bets.id });
+  await h.ctx.db.insert(betLegs).values({
+    betId: bet!.id,
+    position: 0,
+    eventId,
+    marketId: selection.market_id,
+    selectionId: selection.id,
+    oddsMilli: selection.odds_milli,
+    requestedOddsMilli: selection.odds_milli,
+    isLive: false,
+    state: 'open',
+  });
 }

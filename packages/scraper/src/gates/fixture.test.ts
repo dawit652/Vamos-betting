@@ -8,6 +8,7 @@ import {
   MATCH_WINDOW_MS,
   MIN_LEAD_MS,
   MINUTE_MS,
+  PAST_START_MOVE_MAX_MS,
   SMALL_SHIFT_MS,
 } from '../constants';
 import type {
@@ -95,6 +96,42 @@ describe('F2 create', () => {
     const d = decide([at('s1', 0), at('s2', KICKOFF_TOLERANCE_MS + 1)]);
     expect(d.action === 'hold' && d.review.kind).toBe('fixture_conflict');
     expect(reasons(d)).toEqual(['kickoff_disagreement']);
+  });
+
+  describe('F2m a majority of independent upstreams answers a disagreement (G3, 4 Dec 2026)', () => {
+    const LATER = 2 * HOUR_MS + 30 * MINUTE_MS;
+
+    it('creates at the majority kickoff when the lone dissent is later', () => {
+      const d = decide([at('af', 0), at('fd', 0), at('of', LATER)]);
+      expect(d).toMatchObject({ action: 'create', kickoff: new Date(KICKOFF), feedRef: FEED_REF });
+      expect(d.action === 'create' && d.sources).toEqual(['af', 'fd', 'of']);
+    });
+
+    it('creates at the earliest kickoff when the lone dissent is earlier (D3: closes early)', () => {
+      const d = decide([at('af', LATER), at('fd', LATER), at('of', 0)]);
+      expect(d).toMatchObject({ action: 'create', kickoff: new Date(KICKOFF) });
+    });
+
+    it('one against one, or two of one upstream against one, is still a conflict', () => {
+      expect(reasons(decide([at('fd', 0), at('of', LATER)]))).toEqual(['kickoff_disagreement']);
+      expect(reasons(decide([at('a1', 0, 'up-a'), at('a2', 0, 'up-a'), at('of', LATER)]))).toEqual([
+        'kickoff_disagreement',
+      ]);
+    });
+
+    it('two against two, or an upstream on both sides, is still a conflict', () => {
+      const tie = [at('af', 0), at('fd', 0), at('of', LATER), at('xx', LATER)];
+      expect(reasons(decide(tie))).toEqual(['kickoff_disagreement']);
+      const split = [at('af', 0), at('fd', 0, 'up-x'), at('of', LATER, 'up-x')];
+      expect(reasons(decide(split))).toEqual(['kickoff_disagreement']);
+    });
+
+    it('the majority must agree within KICKOFF_TOLERANCE_MS among themselves', () => {
+      const spread = [at('af', 0), at('fd', KICKOFF_TOLERANCE_MS + 1), at('of', LATER)];
+      expect(reasons(decide(spread))).toEqual(['kickoff_disagreement']);
+      const close = [at('af', 0), at('fd', KICKOFF_TOLERANCE_MS), at('of', LATER)];
+      expect(decide(close)).toMatchObject({ action: 'create', kickoff: new Date(KICKOFF) });
+    });
   });
 
   it('needs a scheduled observation; a postponement next to it is a conflict', () => {
@@ -366,6 +403,108 @@ describe('F4 kickoff change', () => {
         reason: 'event_closed',
       });
     }
+  });
+});
+
+describe('F4e a midnight start is a date without a time (fix 4 Dec 2026)', () => {
+  // The match day at 00:00 UTC, as football-data.org lists a match whose time is not fixed.
+  const MIDNIGHT = KICKOFF - 15 * HOUR_MS;
+  const placeholder = (over: Partial<ExistingEvent> = {}) => ({
+    candidates: [makeEvent({ startTime: new Date(MIDNIGHT), bettingOpen: false, ...over })],
+  });
+  const said = (source: string, ms: number, upstream?: string) =>
+    fixtureObs({ source, kickoff: ms, ...(upstream === undefined ? {} : { upstream }) });
+
+  it('takes the time once one source gives it, even far later the same day', () => {
+    const d = decide([said('fd', MIDNIGHT + 20 * HOUR_MS)], placeholder());
+    expect(d).toMatchObject({
+      action: 'update-kickoff',
+      rule: 'F4e',
+      from: new Date(MIDNIGHT),
+      to: new Date(MIDNIGHT + 20 * HOUR_MS),
+      upstreams: ['up-fd'],
+    });
+  });
+
+  it('takes the earliest time when the sources disagree (the evening before included)', () => {
+    const d = decide(
+      [said('fd', MIDNIGHT - 4 * HOUR_MS), said('af', MIDNIGHT + 16 * HOUR_MS)],
+      placeholder(),
+    );
+    expect(d).toMatchObject({ rule: 'F4e', to: new Date(MIDNIGHT - 4 * HOUR_MS) });
+  });
+
+  it('waits while a source still agrees with the midnight (a real midnight kickoff never moves)', () => {
+    const d = decide([said('fd', MIDNIGHT), said('af', MIDNIGHT + 16 * HOUR_MS)], placeholder());
+    expect(d.action).toBe('hold');
+    expect(decide([said('fd', MIDNIGHT)], placeholder())).toEqual({
+      action: 'none',
+      reason: 'unchanged',
+    });
+  });
+
+  it('never moves with bets, with betting open, too far, too close, or a start that is not midnight', () => {
+    const later = [said('fd', MIDNIGHT + 20 * HOUR_MS)];
+    expect(decide(later, placeholder({ hasBets: true })).action).toBe('hold');
+    expect(decide(later, placeholder({ bettingOpen: true })).action).toBe('hold');
+    expect(decide([said('fd', MIDNIGHT + 3 * DAY_MS + HOUR_MS)], placeholder()).action).toBe(
+      'hold',
+    );
+    expect(decide(later, { ...placeholder(), now: MIDNIGHT - MIN_LEAD_MS }).action).toBe('hold');
+    expect(decide(later, { ...placeholder(), policy: { enabled: false } }).action).toBe('hold');
+    // The same far move of a start at 15:00 stays with a person (F4b allows 2 hours).
+    const real = decide([said('fd', KICKOFF + 20 * HOUR_MS)], {
+      candidates: [makeEvent({ bettingOpen: false })],
+    });
+    expect(real.action).toBe('hold');
+  });
+});
+
+describe('F4p a start that passed takes the later time the sources give (H3, 5 Dec 2026)', () => {
+  // Tranmere v Salford: held at its old date, which passed; the sources list it four days later.
+  const now = KICKOFF + 4 * DAY_MS;
+  const moved = now + 6 * HOUR_MS;
+  const passed = (over: Partial<ExistingEvent> = {}) => ({
+    candidates: [makeEvent({ bettingOpen: false, ...over })],
+    now,
+  });
+  const said = (source: string, ms: number) => at(source, ms - KICKOFF);
+
+  it('moves with one source, or several that agree, to the earliest time given', () => {
+    expect(decide([said('s1', moved)], passed())).toMatchObject({
+      action: 'update-kickoff',
+      rule: 'F4p',
+      from: new Date(KICKOFF),
+      to: new Date(moved),
+      upstreams: ['up-s1'],
+    });
+    expect(decide([said('s1', moved + MINUTE_MS), said('s2', moved)], passed())).toMatchObject({
+      rule: 'F4p',
+      to: new Date(moved),
+    });
+  });
+
+  it('never with bets, betting open, the competition off, sources that disagree, a time too close or too far', () => {
+    const one = [said('s1', moved)];
+    expect(decide(one, passed({ hasBets: true })).action).toBe('hold');
+    expect(decide(one, passed({ bettingOpen: true })).action).toBe('hold');
+    expect(decide(one, { ...passed(), policy: { enabled: false } }).action).toBe('hold');
+    expect(decide([said('s1', moved), said('s2', moved + 2 * HOUR_MS)], passed()).action).toBe(
+      'hold',
+    );
+    expect(decide([said('s1', now + MIN_LEAD_MS)], passed()).action).toBe('hold');
+    expect(decide([said('s1', now + PAST_START_MOVE_MAX_MS + MINUTE_MS)], passed()).action).toBe(
+      'hold',
+    );
+  });
+
+  it('a start still ahead is not F4p: about to start, a person decides', () => {
+    const d = decide([at('s1', 6 * HOUR_MS)], {
+      candidates: [makeEvent({ bettingOpen: false })],
+      now: KICKOFF - 5 * MINUTE_MS,
+    });
+    expect(d.action).toBe('hold');
+    expect(reasons(d)).toContain('event_about_to_start');
   });
 });
 

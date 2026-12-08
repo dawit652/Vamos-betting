@@ -6,6 +6,7 @@ import {
   CREDIT_GUARD_MODES,
   creditGuardMode,
   creditProjection,
+  creditStatus,
   daysLeftInMonthUtc,
   utcMonthStart,
   type CreditGuardMode,
@@ -155,6 +156,7 @@ describe('creditProjection', () => {
     remaining,
     spentLast24h,
     lastReadAt: remaining === null ? null : at,
+    period: 'month',
   });
 
   it('projects the last 24 hours over the days left', () => {
@@ -227,5 +229,60 @@ describe('daily request limits (task A3)', () => {
     expect(utcDayStart(new Date('2026-11-14T00:00:00.000Z')).toISOString()).toBe(
       '2026-11-14T00:00:00.000Z',
     );
+  });
+});
+
+describe('the guard of a daily request limit (fix 4 Dec 2026)', () => {
+  const day = { ...base, quota: 7_500, remaining: 5_000, period: 'day' as const };
+
+  it('never slows down for the pace or the days to the 1st', () => {
+    // 1,385 a day of 7,500 (18%) kept API-Football's odds in economy as a monthly quota.
+    expect(creditGuardMode({ ...day, spentLast24h: 1_385 })).toBe('normal');
+    expect(creditGuardMode({ ...day, period: 'month', spentLast24h: 1_385 })).toBe('economy');
+    expect(creditGuardMode({ ...day, spentLast24h: 7_000, daysLeftInMonth: 30 })).toBe('normal');
+  });
+
+  it('slows down only on what is left of today: 20%, 10%, 1%', () => {
+    expect(creditGuardMode({ ...day, remaining: 1_500 })).toBe('normal');
+    expect(creditGuardMode({ ...day, remaining: 1_499, daysLeftInMonth: 1 })).toBe('economy');
+    expect(creditGuardMode({ ...day, remaining: 749 })).toBe('minimal');
+    expect(creditGuardMode({ ...day, remaining: 74 })).toBe('stop');
+    expect(creditGuardMode({ ...day, keyRefused: true })).toBe('stop');
+  });
+
+  it('reads only a reading taken today (UTC): the limit has reset since an older one', () => {
+    const now = new Date('2026-12-04T00:30:00Z');
+    const usage = (at: string, remaining: number) => ({
+      latest: { used: 7_500 - remaining, remaining, at: new Date(at), runId: 'r1' },
+      spentSince: 1_385,
+      refusedAt: null,
+    });
+    const yesterday = creditStatus(usage('2026-12-03T23:50:00Z', 50), [], now, 'day');
+    expect(yesterday).toMatchObject({
+      mode: 'normal',
+      period: 'day',
+      quota: null,
+      remaining: null,
+    });
+    expect(yesterday.lastReadAt?.toISOString()).toBe('2026-12-03T23:50:00.000Z');
+    expect(creditStatus(usage('2026-12-04T00:10:00Z', 50), [], now, 'day').mode).toBe('stop');
+    // A monthly key keeps the month's latest reading.
+    expect(creditStatus(usage('2026-12-03T23:50:00Z', 50), [], now).mode).toBe('stop');
+  });
+
+  it('never projects an overrun for a daily limit', () => {
+    const now = new Date('2026-12-04T12:00:00Z');
+    const status = creditStatus(
+      {
+        latest: { used: 6_000, remaining: 1_500, at: now, runId: 'r1' },
+        spentSince: 1_385,
+        refusedAt: null,
+      },
+      [],
+      now,
+      'day',
+    );
+    expect(creditProjection(status, now).overruns).toBe(false);
+    expect(creditProjection({ ...status, period: 'month' }, now).overruns).toBe(true);
   });
 });

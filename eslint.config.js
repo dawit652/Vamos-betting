@@ -75,6 +75,21 @@ export default tseslint.config(
     },
   },
   {
+    // The mr-hulu client, vendored from the owner's repository (packages/scraper/src/hulu): it
+    // passes an abort reason on as it is, and its tests read their JSON fixtures untyped.
+    files: ['packages/scraper/src/hulu/**/*.ts'],
+    rules: { '@typescript-eslint/prefer-promise-reject-errors': 'off' },
+  },
+  {
+    files: ['packages/scraper/src/hulu/**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+    },
+  },
+  {
     files: ['**/*.js', '**/*.mjs'],
     ...tseslint.configs.disableTypeChecked,
   },

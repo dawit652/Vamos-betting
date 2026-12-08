@@ -83,7 +83,9 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
     for (const [index, event] of events.entries()) {
       await page.goto(`/event/${event.id}`);
       // The first open accordion holds the main market (1X2, money line or winner).
-      const button = page.locator('main details[open] button.odds-btn:enabled').first();
+      const button = page
+        .locator('main details[open]:not(.rail-panel) button.odds-btn:enabled')
+        .first();
       await pick(button);
       await expect(
         page.getByRole('button', { name: `Betslip: ${index + 1} selections` }),
@@ -108,8 +110,8 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
     const place = slip.getByRole('button', { name: `Place bet · ETB ${birr(STAKE)}` });
     // Place is enabled once the quote for these legs and this stake is in.
     await expect(place).toBeEnabled({ timeout: 15_000 });
-    const netPayout = slip.getByText('Net payout', { exact: true }).locator('xpath=../dd');
-    await expect(netPayout).toHaveText(/^ETB \d/);
+    // The last line is what the bet pays ("Potential win", or "Net payout" after tax or bonus).
+    await expect(slip.getByTestId('slip-payout')).toHaveText(/^ETB \d/);
     await place.click();
 
     await expect(slip.getByText('Bet placed')).toBeVisible({ timeout: 15_000 });
@@ -123,7 +125,7 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
   await test.step('see the bet under My Bets (open)', async () => {
     await page.getByRole('dialog').getByRole('link', { name: 'My Bets' }).click();
     await page.waitForURL('**/my-bets');
-    const card = page.locator('article').filter({ hasText: `Bet ${shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${shortId}` });
     await expect(card).toBeVisible();
     await expect(card).toContainText('Multi (3)');
     await expect(card).toContainText('Open');
@@ -152,7 +154,7 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
     expect((await getWallet(page.request)).cash).toBe(expected.toString());
 
     await page.goto('/my-bets?tab=settled');
-    const card = page.locator('article').filter({ hasText: `Bet ${shortId}` });
+    const card = page.locator('article').filter({ hasText: `#${shortId}` });
     await expect(card).toBeVisible();
     const label = { won: 'Won', lost: 'Lost', void: 'Void' }[
       settledBet.status as 'won' | 'lost' | 'void'
@@ -163,7 +165,7 @@ test('register, top up, place a 3-leg multi and see it settled', async ({ page }
       `Balance: ETB ${birr(expected.toString())}`,
     );
 
-    await page.goto('/my-bets');
+    await page.goto('/my-bets?tab=open');
     await expect(page.getByText('You have no open bets.')).toBeVisible();
   });
 });

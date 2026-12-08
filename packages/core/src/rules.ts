@@ -166,7 +166,9 @@ export const DEFAULT_MULTI_BONUS: MultiBonusConfig = {
 
 /**
  * Proclamation 1395/2025 reportedly sets 20–25% on lottery/betting winnings.
- * Rate, base and exemption are placeholders pending legal confirmation.
+ * Rate, base and exemption are placeholders pending legal confirmation. The
+ * stored `tax` setting wins over this default (owner, 5 Dec 2026: no tax on
+ * bets, rate 0 in Back office → Settings → Winnings tax).
  */
 export const DEFAULT_TAX: TaxConfig = {
   rateBps: 2_000,

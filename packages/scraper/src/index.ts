@@ -7,7 +7,8 @@
  * - fetch, archive: polite HTTP and the raw-snapshot store;
  * - adapters: one parser per source kind (pure functions);
  * - normalize, match: names, times, identity and fixture clustering;
- * - gates: the rules that decide what may reach the catalogue.
+ * - gates: the rules that decide what may reach the catalogue;
+ * - hulu: the vendored mr-hulu client of the Hulusport sport API (a namespace).
  */
 export * from './types';
 export * from './constants';
@@ -18,3 +19,4 @@ export * from './match';
 export * from './gates';
 export * from './league';
 export * from './adapters';
+export * as hulu from './hulu';

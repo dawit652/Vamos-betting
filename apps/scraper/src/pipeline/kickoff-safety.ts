@@ -65,8 +65,11 @@ const asEvent = (evidence: KickoffEvidence) => ({
  * acknowledged, this closes betting on the event: in one transaction under the event's row lock,
  * which re-reads the event, the statements and the person record, it sets `events.betting_open` to
  * false (`setEventBettingOpen`, no actor) and writes an audit row and a critical `kickoff_change`
- * item (subject `<feedRef>|earlier`). Nothing else is written: no market, selection, price, start
- * time, status or bet. The live delta is published after the COMMIT.
+ * item (subject `<feedRef>|earlier`). Rule K5v (H4, owner, 5 Dec 2026): a postponed, cancelled or
+ * abandoned statement of a fresh source nobody acknowledged closes it the same way, with the audit
+ * only (rule `K5v`): F6's `cancellation_proposed` item is the person's question. Nothing else is
+ * written: no market, selection, price, start time, status or bet. The live delta is published
+ * after the COMMIT.
  *
  * This code cannot open betting, move an event, result it or void anything: the only decision is
  * `earlierKickoffAction` ('none' | 'close') and the only write is `betting_open = false`.
@@ -176,6 +179,28 @@ async function closeOne(
 
     const start = evidence.event.startTime;
     const earlier = assessment.earlier;
+    if (earlier.length === 0) {
+      // K5v (H4): only a void status closed betting. The cancellation stays a person's decision
+      // (F6's cancellation_proposed item); nothing is voided and the status does not change.
+      await auditScraper(tx, {
+        action: 'scrape.fixture.betting_closed',
+        targetType: 'event',
+        targetId: eventId,
+        metadata: {
+          feedRef,
+          rule: 'K5v',
+          start: start.toISOString(),
+          voided: assessment.voided.map((s) => ({
+            sourceId: s.sourceId,
+            upstream: s.upstream,
+            status: s.status,
+            changedAt: s.changedAt.toISOString(),
+          })),
+          evidenceKey: assessment.evidenceKey,
+        },
+      });
+      return [...change.messages];
+    }
     const first = earlier.reduce((a, b) => (b.kickoff.getTime() < a.kickoff.getTime() ? b : a));
     const exposure = await getEventExposure(tx, eventId);
     const [anyBet] = await tx
