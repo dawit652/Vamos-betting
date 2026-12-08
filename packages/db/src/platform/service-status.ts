@@ -91,7 +91,7 @@ export async function listServiceStatus(exec: DbExecutor): Promise<ServiceStatus
  * clean instead of with an old outage:
  *
  * - `mrx` while the back office switch `hulusport_pricing` is off (the scraper then does not read
- *   mr-x at all);
+ *   Hulusport's API at all);
  * - `mrz` while both `narobet_pricing` and `narobet_events` are off (nor mr-z's board);
  * - `source:<id>` while that feed source is switched off;
  * - `payments:<name>` while the provider is not in PAYMENT_PROVIDERS (`paymentProviders`).

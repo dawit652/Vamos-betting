@@ -1,4 +1,19 @@
-# Remaining tasks (read this first; updated 5 Dec 2026)
+# Remaining tasks (read this first; updated 8 Dec 2026)
+
+**Newest, 8 Dec (mr-hulu replaces mr-x; pushed as `1c78023` + a docs commit, NOT deployed; handed
+to the second account).** Owner: "remove mr-x api and integrate mr-hulu in place of it ... compatible
+with the Nahubet display league and competitions which Narobet don't have" and "mr-hulu needs to
+have as many options as mr-z". Done and tested (apps/scraper 698, packages/scraper 1244, repo
+lint, typecheck and format green): the scraper reads Hulusport's API itself (client vendored in
+`packages/scraper/src/hulu`; at most 1 request a second; paused on a 403); mr-z's six markets plus
+handicaps, the factory the rest; the retired mr-x events and leagues move to the new ids in place
+(no duplicates; same leagues for players). Design: `docs/plans/hulusport-feed.md`, "Since 8
+December 2026". **Nothing is left to build.** For the owner's deploy: nothing to run after it; the
+server needs outbound HTTPS to api.hulusport.com; the reader runs only while Settings → mr-x prices
+(`hulusport_pricing`) is on (off since 21 Nov); `SCRAPER_HULUSPORT_URL` and
+`SCRAPER_HULUSPORT_INTERVAL_SECONDS` can be removed from the server's `.env` (unused); mr-x on the
+owner's PC can be shut down; `SCRAPER_HULU_URL=off` stops the reader. After switching on, check
+Back office → service health "mr-x" is OK and `scripts/feed-report.sh` section 23 shows fresh rows.
 
 **Newest, 5 Dec late night (shop Fixture sheet; deployed with Fix F as `e56a4af`).** The owner
 sent three photos of a competitor's agent sales page. Nahubet's sales dashboard (30 Nov) already has

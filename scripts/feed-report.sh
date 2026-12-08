@@ -206,7 +206,7 @@ docker compose logs --since 6h --no-color scraper 2>&1 | grep -o '"msg":"[^"]*"'
 echo "===== 34. Warnings and errors by message in the last 24 hours (scraper, worker, api)"
 docker compose logs --since 24h --no-color scraper worker api 2>&1 | grep -E '"level":(40|50)' \
   | grep -o '"msg":"[^"]*"' | sort | uniq -c | sort -rn | head -20
-echo "===== 35. mr-z and mr-x as the scraper reaches them (status and a summary; addresses are not printed)"
+echo "===== 35. mr-z as the scraper reaches it (mr-x is Hulusport's API, read by the scraper itself: see the service status and section 23)"
 docker compose exec -T scraper node -e '
 const clean = (v) => JSON.stringify(v, (k, x) => (typeof x === "string" && /https?:|@/.test(x) ? "[hidden]" : x));
 const probe = async (name, env, path, pick) => {
@@ -222,8 +222,6 @@ const probe = async (name, env, path, pick) => {
 };
 (async () => {
   await probe("mr-z health", "SCRAPER_NAROBET_URL", "/api/health", (j) => clean(j));
-  await probe("mr-x board", "SCRAPER_HULUSPORT_URL", "/api/board", (j) =>
-    clean({ generated_at: j.generated_at, worker: j.worker, matches: Array.isArray(j.matches) ? j.matches.length : null }));
 })();' 2>&1 | cut -c1-600
 echo "===== 36. mr-z on this server (container and its last poller lines)"
 mrz=$(docker ps --format '{{.Names}}' | grep -iE 'mr-?z' | head -1)

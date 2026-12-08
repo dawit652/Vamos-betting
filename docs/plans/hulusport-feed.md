@@ -2,6 +2,50 @@
 
 Written 14 November 2026. Status: **built, switched off.** Nothing changes for players until someone turns the switch on in the back office. mr-x runs on the server since 14 November (`/opt/mr-x`).
 
+## Since 8 December 2026: Hulusport's API, read with mr-hulu
+
+Owner, 8 Dec 2026: "remove mr-x api and integrate mr-hulu in place of it", "compatible with the
+Nahubet display league and competitions which Narobet don't have", and "mr-hulu needs to have as
+many options as mr-z". The mr-x service is no longer read. Staff screens and the service health
+still say **mr-x** (the board's name never shows); the switch is still `hulusport_pricing`, and
+everything below "The decision" (linking, our margin, Hulusport-only matches, results) is unchanged.
+
+- **Client.** The owner's mr-hulu client, vendored in `packages/scraper/src/hulu` (from
+  `dawit652/mr-hulu` at b438b39, with the list endpoints and market ids added). Read-only GETs on
+  `https://api.hulusport.com/player/sport/`: `config/` (sports, countries; every 6 hours, 1.5 MB),
+  `events/prematch/` (every match without markets; every 5 minutes, 2.2 MB) and `events/<id>/`
+  (one match with all its markets). At most one request starts a second; a 403 pauses everything
+  at once and 3 failures in a row pause it, 15 minutes doubling to 4 hours (the circuit breaker,
+  which cannot be turned off against the real API). Requests carry our `SCRAPER_USER_AGENT`.
+- **Reader** (`apps/scraper/src/tasks/hulusport.ts`, every 2 minutes, only while the switch is on).
+  Football matches kicking off within 14 days. Each run reads at most
+  `SCRAPER_HULU_MATCHES_PER_MINUTE` x 2 match documents (30 a minute by default): never read first,
+  then the most overdue, a match being due 10 minutes after its last read within 3 hours of kickoff,
+  20 within a day, 25 beyond, all under the 30 minutes board prices stay usable. About 1,800
+  requests an hour for 650 matches. A failed match read is counted; 404 means gone.
+- **Markets** (`packages/scraper/src/adapters/hulusport.ts`), by the API's market id and name:
+  1X2, half-time 1X2, double chance, totals (x.5 lines), both teams to score, draw no bet (mr-z's
+  six), plus the European handicap (whole lines) and the Asian handicap (half and whole lines; the
+  API's `hcp` is the away side's, so the home line is its negative). A handicap whose favourite
+  disagrees with the 1X2 drops every handicap of the match. Correct score is left to the factory,
+  which prices the rest of the ~500 options from the board (`SCRAPER_FACTORY_MARKETS=on`).
+- **Ids.** Event refs are `e<match id>` (source key `hulusport:e<id>`), league keys
+  `t<tournament id>`, so they never meet mr-x's plain numbers. The first read after the deploy
+  moves each mr-x event (a plain-number ref, same teams or the same match by name and kickoff, only
+  one) to its new ref, and adopts each mr-x league (the only one of that name in that country) under
+  its new key: players keep the same leagues and matches, with no second copy, and the board's team
+  rows take the API's spelling.
+- **New countries.** League names drop their leading country (`England Premier League` → `Premier
+League` in the England category). A match in a country the config does not know yet has the
+  config read again (at most every 30 minutes) and makes no event until it is known.
+- **Settings.** `SCRAPER_HULU_URL` (default `https://api.hulusport.com`; `off` stops the reader)
+  and `SCRAPER_HULU_MATCHES_PER_MINUTE` (1 to 50, default 30) replace `SCRAPER_HULUSPORT_URL` and
+  `SCRAPER_HULUSPORT_INTERVAL_SECONDS`. The server needs outbound HTTPS to api.hulusport.com.
+- **Tests.** The client (`packages/scraper/src/hulu/*.test.ts`, on fixtures recorded 7 and 8 Dec),
+  the adapter (`adapters/hulusport.test.ts`) and the reader against a fake API
+  (`apps/scraper/test/hulu-api.ts`; `hulusport-board.test.ts`: linking, prices on and off,
+  budget and order, failures and pause, Hulusport-only matches, the move from mr-x, results).
+
 ## The decision
 
 On 14 November 2026 the owner decided to copy Hulusport's odds into Nahubet's board, with our margin. The owner also wanted a back office switch to go back to our own prices at any time.
