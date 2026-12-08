@@ -173,6 +173,57 @@ export async function readNarobetBoard(
   return summary;
 }
 
+const MRZ_STALE = 'mr-z has not read its board lately';
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** An ISO time as "HH:MM UTC" (or the text as given when it is not a time). */
+const utcTime = (iso: string): string => {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? iso : `${new Date(ms).toISOString().slice(11, 16)} UTC`;
+};
+/** mr-z's words, safe for Service health and Telegram: no address, no board's name, one short line. */
+const plain = (text: string): string =>
+  text
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/narobet/gi, 'the site')
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z/g, (iso) => utcTime(iso))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+
+/**
+ * Why mr-z has not read its board lately, in its own words (the body of its 503 `/api/health`):
+ * its circuit breaker after the site refused it (`breaker`: why, until when, how many times in a
+ * row), the error of its last failed cycle (`lastError`, mr-z since 8 Dec), else its last finished
+ * read (`lastPoll`) and why that one stopped early. Owner, 8 Dec 2026: the reason shows in Service
+ * health, the Telegram alert and to the agent key, without the server's log.
+ */
+export function mrzStaleReason(body: unknown): string {
+  if (!isRecord(body)) return MRZ_STALE;
+  const breaker = isRecord(body.breaker) ? body.breaker : null;
+  if (breaker !== null && typeof breaker.until === 'string') {
+    const why = typeof breaker.reason === 'string' ? plain(breaker.reason) : 'refused';
+    const times =
+      typeof breaker.refusals === 'number' && breaker.refusals > 1
+        ? `, ${breaker.refusals} times in a row`
+        : '';
+    return `${MRZ_STALE}: the site refused it (${why})${times}; it waits until ${utcTime(breaker.until)} before asking again`;
+  }
+  const lastError = isRecord(body.lastError) ? body.lastError : null;
+  if (lastError !== null && typeof lastError.message === 'string') {
+    return `${MRZ_STALE}: its last cycle failed: ${plain(lastError.message)}`;
+  }
+  const lastPoll = isRecord(body.lastPoll) ? body.lastPoll : null;
+  if (lastPoll !== null && typeof lastPoll.at === 'string') {
+    const stopped =
+      typeof lastPoll.stopped === 'string' && lastPoll.stopped !== ''
+        ? `, stopped early: ${plain(lastPoll.stopped)}`
+        : '';
+    return `${MRZ_STALE} (last read ${utcTime(lastPoll.at)}${stopped})`;
+  }
+  return MRZ_STALE;
+}
+
 /**
  * Whether mr-z itself still reads Narobet: its `/api/health` answers from its own database (503 when
  * its poller has not finished a cycle lately). Null when it is fine, else why. Local only: this
@@ -190,7 +241,9 @@ export async function mrzPollerProblem(
       redirect: 'error',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (response.status === 503) return 'mr-z has not read its board lately';
+    if (response.status === 503) {
+      return mrzStaleReason(await response.json().catch(() => null));
+    }
     if (!response.ok) return `mr-z health: HTTP ${response.status}`;
     return null;
   } catch (error) {
