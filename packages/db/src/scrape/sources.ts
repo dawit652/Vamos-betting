@@ -1,4 +1,4 @@
-import { SCRAPE_ADAPTERS, type ScrapeAdapterName } from '@vamos/core';
+import { BOARD_SOURCE_ADAPTER, SCRAPE_ADAPTERS, type ScrapeAdapterName } from '@vamos/core';
 import { asc, eq, sql } from 'drizzle-orm';
 import { domainNotFound, domainUnprocessable } from '../errors';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
@@ -73,6 +73,43 @@ export async function upsertSource(
     metadata: { name: input.name, adapter: input.adapter, upstream: input.upstream },
   });
   return toSource(changed);
+}
+
+/**
+ * Makes sure the source a board's reader writes exists (adapter 'board', no config): created
+ * DISABLED, like every source, and never changed afterwards, so the back office's switch (the kill
+ * switch, S4) stays a person's. Returns the source as it is now.
+ */
+export async function ensureBoardSource(
+  exec: DbExecutor,
+  input: { id: string; name: string; upstream: string },
+): Promise<ScrapeSource> {
+  const actor = { system: `system:${input.id}` };
+  const [created] = await exec
+    .insert(scrapeSources)
+    .values({
+      id: input.id,
+      name: input.name,
+      adapter: BOARD_SOURCE_ADAPTER,
+      upstream: input.upstream,
+      config: {},
+      enabled: false,
+      updatedBy: actorLabel(actor),
+    })
+    .onConflictDoNothing({ target: scrapeSources.id })
+    .returning();
+  if (created !== undefined) {
+    await auditScrape(exec, actor, {
+      action: 'scrape.source.upserted',
+      targetType: 'scrape_source',
+      targetId: input.id,
+      metadata: { name: input.name, adapter: BOARD_SOURCE_ADAPTER, upstream: input.upstream },
+    });
+    return toSource(created);
+  }
+  const existing = await getSource(exec, input.id);
+  if (existing === null) throw domainNotFound('scrape source');
+  return existing;
 }
 
 export async function getSource(exec: DbExecutor, id: string): Promise<ScrapeSource | null> {

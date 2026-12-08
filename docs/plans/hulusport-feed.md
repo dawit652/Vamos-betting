@@ -44,6 +44,19 @@ League` in the England category). A match in a country the config does not know 
   for a person (another score, cancelled, postponed). It never settles a match alone, is asked only
   about matches API-Football has finished, and only while the switch is on. Matches in leagues we
   list keep their own result rules.
+- **Second match feed** (8 Dec, owner: "make mr-hulu a second match feed source for comparison";
+  The Odds API, the former second kickoff voice, is cancelled; docs/scraper.md 6.1b). After each
+  fresh list read (every 5 minutes) the reader writes the listed matches that are our events (both
+  teams resolve, exactly one scraped event of that home and away within 36 hours) as fixtures of
+  the source **mr-x** (adapter `board`, upstream `mr-x`, `apps/scraper/src/tasks/hulusport-fixtures.ts`),
+  with the event's competition. Its kickoffs are then compared like any source's: an earlier one
+  closes betting at once (K1); agreeing with API-Football it confirms the kickoff (C1), so betting
+  opens by itself days ahead, not only in the last hours; F4 and F4d use it. It never creates a
+  match or holds a creation, writes no result, names nothing it cannot link (no review item), and
+  counts as fresh once it has seen a match end (about two days). The source is made **off**; switch
+  it on in Back office -> Feed (or the agent key: `admin_switch_set`, `source_enabled`, `mr-x`). On,
+  the list is read even with `hulusport_pricing` off (list only). A failed list read is a failed run.
+  With `SCRAPER_HULU_URL=off`, switch the source off too (otherwise S5 calls it stale).
 - **Settings.** `SCRAPER_HULU_URL` (default `https://api.hulusport.com`; `off` stops the reader)
   and `SCRAPER_HULU_MATCHES_PER_MINUTE` (1 to 50, default 30) replace `SCRAPER_HULUSPORT_URL` and
   `SCRAPER_HULUSPORT_INTERVAL_SECONDS`. The server needs outbound HTTPS to api.hulusport.com.

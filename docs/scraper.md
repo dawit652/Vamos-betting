@@ -375,12 +375,23 @@ with no trader's tick (A-5), also more than `KICKOFF_CONFIRM_LEAD_MS` ahead:
   reports more than 0 credits raises `unexpected_cost`. Default mode stays `odds`: nothing changes for
   existing sources. Draft: `docs/scraper-plan/data/source-theoddsapi-events-en1.json` (enable per competition
   in shadow first).
+- **mr-x, a board's list** (owner, 8 Dec 2026: "make mr-hulu a second match feed source for comparison";
+  The Odds API is cancelled and its sources have been off since 2 Dec, so API-Football was the only voice).
+  The Hulusport reader (`tasks/hulusport.ts`) writes each fresh prematch list (every 5 minutes) into the
+  source `mr-x` (adapter `board`, upstream `mr-x`; `tasks/hulusport-fixtures.ts`): only matches that are our
+  events (both teams resolve and exactly one scraped event of that home and away starts within
+  `CLUSTER_WINDOW_MS`), as scheduled fixtures with the event's competition. The scheduler never runs a
+  `board` source (`runSource` answers `skipped`), alias re-resolution leaves its rows alone (the reader
+  rewrites them), and fixture promotion keeps its rows only where one of our events is
+  (`withoutBoardOnlyFixtures`, F3's pairing and window): it never creates a fixture or holds a creation.
+  K1 to K6, F4 and F4d read it like any source. It is made **off** (`ensureBoardSource`); on, the list is
+  read even with `hulusport_pricing` off. A failed list read is a failed run (not fresh).
 - **The spine.** API-Football's by-date source (upstream different from `TheOddsAPI`) is the second voice.
   `countIndependent` already counts the two upstreams as two (K-rules unchanged: tolerance
   `KICKOFF_TOLERANCE_MS`, K1 closes at once on a lone earlier time, disagreement never confirms).
 - **Freshness of a list that never shows an ended match.** C1 needs both sources _fresh_, which needed a
   listed row that ended long ago; /events (like /odds) only lists matches not yet started. **Only a free
-  events source** (`theoddsapi` with `mode: 'events'`) is now also _known_ when its latest `ok` run started at
+  events source** (`theoddsapi` with `mode: 'events'`) **or a board's list** (adapter `board`) is now also _known_ when its latest `ok` run started at
   least `MIN_MATCH_DURATION_MS + SOURCE_STALE_AFTER_MS` after the kickoff of a fixture it had seen, and no
   longer lists it. Every other source stays strict: one that merely drops an ended match is neither known nor
   stale (test `rows a source no longer lists make it neither known nor stale`). A new events source counts

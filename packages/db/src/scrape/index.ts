@@ -12,6 +12,7 @@ export {
   type ScrapeActor,
 } from './common';
 export {
+  ensureBoardSource,
   getSource,
   listSources,
   setSourceEnabled,
@@ -96,6 +97,8 @@ export {
   boardOddsSummary,
   boardOddsTimes,
   findEventByTeams,
+  scrapedEventsOfHomeTeams,
+  type PairedScrapedEvent,
   freshBoardKeys,
   getBoardPricing,
   getHulusportPricing,

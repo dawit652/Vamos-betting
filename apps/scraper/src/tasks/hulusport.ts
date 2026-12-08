@@ -28,6 +28,12 @@ import {
   type BoardEventsSummary,
 } from '../pipeline/board-events';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
+import {
+  ensureMrxFixtureSource,
+  recordHulusportFixtureFailure,
+  writeHulusportFixtures,
+  type HulusportFixtureCandidate,
+} from './hulusport-fixtures';
 
 /**
  * Reads Hulusport's board from its public sport API with the vendored mr-hulu client
@@ -77,12 +83,14 @@ export function hulusportReadEveryMs(kickoff: Date, now: Date): number {
 export interface HulusportReaderState {
   config: { at: number; footballId: number; categories: Map<number, string> } | null;
   list: { at: number; matches: hulu.ListedMatch[] } | null;
+  /** The last list read that failed (the last list is then used while it is young enough). */
+  listError: { at: number; error: unknown } | null;
   /** The latest read of each listed match's markets, by match id. */
   reads: Map<number, BoardMatch>;
 }
 
 export function newHulusportReaderState(): HulusportReaderState {
-  return { config: null, list: null, reads: new Map() };
+  return { config: null, list: null, listError: null, reads: new Map() };
 }
 
 export interface HulusportReadSummary {
@@ -103,6 +111,11 @@ export interface HulusportReadSummary {
   paused: { until: Date; reason: string } | null;
   /** Matches Nahubet does not list itself, listed as board events (pipeline/board-events.ts). */
   boardEvents: BoardEventsSummary;
+  /**
+   * Listed matches written as fixtures of the mr-x source (tasks/hulusport-fixtures.ts) after a
+   * fresh list read; null when nothing was written this run.
+   */
+  fixtures: number | null;
 }
 
 /**
@@ -159,7 +172,9 @@ async function refreshList(
   if (state.list !== null && nowMs - state.list.at < HULUSPORT_LIST_EVERY_MS) return state.list;
   try {
     state.list = { at: nowMs, matches: await client.getPrematchEvents() };
+    state.listError = null;
   } catch (error) {
+    state.listError = { at: nowMs, error };
     if (state.list === null || nowMs - state.list.at > LIST_MAX_AGE_MS) throw error;
     ctx.logger.warn({ err: error }, 'hulusport list not re-read: the last one is used');
   }
@@ -174,8 +189,16 @@ export async function readHulusportBoard(
   ctx: ScraperContext,
   client: hulu.HuluClient,
   state: HulusportReaderState,
-  options: { matchBudget: number },
+  options: {
+    matchBudget: number;
+    /** Read match documents and keep board prices and events (`hulusport_pricing` on); default true. */
+    prices?: boolean;
+    /** Write the list into the mr-x source after a fresh read (the source is on); default false. */
+    fixtures?: boolean;
+  },
 ): Promise<HulusportReadSummary> {
+  const prices = options.prices ?? true;
+  const fixtures = options.fixtures ?? false;
   const summary: HulusportReadSummary = {
     listed: 0,
     matches: 0,
@@ -187,10 +210,21 @@ export async function readHulusportBoard(
     waiting: 0,
     paused: null,
     boardEvents: { created: 0, updated: 0, skipped: 0 },
+    fixtures: null,
   };
   const startMs = ctx.clock().getTime();
-  let config = await refreshConfig(ctx, client, state, startMs);
-  const list = await refreshList(ctx, client, state, startMs);
+  let config: Awaited<ReturnType<typeof refreshConfig>>;
+  let list: Awaited<ReturnType<typeof refreshList>>;
+  try {
+    config = await refreshConfig(ctx, client, state, startMs);
+    list = await refreshList(ctx, client, state, startMs);
+  } catch (error) {
+    // Nothing usable: a failed run of the mr-x source too, so its statements stop being fresh.
+    if (fixtures) {
+      await recordHulusportFixtureFailure(ctx, new Date(startMs), describeHuluError(error));
+    }
+    throw error;
+  }
   // A match in a country the config does not know yet has it read again (at most every
   // CONFIG_RETRY_MS); until it knows the country, the match makes no event of its own, whose league
   // would be made without its country and stay so.
@@ -234,7 +268,7 @@ export async function readHulusportBoard(
     })
     .filter((x) => x.overdue >= 1)
     .sort((a, b) => b.overdue - a.overdue || a.m.kickoff.getTime() - b.m.kickoff.getTime());
-  const batch = due.slice(0, Math.max(0, options.matchBudget));
+  const batch = prices ? due.slice(0, Math.max(0, options.matchBudget)) : [];
   summary.waiting = due.length - batch.length;
 
   const readNow = new Set<number>();
@@ -278,6 +312,7 @@ export async function readHulusportBoard(
   const index = await aliasIndexCache(ctx).get('football');
   const rows: BoardOddsInput[] = [];
   const entries: BoardEntry[] = [];
+  const candidates: HulusportFixtureCandidate[] = [];
   for (const m of upcoming) {
     const read = state.reads.get(m.id);
     // The names, kickoff and league from whichever is newer; the markets from the match's read.
@@ -310,11 +345,22 @@ export async function readHulusportBoard(
     );
     let eventId: string | null = null;
     if (ids.homeTeamId !== null && ids.awayTeamId !== null && ids.homeTeamId !== ids.awayTeamId) {
-      eventId = await findEventByTeams(
-        ctx.db,
-        { homeTeamId: ids.homeTeamId, awayTeamId: ids.awayTeamId, kickoff: match.kickoff },
-        MARKET_ODDS_LINK_WINDOW_MS,
-      );
+      candidates.push({
+        ref: match.id,
+        competitionRaw: competition,
+        homeRaw: match.home,
+        awayRaw: match.away,
+        kickoff: match.kickoff,
+        homeTeamId: ids.homeTeamId,
+        awayTeamId: ids.awayTeamId,
+      });
+      if (prices) {
+        eventId = await findEventByTeams(
+          ctx.db,
+          { homeTeamId: ids.homeTeamId, awayTeamId: ids.awayTeamId, kickoff: match.kickoff },
+          MARKET_ODDS_LINK_WINDOW_MS,
+        );
+      }
     } else {
       summary.unresolved += 1;
     }
@@ -351,14 +397,33 @@ export async function readHulusportBoard(
       observedAt: now,
     });
   }
-  await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
-  summary.boardEvents = await syncBoardEvents(ctx, entries, now);
-  // Categories made before they carried a country code get their flag; never fails the read.
-  try {
-    const filled = await fillBoardCategoryCountries(ctx.db);
-    if (filled > 0) ctx.logger.info({ filled }, 'hulusport board categories got a country');
-  } catch (err) {
-    ctx.logger.error({ err }, 'could not fill the country of board categories');
+  if (prices) {
+    await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
+    summary.boardEvents = await syncBoardEvents(ctx, entries, now);
+    // Categories made before they carried a country code get their flag; never fails the read.
+    try {
+      const filled = await fillBoardCategoryCountries(ctx.db);
+      if (filled > 0) ctx.logger.info({ filled }, 'hulusport board categories got a country');
+    } catch (err) {
+      ctx.logger.error({ err }, 'could not fill the country of board categories');
+    }
+  }
+  if (fixtures) {
+    // Once per fresh list read (every HULUSPORT_LIST_EVERY_MS); a failed read is a failed run.
+    try {
+      if (list.at === startMs) {
+        summary.fixtures = await writeHulusportFixtures(ctx, {
+          listedAt: new Date(list.at),
+          listed: summary.listed,
+          candidates,
+        });
+      } else if (state.listError?.at === startMs) {
+        const reason = describeHuluError(state.listError.error);
+        await recordHulusportFixtureFailure(ctx, new Date(startMs), reason);
+      }
+    } catch (err) {
+      ctx.logger.error({ err }, 'mr-x fixtures not stored');
+    }
   }
   ctx.logger.info({ ...summary }, 'hulusport board read');
   return summary;
@@ -422,8 +487,10 @@ export function sharedHuluClient(ctx: ScraperContext): hulu.HuluClient {
 }
 
 /**
- * The interval task, or null when SCRAPER_HULU_URL is `off`. While `hulusport_pricing` is off it
- * calls nothing; it only closes the stale prices of Hulusport-only matches.
+ * The interval task, or null when SCRAPER_HULU_URL is `off`. While `hulusport_pricing` is off and
+ * the mr-x source is off (Back office -> Feed) it calls nothing; it only closes the stale prices of
+ * Hulusport-only matches. With only the source on, it reads the list and writes it into the source
+ * (tasks/hulusport-fixtures.ts): no match document, board price or board event.
  */
 export function hulusportTask(ctx: ScraperContext): IntervalTask | null {
   const { url, matchesPerMinute } = ctx.config.scraper.hulu;
@@ -436,8 +503,10 @@ export function hulusportTask(ctx: ScraperContext): IntervalTask | null {
     intervalMs: HULUSPORT_INTERVAL_MS,
     run: async () => {
       try {
-        if (!(await hulusportReadWanted(ctx))) return;
-        await readHulusportBoard(ctx, client, state, { matchBudget });
+        const prices = await hulusportReadWanted(ctx);
+        const fixtures = (await ensureMrxFixtureSource(ctx)).enabled;
+        if (!prices && !fixtures) return;
+        await readHulusportBoard(ctx, client, state, { matchBudget, prices, fixtures });
       } catch (error) {
         await reportServiceFailure(ctx.db, 'mrx', ctx.clock(), describeHuluError(error));
         throw error;

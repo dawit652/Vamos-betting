@@ -1,3 +1,4 @@
+import { BOARD_SOURCE_ADAPTER } from '@vamos/core';
 import {
   isDue,
   backoffAfterFailures,
@@ -217,7 +218,10 @@ export async function runDueSources(
 ): Promise<SchedulerSummary> {
   const now = ctx.clock();
   const random = options.random ?? (() => Math.random() * 0.1);
-  const sources = (await listSources(ctx.db)).filter((source) => source.enabled);
+  // A board's source is written by its reader (tasks/hulusport.ts), never fetched here.
+  const sources = (await listSources(ctx.db)).filter(
+    (source) => source.enabled && source.adapter !== BOARD_SOURCE_ADAPTER,
+  );
   const summary: SchedulerSummary = { due: 0, ran: 0, locked: 0 };
   if (sources.length === 0) return summary;
 

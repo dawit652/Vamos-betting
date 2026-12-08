@@ -1,5 +1,21 @@
 # Remaining tasks (read this first; updated 8 Dec 2026)
 
+**8 Dec, latest (mr-hulu as a second match feed; pushed, NOT deployed; migration 0092).** Owner: "make
+mr-hulu a second match feed source for comparison" and "The Odds API will be cancelled" (its sources
+have been off since 2 Dec, so API-Football was our only kickoff voice). The Hulusport reader now
+writes each fresh list (every 5 minutes) into a new source **mr-x** (adapter `board`), only for
+matches that are our events, with the event's competition: an earlier mr-x kickoff closes betting at
+once (K1); agreeing with API-Football it confirms the kickoff (C1), so events open by themselves days
+ahead; never creates a match, writes no result, raises no review item. Design: `docs/scraper.md`
+6.1b, `docs/plans/hulusport-feed.md` ("Second match feed"); tests `hulusport-fixtures.test.ts` (7).
+**After the deploy (owner):** Back office → Feed → **mr-x → Enable** (or the agent key:
+`admin_switch_set`, `source_enabled`, `mr-x`); it counts as fresh after it has seen a match end
+(about 2 days). The Odds API sources can stay off; cancelling its key changes nothing on the server.
+**Owner asked (8 Dec): "mr-z should be a result source too".** mr-z already cross-checks the results
+of Narobet-only matches (`board-results.ts`: same 90-minute score, else a person). Narobet's data
+comes from API-Football, so mr-z is not an independent second vote (it cannot shorten the wait like
+mr-hulu's R14); extending its cross-check to our leagues' matches is possible, owner to decide.
+
 **8 Dec, later (mr-hulu as a second result source; pushed, NOT deployed, no migration).** Owner: "add
 mr-hulu as a second result source". For Hulusport-only matches API-Football still gives the scores;
 Hulusport's API now confirms them (same 90-minute score: 5-minute wait instead of 10) or holds them

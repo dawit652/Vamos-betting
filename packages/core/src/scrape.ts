@@ -16,8 +16,17 @@ export const SCRAPE_ADAPTERS = [
   'therundown',
   'theoddsapi',
   'apifootball',
+  /**
+   * A board's own match list, written by that board's reader (apps/scraper tasks/hulusport.ts: the
+   * mr-x source) and never run by the scheduler. Fixtures only, of matches we list ourselves: it is
+   * compared with the other sources (kickoffs, K1 to K6, F4) and never creates a match by itself.
+   */
+  'board',
 ] as const;
 export type ScrapeAdapterName = (typeof SCRAPE_ADAPTERS)[number];
+
+/** The adapter of a source a board's reader writes (see 'board' above). */
+export const BOARD_SOURCE_ADAPTER = 'board' satisfies ScrapeAdapterName;
 
 /**
  * Where a competition's prices come from (scrape_competition_policy.pricing_source, rule O5):

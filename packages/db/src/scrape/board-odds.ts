@@ -121,6 +121,42 @@ export async function findEventByTeams(
   return found.length === 1 ? (found[0]?.id ?? null) : null;
 }
 
+export interface PairedScrapedEvent {
+  eventId: string;
+  competitionId: string;
+  homeTeamId: string;
+  awayTeamId: string;
+  startTime: Date;
+}
+
+/**
+ * The scraped events whose home team is one of `homeTeamIds`, starting between `from` and `to`
+ * (one read for a whole board list; the caller keeps the exact pairings it asked about).
+ */
+export async function scrapedEventsOfHomeTeams(
+  exec: DbExecutor,
+  input: { homeTeamIds: readonly string[]; from: Date; to: Date },
+): Promise<PairedScrapedEvent[]> {
+  if (input.homeTeamIds.length === 0) return [];
+  return exec
+    .select({
+      eventId: events.id,
+      competitionId: events.competitionId,
+      homeTeamId: events.homeTeamId,
+      awayTeamId: events.awayTeamId,
+      startTime: events.startTime,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.feedProvider, SCRAPED_FEED_PROVIDER),
+        inArray(events.homeTeamId, [...new Set(input.homeTeamIds)]),
+        gte(events.startTime, input.from),
+        sql`${events.startTime} <= ${input.to.toISOString()}::timestamptz`,
+      ),
+    );
+}
+
 export interface LatestBoardOdds {
   sourceKey: string;
   markets: BoardMarketJson[];

@@ -278,7 +278,12 @@ export function fakeHuluClient(
 export function fakeHuluReader(
   ctx: ScraperContext,
   api: FakeHuluApi,
-  options: { matchBudget?: number; client?: hulu.HuluClient } = {},
+  options: {
+    matchBudget?: number;
+    client?: hulu.HuluClient;
+    prices?: boolean;
+    fixtures?: boolean;
+  } = {},
 ): {
   read: () => Promise<HulusportReadSummary>;
   state: HulusportReaderState;
@@ -287,7 +292,12 @@ export function fakeHuluReader(
   const client = options.client ?? fakeHuluClient(api);
   const state = newHulusportReaderState();
   return {
-    read: () => readHulusportBoard(ctx, client, state, { matchBudget: options.matchBudget ?? 100 }),
+    read: () =>
+      readHulusportBoard(ctx, client, state, {
+        matchBudget: options.matchBudget ?? 100,
+        ...(options.prices === undefined ? {} : { prices: options.prices }),
+        ...(options.fixtures === undefined ? {} : { fixtures: options.fixtures }),
+      }),
     state,
     client,
   };

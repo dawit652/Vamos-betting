@@ -25,7 +25,7 @@ import {
   type ScrapeRunTrigger,
   type ScrapeSource,
 } from '@vamos/db';
-import type { ScrapeRunStatus } from '@vamos/core';
+import { BOARD_SOURCE_ADAPTER, type ScrapeRunStatus } from '@vamos/core';
 import { createHash } from 'node:crypto';
 import {
   buildAliasIndex,
@@ -409,6 +409,11 @@ export async function runSource(
   source: ScrapeSource,
   options: { trigger: ScrapeRunTrigger },
 ): Promise<RunSourceResult> {
+  if (source.adapter === BOARD_SOURCE_ADAPTER) {
+    // Written by its board's reader (tasks/hulusport.ts): there is nothing to fetch.
+    ctx.logger.debug({ sourceId: source.id }, 'a board source is not run; skipping');
+    return { status: 'skipped', runId: null, requests: 0, fixtures: 0, results: 0 };
+  }
   const lock = await tryLock(ctx.redis, sourceLockKey(source.id), SOURCE_LOCK_TTL_MS);
   if (lock === null) {
     ctx.logger.debug({ sourceId: source.id }, 'source is locked by another run; skipping');
@@ -1218,6 +1223,15 @@ async function enabledSourceIds(ctx: ScraperContext): Promise<Set<string>> {
   return new Set(rows.map((row) => row.id));
 }
 
+/** The sources a board's reader writes (adapter 'board'), enabled or not. */
+export async function boardSourceIds(ctx: Pick<ScraperContext, 'db'>): Promise<Set<string>> {
+  const rows = await ctx.db
+    .select({ id: scrapeSources.id })
+    .from(scrapeSources)
+    .where(eq(scrapeSources.adapter, BOARD_SOURCE_ADAPTER));
+  return new Set(rows.map((row) => row.id));
+}
+
 /** Resolved observations are re-resolved for kickoffs in this window around now. */
 const RERESOLVE_BACK_MS = 14 * 24 * 3_600_000;
 const RERESOLVE_AHEAD_MS = 150 * 24 * 3_600_000;
@@ -1263,8 +1277,10 @@ export async function reresolveChangedAliases(ctx: ScraperContext): Promise<numb
     const unknown: UnknownName[] = [];
     // G2: the rows of a switched-off source are kept consistent but never raise a name again.
     const running = await enabledSourceIds(ctx);
+    // A board's rows carry the ids its reader linked (tasks/hulusport.ts), rewritten on every read.
+    const boards = await boardSourceIds(ctx);
     for (const row of rows) {
-      if (row.sport !== sport) continue;
+      if (row.sport !== sport || boards.has(row.sourceId)) continue;
       const ids = resolveNames(
         index,
         {

@@ -59,6 +59,7 @@ import { publishAfterCommit } from '../lib/publish';
 import { priceEvent, type PricedMarket } from './event-pricing';
 import { halfTimeCheck, type HalfTimeCheck } from './half-time';
 import { asStatements, loaderOptions } from './kickoff-safety';
+import { boardSourceIds } from './run-source';
 import {
   auditScraper,
   display,
@@ -207,7 +208,13 @@ export async function promoteFixtures(
       'fixture kickoffs read as time unknown (F1p)',
     );
   }
-  const timed = observations.filter((o) => !placeholders.has(o));
+  // A board's list (adapter 'board', the mr-x source) only compares: its rows speak about events we
+  // already have (F3's pairing and window), so they never create a fixture nor hold its creation.
+  const timed = withoutBoardOnlyFixtures(
+    observations.filter((o) => !placeholders.has(o)),
+    events,
+    await boardSourceIds(ctx),
+  );
   const clusters = clusterObservations(timed).filter((c) => policies.has(c.competitionId));
   // O6: which competitions' new events get the half-time markets (read once, when first needed).
   let halfTime: Promise<HalfTimeCheck> | undefined;
@@ -550,6 +557,37 @@ interface ClusterPlan {
    * one that raises it).
    */
   several: Map<number, { first: number; input: SeveralInput }>;
+}
+
+/**
+ * The observations fixture promotion clusters: every row of an ordinary source, and a board's rows
+ * (`boards`, adapter 'board') only where a scraped event of the same competition, home and away starts
+ * within MATCH_WINDOW_MS of them (rule F3's match). A board's list compares; it never creates.
+ */
+export function withoutBoardOnlyFixtures<T extends ResolvedObservation<FixtureObservation>>(
+  observations: readonly T[],
+  events: readonly Pick<
+    ScrapedEvent,
+    'competitionId' | 'homeTeamId' | 'awayTeamId' | 'startTime'
+  >[],
+  boards: ReadonlySet<string>,
+): T[] {
+  if (boards.size === 0) return [...observations];
+  const key = (competitionId: string, home: string, away: string) =>
+    `${competitionId}|${home}|${away}`;
+  const starts = new Map<string, number[]>();
+  for (const event of events) {
+    const k = key(event.competitionId, event.homeTeamId, event.awayTeamId);
+    starts.set(k, [...(starts.get(k) ?? []), event.startTime.getTime()]);
+  }
+  return observations.filter((o) => {
+    if (!boards.has(o.obs.sourceId)) return true;
+    const { competitionId, homeTeamId, awayTeamId } = o.names;
+    const kickoff = o.obs.kickoff.getTime();
+    return (starts.get(key(competitionId, homeTeamId, awayTeamId)) ?? []).some(
+      (start) => Math.abs(start - kickoff) <= MATCH_WINDOW_MS,
+    );
+  });
 }
 
 /** An event the scraper may still move: scheduled and not resulted. */

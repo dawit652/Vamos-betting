@@ -69,6 +69,7 @@ export const FEED_ADAPTERS = [
   'therundown',
   'theoddsapi',
   'apifootball',
+  'board',
 ] as const;
 export const FEED_DATA_CLASSES = ['fixtures', 'results'] as const;
 export const FEED_FIXTURE_STATUSES = ['scheduled', 'postponed', 'cancelled'] as const;
