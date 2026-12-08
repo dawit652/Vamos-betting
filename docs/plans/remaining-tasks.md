@@ -1,24 +1,50 @@
 # Remaining tasks (read this first; updated 8 Dec 2026)
 
-**HANDOVER, 8 Dec evening (second account → next session): mr-z on API-Football.** Narobet's
+**HANDOVER, 8 Dec late evening (to the second account): finish mr-z on API-Football.** Narobet's
 firewall refuses the server (agent key: "HTTP 403 for /sports/leagues, 11 times in a row"); the
-owner chose API-Football for mr-z (task text in the conversation: DATA_PROVIDER, API_FOOTBALL_KEY,
-SPORTS=football skips `/sports/leagues`, map fixtures and Match Winner odds into the unchanged
-`matches` schema, tests with `node --test`).
+owner chose the official API-Football route for mr-z (task in the conversation: DATA_PROVIDER
+default api-football, narobet kept as legacy; API_FOOTBALL_KEY; SPORTS default football skips
+`/sports/leagues`; a 403 trips the breaker at once, never retried; `GET /fixtures?date=` and the
+Match Winner odds of `GET /odds?date=` (bet id 1) into the unchanged `matches` schema; no odds = a
+warning, never a crash; done when `node --test test/poller.test.js` passes). Guardrails: no browser
+headers, proxies or Puppeteer; no new dependencies (native fetch); `db.js` and `server.js` stay
+identical.
 
-- **Done, pushed to `dawit652/mr-z` branch `claude/api-football-provider` (`92bb43b`, on top of
-  `74e544f`):** `apifootball.js` (pure mapping into the rows the Narobet path writes: 1X2
-  HOME/DRAW/AWAY in odds_json, OVER_UNDER, BTTS, DOUBLE_CHANCE, FIRST_HALF_WINNER, DRAW_NO_BET; a
-  bet only when id and name match), `cycleApiFootball` in poller.js (quota-aware cadence, breaker on
-  403/429/503 or an `errors` body, odds a plan lacks rest 24 h, a held match keeps its row id,
-  Narobet's old breaker never holds API-Football), SPORTS default football, compose and
-  `.env.example`, health shows provider and requests left; `node --test test/poller.test.js` 7/7.
-- **To do:** the owner pushed two commits to `claude/read-narobet-gently` after `74e544f`
-  (`3a8c788` breaker with env-var backoff, `9f032d9` hardening: poller.js, db.js, server.js and tests
-  rewritten). Port `92bb43b` onto `9f032d9` (keep the owner's hardening; `apifootball.js` is
-  self-contained; move `fetchApiFootball`, `idForApiId`, the two statements, `cycleApiFootball`,
-  `breakerFor` and the provider dispatch into the new poller; port the 7 tests to the new
-  `test/helpers.js`), run every mr-z test, push to `claude/read-narobet-gently`, never force.
+- **Work in progress, pushed to `dawit652/mr-z` branch `claude/api-football-port-wip` (`9da0832`, on
+  top of the owner's `9f032d9`). Do not deploy it: pollOnce still runs only the Narobet reads.**
+  Done there: `apifootball.js` (pure mapping; own-key lookups; over/under lines normalised); the
+  Dockerfile copies it (it copies files by name: without it the container crashes); poller.js
+  settings `PROVIDER`, `SOURCE`, `SPORTS`, `AF_*` (150 requests an hour for API-Football), SPORTS
+  empty = football and discovery only with SPORTS=all, `fetchText(url, headers)`, `noteQuota`,
+  `quotaLow`, `fetchApiFootball` (hourly cap, 20 MB limit, outage streak, retries as getJson; HTTP
+  401/403/429/503 = `Blocked` with the status as kind, a 403 logs `event=upstream_403
+provider=api-football`; an `errors` body = `Blocked` kind `refused` with `.field`).
+- **Left, in this order** (the earlier full version is branch `claude/api-football-provider`
+  `92bb43b`: poller.js lines 553-699 and its test/poller.test.js; copy from there):
+  1. After `dueDays()`: `idForApiId` (a row already holding the api_id keeps its id, so Nahubet's
+     Narobet-only events keep their feedRef; else the fixture id; `af-<id>` on a clash),
+     `upsertFromApiFootball` (odds untouched on update), `saveApiFootballDay` (one bad row skipped, as
+     `saveList`), `updateOdds` (only `status = 'SCHEDULED'`, sets `detail_at`), `saveOddsPage`,
+     `dueDaysApiFootball`, `cycleApiFootball` (no key = an error and no request; odds for
+     `AF_ODDS_DAYS` dates, meta `apifootball_odds_read:<date>`; `err.field === 'plan'` = meta
+     `apifootball_odds_off_until` now + 24 h, `blocked = null`, a warning; any other `Blocked` rethrown).
+  2. The owner's pollOnce steps 1-2 into `cycleNarobet(started)`; pollOnce throws when `PROVIDER` is
+     null (no request), dispatches, adds `provider` (and the quota) to `last_poll`.
+  3. `breakerFor(PROVIDER)` in main: the other provider's breaker is parked in meta
+     `breaker:<provider>`, not deleted, and comes back on a switch back (Narobet is never asked
+     sooner); `openBreaker` stores `provider`; "`${SOURCE} answers again`".
+  4. docker-compose.yml poller env: `DATA_PROVIDER` (default api-football), `API_FOOTBALL_KEY`, the
+     `AF_*` passthroughs, `SPORTS` default football, keep `BACKOFF_403_*`; `.env.example` from
+     `92bb43b` plus `AF_ODDS_DAYS`.
+  5. Tests, process-based with the owner's `test/helpers.js` and a local fake API-Football through
+     `API_FOOTBALL_BASE` (nothing leaves the machine): the owner's `pollerEnv` gets
+     `DATA_PROVIDER: 'narobet'`; `test/poller-data.test.js` env gets `DATA_PROVIDER: 'narobet'` and
+     `SPORTS: 'all'` (it expects `/sports/leagues`); new: SPORTS football or empty never asks
+     `/sports/leagues`; the mapping (the JSON and expected row of `92bb43b`); a 403 and an `errors`
+     body = one request and a breaker; odds the plan lacks = fixtures kept, exit 0; no key = no
+     request; a Narobet row keeps its id; a Narobet breaker is parked, not deleted.
+  6. `npm test` (all four test files) green, then push fast-forward to `claude/read-narobet-gently`,
+     never force.
 - **Owner after that:** copy the key on the server without showing it (`grep
 '^SCRAPER_SECRET_API_FOOTBALL=' /opt/nahubet-new/infra/.env.prod | sed
 's/^SCRAPER_SECRET_API_FOOTBALL=/API_FOOTBALL_KEY=/' >> /opt/mr-z/.env`), then pull the branch and

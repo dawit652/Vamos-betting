@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 8 Dec evening, the
-   server runs `claude/happy-keller-i7cvrh` (R14, R15, mr-z reason in Service health). **Next: the
-   HANDOVER at the top of `docs/plans/remaining-tasks.md`**: port mr-z's API-Football provider
-   (`dawit652/mr-z` branch `claude/api-football-provider`) onto the owner's `claude/read-narobet-gently`
-   (`9f032d9`), test, push; then the owner copies the key and rebuilds mr-z. Open: mr-x prices switch
-   on (mr-hulu not running yet); results in our leagues from Hulusport (choice 1)? next migration 0093.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 8 Dec late evening,
+   the server runs `claude/happy-keller-i7cvrh` (R14, R15, mr-z reason in Service health). **Next: the
+   HANDOVER at the top of `docs/plans/remaining-tasks.md`**: finish mr-z's API-Football port on
+   `dawit652/mr-z` branch `claude/api-football-port-wip` (`9da0832`, on the owner's `9f032d9`; steps
+   1-6 there), test, push to `claude/read-narobet-gently`; then the owner copies the key and rebuilds
+   mr-z. Open: mr-x prices switch on (mr-hulu not running); Hulusport results in our leagues (choice 1)? next migration 0093.
 
 ## Overview
 
