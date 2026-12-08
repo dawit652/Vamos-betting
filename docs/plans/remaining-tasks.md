@@ -1,5 +1,29 @@
 # Remaining tasks (read this first; updated 8 Dec 2026)
 
+**HANDOVER, 8 Dec evening (second account → next session): mr-z on API-Football.** Narobet's
+firewall refuses the server (agent key: "HTTP 403 for /sports/leagues, 11 times in a row"); the
+owner chose API-Football for mr-z (task text in the conversation: DATA_PROVIDER, API_FOOTBALL_KEY,
+SPORTS=football skips `/sports/leagues`, map fixtures and Match Winner odds into the unchanged
+`matches` schema, tests with `node --test`).
+
+- **Done, pushed to `dawit652/mr-z` branch `claude/api-football-provider` (`92bb43b`, on top of
+  `74e544f`):** `apifootball.js` (pure mapping into the rows the Narobet path writes: 1X2
+  HOME/DRAW/AWAY in odds_json, OVER_UNDER, BTTS, DOUBLE_CHANCE, FIRST_HALF_WINNER, DRAW_NO_BET; a
+  bet only when id and name match), `cycleApiFootball` in poller.js (quota-aware cadence, breaker on
+  403/429/503 or an `errors` body, odds a plan lacks rest 24 h, a held match keeps its row id,
+  Narobet's old breaker never holds API-Football), SPORTS default football, compose and
+  `.env.example`, health shows provider and requests left; `node --test test/poller.test.js` 7/7.
+- **To do:** the owner pushed two commits to `claude/read-narobet-gently` after `74e544f`
+  (`3a8c788` breaker with env-var backoff, `9f032d9` hardening: poller.js, db.js, server.js and tests
+  rewritten). Port `92bb43b` onto `9f032d9` (keep the owner's hardening; `apifootball.js` is
+  self-contained; move `fetchApiFootball`, `idForApiId`, the two statements, `cycleApiFootball`,
+  `breakerFor` and the provider dispatch into the new poller; port the 7 tests to the new
+  `test/helpers.js`), run every mr-z test, push to `claude/read-narobet-gently`, never force.
+- **Owner after that:** copy the key on the server without showing it (`grep
+'^SCRAPER_SECRET_API_FOOTBALL=' /opt/nahubet-new/infra/.env.prod | sed
+'s/^SCRAPER_SECRET_API_FOOTBALL=/API_FOOTBALL_KEY=/' >> /opt/mr-z/.env`), then pull the branch and
+  `docker compose up -d --build`; check with the agent key (Service health, mr-z).
+
 **8 Dec, mr-z stopped reading (second account).** Since 02:32 Addis mr-z answered 503 "has not read
 its board lately" (Service health, agent key). Its code (repository `dawit652/mr-z`, main `8c680ce`)
 explains a 503 for hours: a refusal from Narobet opens its circuit breaker (no request for 10
