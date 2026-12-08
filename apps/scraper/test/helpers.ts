@@ -83,8 +83,11 @@ export interface HarnessOptions {
   factoryMarkets?: boolean;
   /** OWNER_ALERT_PHONES (plan task 1.11), comma separated; default unset (alerts off). */
   ownerAlertPhones?: string;
-  /** SCRAPER_HULUSPORT_URL (the mr-x board); default unset. */
-  hulusportUrl?: string;
+  /**
+   * SCRAPER_HULU_URL (Hulusport's API, read with the mr-hulu client); default `off`, so no test
+   * builds the reader against the real API. Tests of the reader pass a fake (test/hulu-api.ts).
+   */
+  huluUrl?: string;
   /** SCRAPER_NAROBET_URL (mr-z, docs/plans/narobet-feed.md); default unset. */
   narobetUrl?: string;
 }
@@ -197,7 +200,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.ownerAlertPhones === undefined
       ? {}
       : { OWNER_ALERT_PHONES: options.ownerAlertPhones }),
-    ...(options.hulusportUrl === undefined ? {} : { SCRAPER_HULUSPORT_URL: options.hulusportUrl }),
+    SCRAPER_HULU_URL: options.huluUrl ?? 'off',
     ...(options.narobetUrl === undefined ? {} : { SCRAPER_NAROBET_URL: options.narobetUrl }),
   });
 

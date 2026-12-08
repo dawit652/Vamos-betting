@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { countryCodeOfName } from '@vamos/core';
-import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { categories, competitions, events, teams } from '../schema/catalog';
 import {
@@ -92,14 +92,70 @@ export async function loadBoardCatalog(exec: DbExecutor, board: BoardName): Prom
   };
 }
 
+/** A league key of the retired mr-x board: Hulusport's old league ids were plain numbers. */
+const LEGACY_LEAGUE_KEY = '^[0-9]+$';
+
+/**
+ * The board competition a league had under a legacy key (LEGACY_LEAGUE_KEY), moved to `leagueKey`:
+ * the one competition of this board with a legacy key, in the league's category, named as
+ * ensureBoardCompetition would have named it (the name, else with its country, else with its
+ * country and old key). Null when there is none or more than one.
+ */
+async function adoptLegacyBoardCompetition(
+  tx: DbTransaction,
+  input: { board: BoardName; leagueKey: string; name: string; group: string | null },
+): Promise<string | null> {
+  const groupName = input.group ?? 'Other';
+  const label = sql`lower(${competitions.name}->>'en')`;
+  const found = await tx
+    .select({ key: scrapeBoardCompetitions.leagueKey, id: scrapeBoardCompetitions.competitionId })
+    .from(scrapeBoardCompetitions)
+    .innerJoin(competitions, eq(competitions.id, scrapeBoardCompetitions.competitionId))
+    .innerJoin(categories, eq(categories.id, competitions.categoryId))
+    .where(
+      and(
+        eq(scrapeBoardCompetitions.board, input.board),
+        sql`${scrapeBoardCompetitions.leagueKey} ~ ${LEGACY_LEAGUE_KEY}`,
+        eq(categories.slug, `hl-${boardSlug(groupName)}`),
+        or(
+          sql`${label} = lower(${input.name})`,
+          sql`${label} = lower(${`${input.name} (${groupName})`})`,
+          sql`${label} = lower(${`${input.name} (${groupName}, `} || ${scrapeBoardCompetitions.leagueKey} || ')')`,
+        ),
+      ),
+    )
+    .limit(2);
+  if (found.length !== 1) return null;
+  const [row] = found;
+  await tx
+    .update(scrapeBoardCompetitions)
+    .set({ leagueKey: input.leagueKey })
+    .where(
+      and(
+        eq(scrapeBoardCompetitions.board, input.board),
+        eq(scrapeBoardCompetitions.leagueKey, row!.key),
+      ),
+    );
+  return row!.id;
+}
+
 /**
  * The competition of a board league, created on first sight: in a category named after the league's
  * country or region (`group`; 'Other' when unknown), slug `<board prefix>-<league key>` (`hl-` for
- * Hulusport, `nb-` for Narobet), sorted after ours.
+ * Hulusport, `nb-` for Narobet), sorted after ours. With `adoptLegacy` (Hulusport since 8 Dec 2026,
+ * whose league keys changed with its API), a league first seen under its new key takes over the
+ * competition it had under the retired mr-x board's key (adoptLegacyBoardCompetition), so its
+ * matches stay where players found them.
  */
 export async function ensureBoardCompetition(
   tx: DbTransaction,
-  input: { board: BoardName; leagueKey: string; name: string; group: string | null },
+  input: {
+    board: BoardName;
+    leagueKey: string;
+    name: string;
+    group: string | null;
+    adoptLegacy?: boolean;
+  },
 ): Promise<string> {
   const [mapped] = await tx
     .select({ id: scrapeBoardCompetitions.competitionId })
@@ -111,6 +167,10 @@ export async function ensureBoardCompetition(
       ),
     );
   if (mapped !== undefined) return mapped.id;
+  if (input.adoptLegacy === true) {
+    const adopted = await adoptLegacyBoardCompetition(tx, input);
+    if (adopted !== null) return adopted;
+  }
   const groupName = input.group ?? 'Other';
   const categorySlug = `hl-${boardSlug(groupName)}`;
   await tx
@@ -226,6 +286,54 @@ export async function ensureBoardTeam(
   if (teamId === undefined) throw new Error(`no free short name for board team "${input.rawName}"`);
   await tx.insert(scrapeBoardTeams).values({ board: input.board, rawName: input.rawName, teamId });
   return teamId;
+}
+
+/**
+ * Moves a board event to a new feed ref (Hulusport's refs changed with its API on 8 Dec 2026: the
+ * match keeps its event, its bets and its page). Only from `from`, and only when no event of the
+ * provider has `to` yet. True when it moved.
+ */
+export async function rekeyBoardEvent(
+  tx: DbTransaction,
+  input: { eventId: string; feedProvider: string; from: string; to: string },
+): Promise<boolean> {
+  const moved = await tx
+    .update(events)
+    .set({ feedRef: input.to, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(events.id, input.eventId),
+        eq(events.feedProvider, input.feedProvider),
+        eq(events.feedRef, input.from),
+        sql`NOT EXISTS (SELECT 1 FROM events e2
+              WHERE e2.feed_provider = ${input.feedProvider} AND e2.feed_ref = ${input.to})`,
+      ),
+    )
+    .returning({ id: events.id });
+  return moved.length === 1;
+}
+
+/**
+ * Gives a board team the name the board now writes it with (one name per team: the board's latest),
+ * when the team is this board's and no team of the board has that name yet. True when renamed.
+ */
+export async function renameBoardTeam(
+  tx: DbTransaction,
+  input: { board: BoardName; teamId: string; rawName: string },
+): Promise<boolean> {
+  const renamed = await tx
+    .update(scrapeBoardTeams)
+    .set({ rawName: input.rawName })
+    .where(
+      and(
+        eq(scrapeBoardTeams.board, input.board),
+        eq(scrapeBoardTeams.teamId, input.teamId),
+        sql`NOT EXISTS (SELECT 1 FROM scrape_board_teams t2
+              WHERE t2.board = ${input.board} AND t2.raw_name = ${input.rawName})`,
+      ),
+    )
+    .returning({ teamId: scrapeBoardTeams.teamId });
+  return renamed.length === 1;
 }
 
 export interface BoardEventRow {

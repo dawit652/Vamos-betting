@@ -366,16 +366,24 @@ const envSchema = z.object({
    */
   API_INTERNAL_URL: z.url().optional(),
   /**
-   * The owner's mr-x service, which serves Hulusport's board (docs/plans/hulusport-feed.md), e.g.
-   * `http://127.0.0.1:3100`. Unset (the default): the board is not read. Whether its prices are
-   * used is the back office switch `hulusport_pricing`, not this setting.
+   * Hulusport's sport API, which the scraper reads itself with the vendored mr-hulu client
+   * (docs/plans/hulusport-feed.md; it replaced the mr-x service on 8 Dec 2026): its origin, default
+   * https://api.hulusport.com, or `off` to not run the reader at all. Whether it is read is the
+   * back office switch `hulusport_pricing` (off by default), not this setting.
    */
-  SCRAPER_HULUSPORT_URL: secret.refine(
-    (value) => value === undefined || /^https?:\/\/[^/\s?#]+\/?$/.test(value),
-    { message: 'SCRAPER_HULUSPORT_URL must be an http(s) origin such as http://127.0.0.1:3100' },
-  ),
-  /** Seconds between two reads of the mr-x board (30 to 3600, default 120). */
-  SCRAPER_HULUSPORT_INTERVAL_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
+  SCRAPER_HULU_URL: z
+    .string()
+    .trim()
+    .refine((value) => value === 'off' || /^https?:\/\/[^/\s?#]+\/?$/.test(value), {
+      message:
+        'SCRAPER_HULU_URL must be an http(s) origin such as https://api.hulusport.com, or off',
+    })
+    .default('https://api.hulusport.com'),
+  /**
+   * Match documents read per minute (1 to 50, default 30, about 1,800 an hour). The client never
+   * starts more than one request a second, whatever this says.
+   */
+  SCRAPER_HULU_MATCHES_PER_MINUTE: z.coerce.number().int().min(1).max(50).default(30),
   /**
    * The owner's mr-z service, which serves Narobet's odds (docs/plans/narobet-feed.md), e.g.
    * `http://mrz:3200` on the server. Unset (the default): not read. Whether its prices are used is
@@ -626,8 +634,8 @@ export interface ScraperConfig {
   priceExpiryMinutes: number;
   /** SCRAPER_FACTORY_MARKETS=on: market-priced events also get the factory's markets (default off). */
   factoryMarkets: boolean;
-  /** The mr-x board of Hulusport prices (SCRAPER_HULUSPORT_*); `url` null: not read. */
-  hulusport: { url: string | null; intervalMs: number };
+  /** Hulusport's sport API (SCRAPER_HULU_*); `url` null: the reader does not run. */
+  hulu: { url: string | null; matchesPerMinute: number };
   /** The mr-z board of Narobet prices (SCRAPER_NAROBET_*); `url` null: not read. */
   narobet: { url: string | null; intervalMs: number };
 }
@@ -1008,10 +1016,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       capAtBestPrice: e.SCRAPER_CAP_AT_BEST_PRICE === 'on',
       priceExpiryMinutes: e.SCRAPER_PRICE_EXPIRY_MINUTES,
       factoryMarkets: e.SCRAPER_FACTORY_MARKETS === 'on',
-      hulusport: {
-        url:
-          e.SCRAPER_HULUSPORT_URL === undefined ? null : e.SCRAPER_HULUSPORT_URL.replace(/\/$/, ''),
-        intervalMs: e.SCRAPER_HULUSPORT_INTERVAL_SECONDS * 1000,
+      hulu: {
+        url: e.SCRAPER_HULU_URL === 'off' ? null : e.SCRAPER_HULU_URL.replace(/\/$/, ''),
+        matchesPerMinute: e.SCRAPER_HULU_MATCHES_PER_MINUTE,
       },
       narobet: {
         url: e.SCRAPER_NAROBET_URL === undefined ? null : e.SCRAPER_NAROBET_URL.replace(/\/$/, ''),

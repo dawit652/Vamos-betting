@@ -13,6 +13,8 @@ import {
   loadFactoryPricingPlan,
   marketsWithSelections,
   raiseCloseLead,
+  rekeyBoardEvent,
+  renameBoardTeam,
   setMarketStatus,
   suspendEvent,
   upsertFixture,
@@ -26,6 +28,7 @@ import {
   BOARD_PRICES_MAX_AGE_MS,
   checkMarkets,
   HULUSPORT_SOURCE_ID,
+  isLegacyHulusportKey,
   MARKET_CLOSE_LEAD_MS,
   MARKET_ODDS_LINK_WINDOW_MS,
   MIN_LEAD_MS,
@@ -88,6 +91,13 @@ export interface BoardEntry {
   awayTeamId: string | null;
   /** Our scraped event the match linked to, or null. */
   eventId: string | null;
+  /**
+   * False when the match's markets were not read again since the last pass: its event is then not
+   * re-priced, unless its markets are all suspended (default true).
+   */
+  reprice?: boolean;
+  /** True when the match may not become an event of its own yet (its country is not known). */
+  excluded?: boolean;
 }
 
 export interface BoardEventsSummary {
@@ -137,6 +147,12 @@ interface BoardSpec {
   maxAgeMs: (kickoff: Date, now: Date) => number;
   maxNewPerPass: number | null;
   factoryWithinMs: number | null;
+  /**
+   * The board's refs and league keys of before a change of its ids (Hulusport: the retired mr-x
+   * board's plain numbers), whose events and competitions a listing under the new ids takes over;
+   * null when the board's ids never changed.
+   */
+  legacyRef: ((ref: string) => boolean) | null;
 }
 
 const HULUSPORT: BoardSpec = {
@@ -146,6 +162,7 @@ const HULUSPORT: BoardSpec = {
   maxAgeMs: () => BOARD_PRICES_MAX_AGE_MS,
   maxNewPerPass: null,
   factoryWithinMs: null,
+  legacyRef: isLegacyHulusportKey,
 };
 
 const NAROBET: BoardSpec = {
@@ -155,6 +172,7 @@ const NAROBET: BoardSpec = {
   maxAgeMs: narobetPricesMaxAgeMs,
   maxNewPerPass: NAROBET_EVENTS_MAX_NEW_PER_READ,
   factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
+  legacyRef: null,
 };
 
 /** A board match as the generic pass sees it. */
@@ -223,6 +241,37 @@ function duplicateOf(
   return false;
 }
 
+/**
+ * This board's own event of the match under a legacy ref (BoardSpec.legacyRef): the same board teams,
+ * or names alike (sameMatchLikely, as the board may now write a club otherwise), within
+ * MARKET_ODDS_LINK_WINDOW_MS. Null unless exactly one.
+ */
+function legacyTwinOf(
+  spec: BoardSpec,
+  m: Listed,
+  home: Side,
+  away: Side,
+  near: readonly BoardEventNear[],
+): BoardEventNear | null {
+  const isLegacy = spec.legacyRef;
+  if (isLegacy === null) return null;
+  const found = near.filter(
+    (e) =>
+      e.feedProvider === spec.feedProvider &&
+      isLegacy(e.feedRef) &&
+      Math.abs(e.startTime.getTime() - m.kickoff.getTime()) <= MARKET_ODDS_LINK_WINDOW_MS &&
+      ((home.kind === 'board' &&
+        away.kind === 'board' &&
+        e.homeTeamId === home.id &&
+        e.awayTeamId === away.id) ||
+        sameMatchLikely(
+          { home: m.home, away: m.away, kickoff: m.kickoff },
+          { home: e.home, away: e.away, kickoff: e.startTime },
+        )),
+  );
+  return found.length === 1 ? found[0]! : null;
+}
+
 /** The generic pass: creates and re-prices the board events of one read. */
 async function syncBoard(
   ctx: ScraperContext,
@@ -281,7 +330,7 @@ async function syncBoard(
       summary.skipped += 1;
       continue;
     }
-    const existing = own.get(m.id);
+    let existing = own.get(m.id);
     if (existing !== undefined && !e.reprice && existing.openMarkets > 0) {
       summary.unchanged += 1;
       continue;
@@ -291,6 +340,36 @@ async function syncBoard(
     if (home.kind === 'ours' || away.kind === 'ours') {
       summary.skipped += 1;
       continue;
+    }
+    const twin = existing === undefined ? legacyTwinOf(spec, m, home, away, near) : null;
+    if (twin !== null) {
+      // The match under the board's old ref: it keeps its event, now under the new ref, and its
+      // teams take the names the board writes now.
+      const moved = await ctx.db.transaction(async (tx) => {
+        if (
+          !(await rekeyBoardEvent(tx, {
+            eventId: twin.eventId,
+            feedProvider: spec.feedProvider,
+            from: twin.feedRef,
+            to: m.id,
+          }))
+        ) {
+          return false;
+        }
+        // A no-op where the name is already the board's, or another of its teams has it.
+        await renameBoardTeam(tx, { board: spec.board, teamId: twin.homeTeamId, rawName: m.home });
+        await renameBoardTeam(tx, { board: spec.board, teamId: twin.awayTeamId, rawName: m.away });
+        return true;
+      });
+      if (moved) {
+        ctx.logger.info(
+          { eventId: twin.eventId, from: twin.feedRef, to: m.id },
+          `${spec.board} event moved to the board's new ref`,
+        );
+        twin.feedRef = m.id;
+        own.set(m.id, twin);
+        existing = twin;
+      }
     }
     if (existing === undefined) {
       if (spec.maxNewPerPass !== null && summary.created >= spec.maxNewPerPass) {
@@ -320,15 +399,21 @@ async function syncBoard(
         leagueKey: key,
         name: m.leagueName!,
         group: m.leagueGroup,
+        adoptLegacy: spec.legacyRef !== null,
       });
+      // An event keeps its teams (upsertFixture changes only its kickoff and markets).
       const homeTeamId =
-        home.kind === 'board'
-          ? home.id
-          : await ensureBoardTeam(tx, { board: spec.board, rawName: m.home });
+        existing !== undefined
+          ? existing.homeTeamId
+          : home.kind === 'board'
+            ? home.id
+            : await ensureBoardTeam(tx, { board: spec.board, rawName: m.home });
       const awayTeamId =
-        away.kind === 'board'
-          ? away.id
-          : await ensureBoardTeam(tx, { board: spec.board, rawName: m.away });
+        existing !== undefined
+          ? existing.awayTeamId
+          : away.kind === 'board'
+            ? away.id
+            : await ensureBoardTeam(tx, { board: spec.board, rawName: m.away });
       if (homeTeamId === awayTeamId) return null;
       const result = await upsertFixture(
         tx,
@@ -399,12 +484,12 @@ export async function syncBoardEvents(
   if (!(await getHulusportPricing(ctx.db)).enabled) return { created: 0, updated: 0, skipped: 0 };
   const listed = entries.map((e): ListedEntry => ({
     match: {
-      id: String(e.match.id),
+      id: e.match.id,
       home: e.match.home,
       away: e.match.away,
       kickoff: e.match.kickoff,
       pricesAt: e.match.pricesAt,
-      leagueKey: e.match.leagueId === null ? null : String(e.match.leagueId),
+      leagueKey: e.match.leagueKey,
       leagueName: e.match.leagueName,
       leagueGroup: e.match.leagueGroup,
       markets: e.match.markets,
@@ -413,8 +498,8 @@ export async function syncBoardEvents(
     homeTeamId: e.homeTeamId,
     awayTeamId: e.awayTeamId,
     eventId: e.eventId,
-    reprice: true,
-    excluded: false,
+    reprice: e.reprice ?? true,
+    excluded: e.excluded ?? false,
   }));
   const { created, updated, skipped } = await syncBoard(ctx, HULUSPORT, listed, now, {
     horizonMs: null,

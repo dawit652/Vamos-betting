@@ -132,9 +132,10 @@ x-app-env: &app-env
   SCRAPER_CAP_AT_BEST_PRICE: '${SCRAPER_CAP_AT_BEST_PRICE:-on}'
   SCRAPER_PRICE_EXPIRY_MINUTES: '${SCRAPER_PRICE_EXPIRY_MINUTES:-0}'
   SCRAPER_FACTORY_MARKETS: '${SCRAPER_FACTORY_MARKETS:-off}'
-  # The mr-x board of Hulusport prices (docs/plans/hulusport-feed.md); empty: not read.
-  SCRAPER_HULUSPORT_URL: '${SCRAPER_HULUSPORT_URL:-}'
-  SCRAPER_HULUSPORT_INTERVAL_SECONDS: '${SCRAPER_HULUSPORT_INTERVAL_SECONDS:-120}'
+  # mr-x prices: Hulusport's sport API, read with the mr-hulu client (docs/plans/hulusport-feed.md);
+  # off: not read. Read only while the back office switch hulusport_pricing is on.
+  SCRAPER_HULU_URL: '${SCRAPER_HULU_URL:-https://api.hulusport.com}'
+  SCRAPER_HULU_MATCHES_PER_MINUTE: '${SCRAPER_HULU_MATCHES_PER_MINUTE:-30}'
   # mr-z, Narobet's odds (docs/plans/narobet-feed.md): http://mrz:3200 on the server; empty: not read.
   SCRAPER_NAROBET_URL: '${SCRAPER_NAROBET_URL:-}'
   SCRAPER_NAROBET_INTERVAL_SECONDS: '${SCRAPER_NAROBET_INTERVAL_SECONDS:-300}'

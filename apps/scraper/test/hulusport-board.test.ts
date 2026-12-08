@@ -1,7 +1,7 @@
 import { BOARD_KEY_MARKER, hasBoardPrices, isBoardPricedKey } from '@vamos/core';
 import { getHulusportPricing, latestBoardOdds, setHulusportPricing } from '@vamos/db';
 import { priceBoardMarket } from '@vamos/feed';
-import { apiFootballFixturesUrl } from '@vamos/scraper';
+import { apiFootballFixturesUrl, hulu } from '@vamos/scraper';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { priceEvent } from '../src/pipeline/event-pricing';
@@ -10,7 +10,7 @@ import { repriceScheduledEvents } from '../src/pipeline/reprice';
 import { sweepBoardEvents } from '../src/pipeline/board-events';
 import { cancelStuckBoardEvents, runBoardResults } from '../src/tasks/board-results';
 import { runTeamLogos, teamLogoUrl } from '../src/tasks/team-logos';
-import { HULUSPORT_BOARD_PATH, readHulusportBoard } from '../src/tasks/hulusport';
+import { describeHuluError, hulusportReadEveryMs } from '../src/tasks/hulusport';
 import {
   ARSENAL_CHELSEA_JSON,
   ARSENAL_CHELSEA_OF,
@@ -25,14 +25,15 @@ import {
   URL_B,
   type Harness,
 } from './helpers';
+import { fakeHuluApi, fakeHuluReader, type FakeMarket, type FakeMatch } from './hulu-api';
 
 /**
- * Hulusport prices through the owner's mr-x service (docs/plans/hulusport-feed.md): the board is
- * read and linked to our event by its teams; with the back office switch on, the markets the board
- * quotes take its prices with our margin; off, stale or without the board's 1X2, our own prices.
+ * Hulusport prices read from its sport API with the mr-hulu client (docs/plans/hulusport-feed.md),
+ * here from a fake of the API (test/hulu-api.ts): the board is read and linked to our event by its
+ * teams; with the back office switch on, the markets the board quotes take its prices with our
+ * margin; off, stale or without the board's 1X2, our own prices.
  */
 
-const MRX = 'http://mrx.test:3100';
 const actor = { system: 'test' };
 
 let h: Harness;
@@ -43,8 +44,11 @@ afterEach(async () => {
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
   (await h.pool.query<T>(sql, params)).rows;
 
+/** Time enough for every match of the test (kickoff days away) to be due a read again. */
+const nextRead = () => h.advance(hulusportReadEveryMs(KICKOFF, h.now()));
+
 async function createdEvent(): Promise<string> {
-  h = await createHarness({ hulusportUrl: MRX });
+  h = await createHarness();
   h.serve(URL_A, ofDoc([ARSENAL_CHELSEA_OF]));
   h.serve(URL_B, jsonDoc([ARSENAL_CHELSEA_JSON]));
   await h.run('src-a');
@@ -66,99 +70,66 @@ async function storedBook(eventId: string): Promise<Map<string, number>> {
 }
 
 const decimal = (milli: number) => Math.round(milli / 10) / 100;
-const item = (name: string, specifier: Record<string, string>, odds: Array<[string, number]>) => ({
-  bet_group: { name },
-  specifier,
-  odds: odds.map(([outcome, odd]) => ({ bet_type: { name: outcome }, odd, is_available: true })),
-});
+
+/** A match nobody else lists, in a league of its own. */
+const UNKNOWN: FakeMatch = {
+  id: 2281710,
+  home: 'Nobody United',
+  away: 'Nowhere Town',
+  kickoff: KICKOFF,
+  league: { id: 99, name: 'Somewhere League', country: null },
+  markets: [{ type: '1x2', prices: { 1: 2, X: 3.2, 2: 3.6 } }],
+};
 
 /**
  * Hulusport's board for Arsenal v Chelsea, built around our own stored prices (so a re-price stays
  * within the bounds of O3): each price is ours with 2% more margin, the home win 3% longer.
  */
-function boardAround(book: Map<string, number>, pricesAt: Date) {
+function boardAround(book: Map<string, number>): FakeMatch[] {
   const at = (key: string, factor = 0.98) => decimal(Math.floor(book.get(key)! * factor));
-  return {
-    generated_at: pricesAt.toISOString(),
-    worker: { last_success_at: pricesAt.toISOString(), backoff_until: null },
-    matches: [
-      {
-        id: 2281709,
-        hom: 'Arsenal',
-        awy: 'Chelsea',
-        schedule: KICKOFF.toISOString(),
-        odds_checked_at: pricesAt.toISOString(),
-        expired: false,
-        league: { id: 17, name: 'Premier League', sport_type: 79, group: 'England' },
-        items: [
-          item('3 Way', {}, [
-            ['{$competitor1}', at('1x2|1', 1.01)],
-            ['draw', at('1x2|X')],
-            ['{$competitor2}', at('1x2|2')],
-          ]),
-          item('Over/Under', { total: '2.5' }, [
-            ['over {total}', at('ou:2.5|over')],
-            ['under {total}', at('ou:2.5|under')],
-          ]),
-          // A line we do not price: never added.
-          item('Over/Under', { total: '7.5' }, [
-            ['over {total}', 60],
-            ['under {total}', 1.01],
-          ]),
-          // Correct score is never taken from the board.
-          item('Correct score', { variant: 'sr:correct_score:max:6' }, [['1:0', 7]]),
-        ],
-      },
-      {
-        id: 2281710,
-        hom: 'Nobody United',
-        awy: 'Nowhere Town',
-        schedule: KICKOFF.toISOString(),
-        odds_checked_at: pricesAt.toISOString(),
-        expired: false,
-        league: { id: 99, name: 'Somewhere League', sport_type: 79, group: null },
-        items: [
-          item('3 Way', {}, [
-            ['{$competitor1}', 2],
-            ['draw', 3.2],
-            ['{$competitor2}', 3.6],
-          ]),
-        ],
-      },
-    ],
-  };
-}
-
-function serveBoard(board: unknown) {
-  const seen: string[] = [];
-  const fetchImpl = async (url: string) => {
-    seen.push(url);
-    return new Response(JSON.stringify(board), { headers: { 'content-type': 'application/json' } });
-  };
-  return { fetchImpl, seen };
+  return [
+    {
+      id: 2281709,
+      home: 'Arsenal',
+      away: 'Chelsea',
+      kickoff: KICKOFF,
+      league: { id: 17, name: 'Premier League', country: 'England' },
+      markets: [
+        { type: '1x2', prices: { 1: at('1x2|1', 1.01), X: at('1x2|X'), 2: at('1x2|2') } },
+        { type: 'ou', line: '2.5', prices: { over: at('ou:2.5|over'), under: at('ou:2.5|under') } },
+        // A line we do not price: never added.
+        { type: 'ou', line: '7.5', prices: { over: 60, under: 1.01 } },
+      ],
+    },
+    UNKNOWN,
+  ];
 }
 
 const switchTo = (enabled: boolean) =>
   h.ctx.db.transaction((tx) => setHulusportPricing(tx, enabled, actor));
 
-describe('Hulusport prices from the mr-x board', () => {
+describe('Hulusport prices from its API', () => {
   it(
     'links the board to our event, and uses it only while the switch is on and the prices are fresh',
     async () => {
       const eventId = await createdEvent();
       const ours = await storedBook(eventId);
-      const board = boardAround(ours, new Date(h.now().getTime() - 2 * MINUTE));
-      const { fetchImpl, seen } = serveBoard(board);
+      const api = fakeHuluApi(boardAround(ours));
 
-      const summary = await readHulusportBoard(h.ctx, fetchImpl);
-      expect(seen).toEqual([`${MRX}${HULUSPORT_BOARD_PATH}?hours=336`]);
-      expect(summary).toMatchObject({ matches: 2, linked: 1, unresolved: 1, skipped: 0 });
+      const summary = await fakeHuluReader(h.ctx, api).read();
+      expect(api.seen).toEqual([
+        '/player/sport/config/',
+        '/player/sport/events/prematch/',
+        '/player/sport/events/2281709/',
+        '/player/sport/events/2281710/',
+      ]);
+      expect(summary).toMatchObject({ listed: 2, matches: 2, linked: 1, unresolved: 1, read: 2 });
       const linked = await latestBoardOdds(h.ctx.db, {
         eventId,
         now: h.now(),
         maxAgeMs: 30 * MINUTE,
       });
-      expect(linked?.sourceKey).toBe('hulusport:2281709');
+      expect(linked?.sourceKey).toBe('hulusport:e2281709');
 
       // Calibrated teams (O1): the model, with the board over the markets it quotes.
       const calibrated = { attack: 1.1, defence: 0.95, matches: 12 };
@@ -222,8 +193,7 @@ describe('Hulusport prices from the mr-x board', () => {
     async () => {
       const eventId = await createdEvent();
       const ours = await storedBook(eventId);
-      const { fetchImpl } = serveBoard(boardAround(ours, h.now()));
-      await readHulusportBoard(h.ctx, fetchImpl);
+      await fakeHuluReader(h.ctx, fakeHuluApi(boardAround(ours))).read();
       await switchTo(true);
 
       await repriceScheduledEvents(h.ctx);
@@ -257,18 +227,106 @@ describe('Hulusport prices from the mr-x board', () => {
   );
 
   it(
-    'skips matches mr-x has not read yet, and refuses a response that is not a board',
+    'reads matches within its budget, never read first, and re-reads them only when due',
     async () => {
-      await createdEvent();
-      const board = boardAround(
-        await storedBook((await rows<{ id: string }>(`SELECT id FROM events`))[0]!.id),
-        h.now(),
+      const eventId = await createdEvent();
+      const later: FakeMatch = {
+        ...UNKNOWN,
+        id: 2281711,
+        home: 'Later United',
+        kickoff: new Date(KICKOFF.getTime() + 86_400_000),
+      };
+      const api = fakeHuluApi([...boardAround(await storedBook(eventId)), later]);
+      const reader = fakeHuluReader(h.ctx, api, { matchBudget: 2 });
+
+      // Three matches, two reads: the nearest kickoffs first; the third waits, listed but unstored.
+      const first = await reader.read();
+      expect(first).toMatchObject({ listed: 3, read: 2, waiting: 1, matches: 2 });
+      expect(await h.count(`SELECT count(*) AS n FROM scrape_board_odds`)).toBe(2);
+
+      // The next run reads the one never read, and nothing else (not due yet).
+      h.advance(2 * MINUTE);
+      const second = await reader.read();
+      expect(second).toMatchObject({ read: 1, waiting: 0, matches: 3 });
+      expect(api.seen.filter((p) => p === '/player/sport/events/2281711/')).toHaveLength(1);
+      expect(api.seen.filter((p) => p === '/player/sport/events/prematch/')).toHaveLength(1);
+
+      // Once due, the oldest reads come first.
+      nextRead();
+      const third = await reader.read();
+      expect(third).toMatchObject({ read: 2, waiting: 1 });
+      expect(api.seen.slice(-2)).toEqual([
+        '/player/sport/events/2281709/',
+        '/player/sport/events/2281710/',
+      ]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'counts failed reads, pauses on a 403, and tells staff without naming the board',
+    async () => {
+      const eventId = await createdEvent();
+      const api = fakeHuluApi(boardAround(await storedBook(eventId)));
+      const reader = fakeHuluReader(h.ctx, api);
+      const status = async () =>
+        (
+          await rows<{ last_error: string | null; failing: boolean }>(
+            `SELECT last_error, failing_since IS NOT NULL AS failing FROM service_status
+              WHERE service = 'mrx'`,
+          )
+        )[0];
+
+      // The match documents fail (HTTP 500): counted, and a failure for the service health.
+      api.failWith('/player/sport/events/22', 500);
+      const failing = await reader.read();
+      expect(failing).toMatchObject({ listed: 2, read: 0, failed: 2, matches: 0 });
+      expect(await status()).toEqual({ last_error: 'mr-x answered HTTP 500', failing: true });
+
+      // Back: read and OK again.
+      api.failWith('/player/sport/events/22', null);
+      h.advance(2 * MINUTE);
+      expect(await reader.read()).toMatchObject({ read: 2, failed: 0 });
+      expect((await status())?.failing).toBe(false);
+
+      // A 403 stops every request at once (the circuit breaker), the list included.
+      nextRead();
+      api.failWith('/player/sport/events/22', 403);
+      const blocked = await reader.read();
+      expect(blocked).toMatchObject({ read: 0, failed: 1, paused: { reason: 'forbidden' } });
+      expect((await status())?.last_error).toMatch(
+        /^mr-x paused until \d\d:\d\d UTC \(forbidden\)$/,
       );
-      board.matches[0]!.odds_checked_at = null as never;
-      const { fetchImpl } = serveBoard(board);
-      expect(await readHulusportBoard(h.ctx, fetchImpl)).toMatchObject({ skipped: 1, matches: 1 });
-      const broken = serveBoard({ detail: 'not found' });
-      await expect(readHulusportBoard(h.ctx, broken.fetchImpl)).rejects.toThrow(/not a board/);
+      // While paused, nothing is asked; with no list left young enough to use, the run fails.
+      const seen = api.seen.length;
+      h.advance(31 * MINUTE);
+      await expect(reader.read()).rejects.toBeInstanceOf(hulu.CircuitOpenError);
+      expect(api.seen).toHaveLength(seen);
+      expect(describeHuluError(new Error('https://api.hulusport.com/x'))).toBe(
+        'mr-x could not be read',
+      );
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'fails a run whose list cannot be read when it has none to use',
+    async () => {
+      h = await createHarness();
+      const api = fakeHuluApi([UNKNOWN]);
+      api.failWith('/player/sport/events/prematch/', 500);
+      const reader = fakeHuluReader(h.ctx, api);
+      await expect(reader.read()).rejects.toBeInstanceOf(hulu.HttpError);
+      expect(reader.state.list).toBeNull();
+      // Once read, a list is used for up to 30 minutes while its reads fail.
+      api.failWith('/player/sport/events/prematch/', null);
+      h.advance(2 * MINUTE);
+      expect(await reader.read()).toMatchObject({ listed: 1, read: 1 });
+      api.failWith('/player/sport/events/prematch/', 500);
+      h.advance(10 * MINUTE);
+      expect(await reader.read()).toMatchObject({ listed: 1, read: 0 });
+      h.advance(25 * MINUTE);
+      await expect(reader.read()).rejects.toBeInstanceOf(hulu.HttpError);
     },
     TEST_TIMEOUT,
   );
@@ -277,53 +335,32 @@ describe('Hulusport prices from the mr-x board', () => {
 describe('Hulusport matches Nahubet does not list', () => {
   /** A complete board match in a league of its own (no team of our catalogue). */
   const ownMatch = (
-    pricesAt: Date,
     over: {
       id?: number;
       home?: string;
       league?: number;
       leagueName?: string;
-      group?: string;
+      group?: string | null;
       homeWin?: number;
       btts?: boolean;
     } = {},
-  ) => ({
+  ): FakeMatch => ({
     id: over.id ?? 2281710,
-    hom: over.home ?? 'Nobody United',
-    awy: 'Nowhere Town',
-    schedule: KICKOFF.toISOString(),
-    odds_checked_at: pricesAt.toISOString(),
-    expired: false,
+    home: over.home ?? 'Nobody United',
+    away: 'Nowhere Town',
+    kickoff: KICKOFF,
     league: {
       id: over.league ?? 99,
       name: over.leagueName ?? 'Somewhere League',
-      sport_type: 79,
-      group: over.group ?? 'Somewhereland',
+      country: over.group === undefined ? 'Somewhereland' : over.group,
     },
-    items: [
-      item('3 Way', {}, [
-        ['{$competitor1}', over.homeWin ?? 2.1],
-        ['draw', 3.3],
-        ['{$competitor2}', 3.4],
-      ]),
-      item('Over/Under', { total: '2.5' }, [
-        ['over {total}', 1.95],
-        ['under {total}', 1.85],
-      ]),
+    markets: [
+      { type: '1x2', prices: { 1: over.homeWin ?? 2.1, X: 3.3, 2: 3.4 } },
+      { type: 'ou', line: '2.5', prices: { over: 1.95, under: 1.85 } },
       ...(over.btts === false
         ? []
-        : [
-            item('Both teams to score', {}, [
-              ['yes', 1.8],
-              ['no', 1.95],
-            ]),
-          ]),
+        : [{ type: 'btts', prices: { yes: 1.8, no: 1.95 } } satisfies FakeMarket]),
     ],
-  });
-  const boardOf = (pricesAt: Date, matches: unknown[]) => ({
-    generated_at: pricesAt.toISOString(),
-    worker: { last_success_at: pricesAt.toISOString() },
-    matches,
   });
   const boardEvents = () =>
     rows<{
@@ -356,13 +393,13 @@ describe('Hulusport matches Nahubet does not list', () => {
     async () => {
       await createdEvent();
       await switchTo(true);
-      const board = serveBoard(
-        boardOf(h.now(), [
-          ownMatch(h.now(), { id: 1, league: 71, group: 'England Amateur' }),
-          ownMatch(h.now(), { id: 2, league: 72, group: 'International' }),
-        ]),
-      );
-      await readHulusportBoard(h.ctx, board.fetchImpl);
+      const two = [
+        ownMatch({ id: 1, league: 71, group: 'England Amateur' }),
+        ownMatch({ id: 2, league: 72, group: 'International' }),
+      ];
+      const api = fakeHuluApi(two);
+      const reader = fakeHuluReader(h.ctx, api);
+      await reader.read();
       const codes = () =>
         rows<{ slug: string; country_code: string | null }>(
           `SELECT slug, country_code FROM categories WHERE slug LIKE 'hl-%' ORDER BY slug`,
@@ -375,8 +412,19 @@ describe('Hulusport matches Nahubet does not list', () => {
       await h.pool.query(
         `UPDATE categories SET country_code = NULL WHERE slug = 'hl-england-amateur'`,
       );
-      await readHulusportBoard(h.ctx, board.fetchImpl);
+      await reader.read();
       expect((await codes())[0]).toEqual({ slug: 'hl-england-amateur', country_code: 'GB-ENG' });
+
+      // A country the config did not know when it was read: its match waits for the config to be
+      // read again (at most every 30 minutes), so that its league is never made without a country.
+      h.advance(6 * MINUTE);
+      api.setMatches([...two, ownMatch({ id: 3, home: 'Far Rovers', league: 73, group: 'Wales' })]);
+      expect((await reader.read()).boardEvents).toMatchObject({ created: 0 });
+      expect(api.seen.filter((p) => p === '/player/sport/config/')).toHaveLength(1);
+      h.advance(25 * MINUTE);
+      expect((await reader.read()).boardEvents).toMatchObject({ created: 1 });
+      expect(api.seen.filter((p) => p === '/player/sport/config/')).toHaveLength(2);
+      expect(await codes()).toContainEqual({ slug: 'hl-wales', country_code: 'GB-WLS' });
     },
     TEST_TIMEOUT,
   );
@@ -386,12 +434,13 @@ describe('Hulusport matches Nahubet does not list', () => {
     async () => {
       await createdEvent();
       await switchTo(true);
-      const first = serveBoard(boardOf(h.now(), [ownMatch(h.now())]));
-      const summary = await readHulusportBoard(h.ctx, first.fetchImpl);
+      const api = fakeHuluApi([ownMatch()]);
+      const reader = fakeHuluReader(h.ctx, api);
+      const summary = await reader.read();
       expect(summary.boardEvents).toEqual({ created: 1, updated: 0, skipped: 0 });
       const [event] = await boardEvents();
       expect(event).toMatchObject({
-        feed_ref: '2281710',
+        feed_ref: 'e2281710',
         betting_open: true,
         close_lead_ms: 5 * MINUTE,
         competition: 'Somewhere League',
@@ -417,27 +466,26 @@ describe('Hulusport matches Nahubet does not list', () => {
         ]),
       );
 
-      // A new price is followed; a market the board drops is suspended.
+      // Between two reads of the match nothing is re-priced.
       h.advance(2 * MINUTE);
-      await readHulusportBoard(
-        h.ctx,
-        serveBoard(boardOf(h.now(), [ownMatch(h.now(), { homeWin: 2.3, btts: false })])).fetchImpl,
-      );
+      api.setMatches([ownMatch({ homeWin: 2.3, btts: false })]);
+      expect((await reader.read()).boardEvents).toMatchObject({ created: 0, updated: 0 });
+      expect((await storedBook(event!.id)).get('1x2|1')).toBe(book.get('1x2|1'));
+
+      // Its next read: a new price is followed; a market the board drops is suspended.
+      nextRead();
+      await reader.read();
       expect((await storedBook(event!.id)).get('1x2|1')).toBeGreaterThan(book.get('1x2|1')!);
       expect((await marketStatus(event!.id)).get('btts')).toBe('suspended');
 
       // Stale: every market suspended; fresh again: what the board quotes re-opens.
       h.advance(31 * MINUTE);
       expect(await sweepBoardEvents(h.ctx, h.now())).toBe(1);
-      expect([...(await marketStatus(event!.id)).values()]).toEqual([
-        'suspended',
-        'suspended',
-        'suspended',
-      ]);
-      await readHulusportBoard(
-        h.ctx,
-        serveBoard(boardOf(h.now(), [ownMatch(h.now(), { btts: false })])).fetchImpl,
-      );
+      const swept = await marketStatus(event!.id);
+      expect(swept.size).toBe(3);
+      expect(new Set(swept.values())).toEqual(new Set(['suspended']));
+      api.setMatches([ownMatch({ btts: false })]);
+      await reader.read();
       expect(await marketStatus(event!.id)).toEqual(
         new Map([
           ['1x2', 'open'],
@@ -449,11 +497,9 @@ describe('Hulusport matches Nahubet does not list', () => {
       // Switched off: suspended, and nothing new is listed.
       await switchTo(false);
       expect(await sweepBoardEvents(h.ctx, h.now())).toBe(1);
-      const off = await readHulusportBoard(
-        h.ctx,
-        serveBoard(boardOf(h.now(), [ownMatch(h.now(), { id: 2281799, home: 'Elsewhere Rovers' })]))
-          .fetchImpl,
-      );
+      nextRead();
+      api.setMatches([ownMatch({ id: 2281799, home: 'Elsewhere Rovers' })]);
+      const off = await reader.read();
       expect(off.boardEvents.created).toBe(0);
       expect(await boardEvents()).toHaveLength(1);
     },
@@ -464,31 +510,79 @@ describe('Hulusport matches Nahubet does not list', () => {
     'never lists a match of a league we list, or with a team of our catalogue',
     async () => {
       const eventId = await createdEvent();
+      const ours = boardAround(await storedBook(eventId))[0]!;
+      const late = ownMatch({ id: 4, home: 'Late Athletic', league: 97 });
+      // Read once while switched off: its prices go stale before it is read again.
+      const api = fakeHuluApi([late]);
+      const reader = fakeHuluReader(h.ctx, api, { matchBudget: 4 });
+      await reader.read();
+      h.advance(40 * MINUTE);
       await switchTo(true);
-      const ours = boardAround(await storedBook(eventId), h.now());
-      const board = boardOf(h.now(), [
-        ours.matches[0], // Arsenal v Chelsea: our event, league 17
+      api.setMatches([
+        ours, // Arsenal v Chelsea: our event, league 17
         // Same league 17 (we list it), unknown teams: not listed.
-        ownMatch(h.now(), { id: 1, league: 17, leagueName: 'Premier League' }),
+        ownMatch({ id: 1, league: 17, leagueName: 'Premier League', group: 'England' }),
         // A league of its own but with Arsenal, a team of our catalogue: not listed.
-        ownMatch(h.now(), { id: 2, home: 'Arsenal', league: 98, leagueName: 'Friendlies' }),
+        ownMatch({ id: 2, home: 'Arsenal', league: 98, leagueName: 'Friendlies' }),
         // A league whose name is one of our competitions: not listed.
-        ownMatch(h.now(), {
-          id: 3,
-          home: 'Elsewhere Rovers',
-          league: 55,
-          leagueName: 'Premier League',
-        }),
-        // Stale prices: not listed.
-        ownMatch(new Date(h.now().getTime() - 40 * MINUTE), {
-          id: 4,
-          home: 'Late Athletic',
-          league: 97,
-        }),
+        ownMatch({ id: 3, home: 'Elsewhere Rovers', league: 55, leagueName: 'Premier League' }),
+        // Stale prices (the four others take this run's reads): not listed.
+        late,
       ]);
-      const summary = await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl);
+      const summary = await reader.read();
+      expect(summary).toMatchObject({ read: 4, waiting: 1 });
       expect(summary.boardEvents).toEqual({ created: 0, updated: 0, skipped: 4 });
       expect(await boardEvents()).toHaveLength(0);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "moves the retired mr-x board's events and leagues to the new ids, without a second copy",
+    async () => {
+      await createdEvent();
+      await switchTo(true);
+      const api = fakeHuluApi([ownMatch()]);
+      const reader = fakeHuluReader(h.ctx, api);
+      expect((await reader.read()).boardEvents.created).toBe(1);
+      const [made] = await boardEvents();
+      // As mr-x left them: plain-number refs and league keys, the club as mr-x wrote it.
+      await h.pool.query(`UPDATE events SET feed_ref = '2281710' WHERE id = $1`, [made!.id]);
+      await h.pool.query(
+        `UPDATE scrape_board_competitions SET league_key = '99' WHERE board = 'hulusport'`,
+      );
+      await h.pool.query(
+        `UPDATE scrape_board_teams SET raw_name = 'Nobody Utd' WHERE raw_name = 'Nobody United'`,
+      );
+      const competitions = () => h.count(`SELECT count(*) AS n FROM competitions`);
+      const teams = () => h.count(`SELECT count(*) AS n FROM teams`);
+      const before = { competitions: await competitions(), teams: await teams() };
+
+      nextRead();
+      const moved = await reader.read();
+      expect(moved.boardEvents).toEqual({ created: 0, updated: 1, skipped: 0 });
+      const after = await boardEvents();
+      expect(after).toHaveLength(1);
+      expect(after[0]).toMatchObject({ id: made!.id, feed_ref: 'e2281710', home: 'Nobody United' });
+      expect(await competitions()).toBe(before.competitions);
+      expect(await teams()).toBe(before.teams);
+      const keys = await rows<{ league_key: string }>(
+        `SELECT league_key FROM scrape_board_competitions WHERE board = 'hulusport'`,
+      );
+      expect(keys).toEqual([{ league_key: 't99' }]);
+      const names = await rows<{ raw_name: string }>(
+        `SELECT raw_name FROM scrape_board_teams WHERE board = 'hulusport' ORDER BY raw_name`,
+      );
+      expect(names.map((r) => r.raw_name)).toEqual(['Nobody United', 'Nowhere Town']);
+
+      // Another league of the same name in another country is a competition of its own.
+      nextRead();
+      api.setMatches([
+        ownMatch(),
+        ownMatch({ id: 5, home: 'Far Rovers', league: 7, group: 'Faraway' }),
+      ]);
+      expect((await reader.read()).boardEvents.created).toBe(1);
+      expect(await competitions()).toBe(before.competitions + 1);
     },
     TEST_TIMEOUT,
   );
@@ -496,25 +590,15 @@ describe('Hulusport matches Nahubet does not list', () => {
 
 describe('API-Football results for Hulusport-only matches', () => {
   const KEY = 'test-api-football-key';
-  const boardMatch = (id: number, home: string, away: string, pricesAt: Date) => ({
+  const boardMatch = (id: number, home: string, away: string): FakeMatch => ({
     id,
-    hom: home,
-    awy: away,
-    schedule: KICKOFF.toISOString(),
-    odds_checked_at: pricesAt.toISOString(),
-    expired: false,
-    league: { id: 99, name: 'Somewhere League', sport_type: 79, group: 'Somewhereland' },
-    items: [
-      item('3 Way', {}, [
-        ['{$competitor1}', 2.1],
-        ['draw', 3.3],
-        ['{$competitor2}', 3.4],
-      ]),
-      item('1st Half - 3 Way', {}, [
-        ['{$competitor1}', 2.8],
-        ['draw', 2.1],
-        ['{$competitor2}', 4.2],
-      ]),
+    home,
+    away,
+    kickoff: KICKOFF,
+    league: { id: 99, name: 'Somewhere League', country: 'Somewhereland' },
+    markets: [
+      { type: '1x2', prices: { 1: 2.1, X: 3.3, 2: 3.4 } },
+      { type: 'ht_1x2', prices: { 1: 2.8, X: 2.1, 2: 4.2 } },
     ],
   });
   const fixture = (id: number, home: string, away: string, status: string) => ({
@@ -531,19 +615,13 @@ describe('API-Football results for Hulusport-only matches', () => {
   it(
     'settles a finished match once its score has stood for 15 minutes, and leaves a postponed one',
     async () => {
-      h = await createHarness({ hulusportUrl: MRX, secrets: { SCRAPER_SECRET_API_FOOTBALL: KEY } });
+      h = await createHarness({ secrets: { SCRAPER_SECRET_API_FOOTBALL: KEY } });
       await switchTo(true);
-      const board = {
-        generated_at: h.now().toISOString(),
-        worker: { last_success_at: h.now().toISOString() },
-        matches: [
-          boardMatch(501, 'Nobody United', 'Nowhere Town', h.now()),
-          boardMatch(502, 'Elsewhere Rovers', 'Late Athletic', h.now()),
-        ],
-      };
-      expect(
-        (await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl)).boardEvents.created,
-      ).toBe(2);
+      const api = fakeHuluApi([
+        boardMatch(501, 'Nobody United', 'Nowhere Town'),
+        boardMatch(502, 'Elsewhere Rovers', 'Late Athletic'),
+      ]);
+      expect((await fakeHuluReader(h.ctx, api).read()).boardEvents.created).toBe(2);
 
       // API-Football spells the clubs its own way; the second match was postponed.
       h.serve(
@@ -581,9 +659,9 @@ describe('API-Football results for Hulusport-only matches', () => {
           WHERE feed_provider = 'hulusport' ORDER BY feed_ref`,
       );
       expect(events).toEqual([
-        { feed_ref: '501', status: 'finished', score_home: 2, score_away: 1, ht_score_home: 1 },
+        { feed_ref: 'e501', status: 'finished', score_home: 2, score_away: 1, ht_score_home: 1 },
         {
-          feed_ref: '502',
+          feed_ref: 'e502',
           status: 'scheduled',
           score_home: null,
           score_away: null,
@@ -608,23 +686,17 @@ describe('API-Football results for Hulusport-only matches', () => {
   it(
     'cancels a board match nobody bet on that still has no result 3 days after kickoff (O-F1)',
     async () => {
-      h = await createHarness({ hulusportUrl: MRX });
+      h = await createHarness();
       await switchTo(true);
-      const board = {
-        generated_at: h.now().toISOString(),
-        worker: { last_success_at: h.now().toISOString() },
-        matches: [boardMatch(701, 'Nobody United', 'Nowhere Town', h.now())],
-      };
-      expect(
-        (await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl)).boardEvents.created,
-      ).toBe(1);
+      const api = fakeHuluApi([boardMatch(701, 'Nobody United', 'Nowhere Town')]);
+      expect((await fakeHuluReader(h.ctx, api).read()).boardEvents.created).toBe(1);
       // Two days after kickoff it may still get its result: nothing is cancelled.
       h.at(new Date(KICKOFF.getTime() + 2 * 86_400_000));
       expect(await cancelStuckBoardEvents(h.ctx)).toEqual({ stuck: 0, cancelled: 0 });
       h.at(new Date(KICKOFF.getTime() + 3 * 86_400_000 + MINUTE));
       expect(await cancelStuckBoardEvents(h.ctx)).toEqual({ stuck: 1, cancelled: 1 });
       const [event] = await rows<{ status: string }>(
-        `SELECT status FROM events WHERE feed_provider = 'hulusport' AND feed_ref = '701'`,
+        `SELECT status FROM events WHERE feed_provider = 'hulusport' AND feed_ref = 'e701'`,
       );
       expect(event?.status).toBe('cancelled');
       const audit = await rows<{ metadata: Record<string, unknown> }>(
@@ -640,19 +712,13 @@ describe('API-Football results for Hulusport-only matches', () => {
   it(
     'stores the logos of the teams it finds among the fixtures, and waits a week for the others',
     async () => {
-      h = await createHarness({ hulusportUrl: MRX, secrets: { SCRAPER_SECRET_API_FOOTBALL: KEY } });
+      h = await createHarness({ secrets: { SCRAPER_SECRET_API_FOOTBALL: KEY } });
       await switchTo(true);
-      const board = {
-        generated_at: h.now().toISOString(),
-        worker: { last_success_at: h.now().toISOString() },
-        matches: [
-          boardMatch(601, 'Nobody United', 'Nowhere Town', h.now()),
-          boardMatch(602, 'Unlisted Rovers', 'Unknown Athletic', h.now()),
-        ],
-      };
-      expect(
-        (await readHulusportBoard(h.ctx, serveBoard(board).fetchImpl)).boardEvents.created,
-      ).toBe(2);
+      const api = fakeHuluApi([
+        boardMatch(601, 'Nobody United', 'Nowhere Town'),
+        boardMatch(602, 'Unlisted Rovers', 'Unknown Athletic'),
+      ]);
+      expect((await fakeHuluReader(h.ctx, api).read()).boardEvents.created).toBe(2);
       // Only the first match is in API-Football's list; its teams carry ids.
       h.serve(
         apiFootballFixturesUrl(KICKOFF.toISOString().slice(0, 10)),

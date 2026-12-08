@@ -14,9 +14,9 @@ import { trustTask } from './trust';
 import { weeklyReportTask } from './weekly-report';
 
 /**
- * The scraper's tasks, in start order (they stop in reverse). The Hulusport board only when
- * configured (SCRAPER_HULUSPORT_URL); the Narobet board (mr-z) only when SCRAPER_NAROBET_URL is
- * set. With either board: the board matches' API-Football results (with a key as well) and the
+ * The scraper's tasks, in start order (they stop in reverse). The Hulusport board unless
+ * SCRAPER_HULU_URL is `off` (it reads nothing while `hulusport_pricing` is off); the Narobet board
+ * (mr-z) only when SCRAPER_NAROBET_URL is set. With either board: the board matches' API-Football results (with a key as well) and the
  * cancelling of stuck board matches nobody bet on (O-F1). With the API-Football key: team logos
  * and the subscription's payment reminder.
  */
@@ -60,7 +60,7 @@ export {
   WEEKLY_REPORT_INTERVAL_MS,
   WEEKLY_REPORT_WAIT_MS,
 } from './weekly-report';
-export { readHulusportBoard, HULUSPORT_BOARD_PATH } from './hulusport';
+export { createHuluClient, newHulusportReaderState, readHulusportBoard } from './hulusport';
 export { readNarobetBoard } from './narobet';
 export {
   cancelStuckBoardEvents,

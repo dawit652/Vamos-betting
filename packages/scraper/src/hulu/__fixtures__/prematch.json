@@ -1,0 +1,355 @@
+[
+  {
+    "id": 94024,
+    "external_event_id": "14302250",
+    "sport_type_id": 2,
+    "tournament": { "id": 204, "name": "Indonesia Super League", "category_id": 119 },
+    "home_competitor": {
+      "id": 8682,
+      "name": "PSM Makassar",
+      "abbreviation": "",
+      "country_code": ""
+    },
+    "away_competitor": {
+      "id": 10101,
+      "name": "Persik Kediri",
+      "abbreviation": "",
+      "country_code": ""
+    },
+    "status": "not_started",
+    "kickoff": "2026-12-08T11:30:00+03:00",
+    "home_score": 0,
+    "away_score": 0,
+    "clock": {},
+    "match_status": null,
+    "period_scores": [],
+    "live_statistics": {},
+    "match_results": [],
+    "reporting": null,
+    "is_live": false,
+    "market_count": 103,
+    "outcome_count": 347,
+    "main_markets": [
+      {
+        "id": 223441379,
+        "external_instance_id": "bg:mk:104470138",
+        "market_template_id": 42,
+        "external_market_id": "2",
+        "specifiers": {},
+        "status": "active",
+        "is_in_play": false,
+        "expiry_utc": "2026-12-08T11:30:00+03:00",
+        "cashout_available": false,
+        "outcome_instances": [
+          {
+            "id": 830785574,
+            "external_instance_id": "bg:sel:314690036",
+            "outcome_template_id": 153,
+            "external_outcome_id": "1",
+            "name": "PSM Makassar",
+            "odds": "2.4300",
+            "active": true
+          },
+          {
+            "id": 830785575,
+            "external_instance_id": "bg:sel:314690037",
+            "outcome_template_id": 154,
+            "external_outcome_id": "2",
+            "name": "Draw",
+            "odds": "3.5000",
+            "active": true
+          },
+          {
+            "id": 830785576,
+            "external_instance_id": "bg:sel:314690038",
+            "outcome_template_id": 155,
+            "external_outcome_id": "3",
+            "name": "Persik Kediri",
+            "odds": "2.7500",
+            "active": true
+          }
+        ]
+      },
+      {
+        "id": 223441383,
+        "external_instance_id": "bg:mk:104470142",
+        "market_template_id": 66,
+        "external_market_id": "7202",
+        "specifiers": {},
+        "status": "active",
+        "is_in_play": false,
+        "expiry_utc": "2026-12-08T11:30:00+03:00",
+        "cashout_available": false,
+        "outcome_instances": [
+          {
+            "id": 830785613,
+            "external_instance_id": "bg:sel:314690075",
+            "outcome_template_id": 222,
+            "external_outcome_id": "7",
+            "name": "PSM Makassar or Draw",
+            "odds": "1.4500",
+            "active": true
+          },
+          {
+            "id": 830785614,
+            "external_instance_id": "bg:sel:314690076",
+            "outcome_template_id": 223,
+            "external_outcome_id": "8",
+            "name": "PSM Makassar or Persik Kediri",
+            "odds": "1.3000",
+            "active": true
+          },
+          {
+            "id": 830785615,
+            "external_instance_id": "bg:sel:314690077",
+            "outcome_template_id": 224,
+            "external_outcome_id": "9",
+            "name": "Draw or Persik Kediri",
+            "odds": "1.5200",
+            "active": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 96828,
+    "external_event_id": "14362699",
+    "sport_type_id": 2,
+    "tournament": { "id": 749, "name": "Indonesia Liga 2", "category_id": 119 },
+    "home_competitor": {
+      "id": 10944,
+      "name": "Persiba Balikpapan",
+      "abbreviation": "",
+      "country_code": ""
+    },
+    "away_competitor": {
+      "id": 11004,
+      "name": "Persis Solo",
+      "abbreviation": "",
+      "country_code": ""
+    },
+    "status": "not_started",
+    "kickoff": "2026-12-08T11:30:00+03:00",
+    "home_score": 0,
+    "away_score": 0,
+    "clock": {},
+    "match_status": null,
+    "period_scores": [],
+    "live_statistics": {},
+    "match_results": [],
+    "reporting": null,
+    "is_live": false,
+    "market_count": 9,
+    "outcome_count": 50,
+    "main_markets": [
+      {
+        "id": 261148069,
+        "external_instance_id": "bg:mk:104972270",
+        "market_template_id": 42,
+        "external_market_id": "2",
+        "specifiers": {},
+        "status": "active",
+        "is_in_play": false,
+        "expiry_utc": "2026-12-08T11:30:00+03:00",
+        "cashout_available": false,
+        "outcome_instances": [
+          {
+            "id": 975703708,
+            "external_instance_id": "bg:sel:315965058",
+            "outcome_template_id": 153,
+            "external_outcome_id": "1",
+            "name": "Persiba Balikpapan",
+            "odds": "4.1000",
+            "active": true
+          },
+          {
+            "id": 975703709,
+            "external_instance_id": "bg:sel:315965059",
+            "outcome_template_id": 154,
+            "external_outcome_id": "2",
+            "name": "Draw",
+            "odds": "3.8000",
+            "active": true
+          },
+          {
+            "id": 975703710,
+            "external_instance_id": "bg:sel:315965060",
+            "outcome_template_id": 155,
+            "external_outcome_id": "3",
+            "name": "Persis Solo",
+            "odds": "1.7500",
+            "active": true
+          }
+        ]
+      },
+      {
+        "id": 261148072,
+        "external_instance_id": "bg:mk:104972273",
+        "market_template_id": 66,
+        "external_market_id": "7202",
+        "specifiers": {},
+        "status": "active",
+        "is_in_play": false,
+        "expiry_utc": "2026-12-08T11:30:00+03:00",
+        "cashout_available": false,
+        "outcome_instances": [
+          {
+            "id": 975703745,
+            "external_instance_id": "bg:sel:315965095",
+            "outcome_template_id": 222,
+            "external_outcome_id": "7",
+            "name": "Persiba Balikpapan or Draw",
+            "odds": "1.9500",
+            "active": true
+          },
+          {
+            "id": 975703746,
+            "external_instance_id": "bg:sel:315965096",
+            "outcome_template_id": 223,
+            "external_outcome_id": "8",
+            "name": "Persiba Balikpapan or Persis Solo",
+            "odds": "1.2300",
+            "active": true
+          },
+          {
+            "id": 975703747,
+            "external_instance_id": "bg:sel:315965097",
+            "outcome_template_id": 224,
+            "external_outcome_id": "9",
+            "name": "Draw or Persis Solo",
+            "odds": "1.2000",
+            "active": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 96829,
+    "external_event_id": "14467032",
+    "sport_type_id": 2,
+    "tournament": { "id": 1374, "name": "Bangladesh Federation Cup", "category_id": 301 },
+    "home_competitor": {
+      "id": 12618,
+      "name": "Brothers Union",
+      "abbreviation": "",
+      "country_code": ""
+    },
+    "away_competitor": {
+      "id": 12425,
+      "name": "Abahani Limited",
+      "abbreviation": "",
+      "country_code": ""
+    },
+    "status": "not_started",
+    "kickoff": "2026-12-08T11:30:00+03:00",
+    "home_score": 0,
+    "away_score": 0,
+    "clock": {},
+    "match_status": null,
+    "period_scores": [],
+    "live_statistics": {},
+    "match_results": [],
+    "reporting": null,
+    "is_live": false,
+    "market_count": 5,
+    "outcome_count": 11,
+    "main_markets": [
+      {
+        "id": 263099701,
+        "external_instance_id": "bg:mk:105002220",
+        "market_template_id": 42,
+        "external_market_id": "2",
+        "specifiers": {},
+        "status": "active",
+        "is_in_play": false,
+        "expiry_utc": "2026-12-08T11:30:00+03:00",
+        "cashout_available": false,
+        "outcome_instances": [
+          {
+            "id": 983956053,
+            "external_instance_id": "bg:sel:316066305",
+            "outcome_template_id": 153,
+            "external_outcome_id": "1",
+            "name": "Brothers Union",
+            "odds": "5.2500",
+            "active": true
+          },
+          {
+            "id": 983956054,
+            "external_instance_id": "bg:sel:316066306",
+            "outcome_template_id": 154,
+            "external_outcome_id": "2",
+            "name": "Draw",
+            "odds": "4.0000",
+            "active": true
+          },
+          {
+            "id": 983956055,
+            "external_instance_id": "bg:sel:316066307",
+            "outcome_template_id": 155,
+            "external_outcome_id": "3",
+            "name": "Abahani Limited",
+            "odds": "1.5200",
+            "active": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 97020,
+    "external_event_id": "14779411",
+    "sport_type_id": 1,
+    "tournament": { "id": 2534, "name": "ITF M25 Singapore", "category_id": 309 },
+    "home_competitor": { "id": 1250, "name": "Ogura, K", "abbreviation": "", "country_code": "" },
+    "away_competitor": { "id": 24173, "name": "Host, T", "abbreviation": "", "country_code": "" },
+    "status": "not_started",
+    "kickoff": "2026-12-08T07:00:00+03:00",
+    "home_score": 0,
+    "away_score": 0,
+    "clock": {},
+    "match_status": null,
+    "period_scores": [],
+    "live_statistics": {},
+    "match_results": [],
+    "reporting": null,
+    "is_live": false,
+    "market_count": 8,
+    "outcome_count": 18,
+    "main_markets": [
+      {
+        "id": 260976275,
+        "external_instance_id": "bg:mk:104966842",
+        "market_template_id": 1,
+        "external_market_id": "322",
+        "specifiers": {},
+        "status": "active",
+        "is_in_play": false,
+        "expiry_utc": "2026-12-08T07:00:00+03:00",
+        "cashout_available": false,
+        "outcome_instances": [
+          {
+            "id": 975040001,
+            "external_instance_id": "bg:sel:315946296",
+            "outcome_template_id": 1,
+            "external_outcome_id": "25",
+            "name": "Ogura, K",
+            "odds": "1.5200",
+            "active": true
+          },
+          {
+            "id": 975040002,
+            "external_instance_id": "bg:sel:315946297",
+            "outcome_template_id": 2,
+            "external_outcome_id": "26",
+            "name": "Host, T",
+            "odds": "2.4300",
+            "active": true
+          }
+        ]
+      }
+    ]
+  }
+]

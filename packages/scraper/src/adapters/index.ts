@@ -53,25 +53,16 @@ export type {
   ParsedEvents,
 } from './apifootball';
 export {
-  HULUSPORT_COREDATA_PATH,
-  HULUSPORT_HOST,
-  HULUSPORT_MATCHES_PATH,
   HULUSPORT_SOURCE_ID,
-  hulusportMatchPath,
-  parseHulusportCoredata,
-  parseHulusportMatch,
-  parseHulusportMatchList,
-  parseMrxBoard,
+  handicapSignsAgree,
+  hulusportBoardMatch,
+  hulusportLeagueKey,
+  hulusportLeagueName,
+  hulusportMarkets,
+  hulusportRef,
+  isLegacyHulusportKey,
 } from './hulusport';
-export type {
-  BoardMarket,
-  BoardMatch,
-  MrxBoard,
-  HulusportCoredata,
-  HulusportLeague,
-  HulusportListedMatch,
-  HulusportMatch,
-} from './hulusport';
+export type { BoardMarket, BoardMatch } from './hulusport';
 export {
   MRZ_MATCHES_PATH,
   mrzResultsPath,

@@ -139,6 +139,8 @@ export {
   ensureBoardCompetition,
   ensureBoardTeam,
   fillBoardCategoryCountries,
+  rekeyBoardEvent,
+  renameBoardTeam,
   listBoardEvents,
   loadBoardCatalog,
   type BoardCatalog,

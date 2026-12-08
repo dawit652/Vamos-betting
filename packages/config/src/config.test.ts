@@ -655,7 +655,7 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: false,
       priceExpiryMinutes: 0,
       factoryMarkets: false,
-      hulusport: { url: null, intervalMs: 120_000 },
+      hulu: { url: 'https://api.hulusport.com', matchesPerMinute: 30 },
       narobet: { url: null, intervalMs: 300_000 },
     });
     // There is no setting for the number of sources a result needs (MIN_INDEPENDENT_SOURCES).
@@ -679,8 +679,8 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       SCRAPER_CAP_AT_BEST_PRICE: 'on',
       SCRAPER_PRICE_EXPIRY_MINUTES: '90',
       SCRAPER_FACTORY_MARKETS: 'on',
-      SCRAPER_HULUSPORT_URL: ' http://127.0.0.1:3100/ ',
-      SCRAPER_HULUSPORT_INTERVAL_SECONDS: '60',
+      SCRAPER_HULU_URL: ' http://127.0.0.1:3100/ ',
+      SCRAPER_HULU_MATCHES_PER_MINUTE: '12',
       SCRAPER_NAROBET_URL: 'http://mrz:3200/',
       SCRAPER_NAROBET_INTERVAL_SECONDS: '600',
     });
@@ -700,9 +700,11 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: true,
       priceExpiryMinutes: 90,
       factoryMarkets: true,
-      hulusport: { url: 'http://127.0.0.1:3100', intervalMs: 60_000 },
+      hulu: { url: 'http://127.0.0.1:3100', matchesPerMinute: 12 },
       narobet: { url: 'http://mrz:3200', intervalMs: 600_000 },
     });
+    // `off` does not run the Hulusport reader at all.
+    expect(loadConfig({ SCRAPER_HULU_URL: 'off' }).scraper.hulu.url).toBeNull();
     // A blank contact (as in an env file) is "not set".
     expect(loadConfig({ SCRAPER_CONTACT: '' }).scraper.contact).toBeUndefined();
     // A blank priority list (as in an env file) is "not set": every competition is priority.
@@ -726,10 +728,10 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       ['SCRAPER_PRICE_EXPIRY_MINUTES', ['-1', '1441', 'abc', '1.5']],
       ['SCRAPER_FACTORY_MARKETS', ['true', 'ON', '1', '']],
       [
-        'SCRAPER_HULUSPORT_URL',
-        ['127.0.0.1:3100', 'ftp://mrx', 'http://mrx/api/board', 'http://a b'],
+        'SCRAPER_HULU_URL',
+        ['127.0.0.1:3100', 'ftp://hulu', 'https://hulu.test/player', 'http://a b', 'OFF', ''],
       ],
-      ['SCRAPER_HULUSPORT_INTERVAL_SECONDS', ['29', '3601', '90.5', 'often']],
+      ['SCRAPER_HULU_MATCHES_PER_MINUTE', ['0', '51', '2.5', 'many']],
       ['SCRAPER_ARCHIVE_DIR', ['   ']],
       ['SCRAPER_USER_AGENT', ['   ', 'Bot\r\nX-Evil: 1', 'Bøt/1.0']],
       [
