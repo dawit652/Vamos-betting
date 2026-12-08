@@ -6,8 +6,8 @@ explains a 503 for hours: a refusal from Narobet opens its circuit breaker (no r
 minutes, doubling to 2 hours, kept in its database), and main reads far faster than the owner's
 gentle pace of 21 Nov (200 details every 2 minutes, 150 ms apart). Not verified without the
 server's log (this session may not contact Narobet). Done: Nahubet now shows mr-z's own reason in Service health, the alert and to the agent key
-(`mrzStaleReason`, apps/scraper/src/tasks/narobet.ts). For mr-z itself a commit on top of its
-main is ready in the session's copy but not pushed (pushing to mr-z was not allowed here): 2 s
+(`mrzStaleReason`, apps/scraper/src/tasks/narobet.ts). For mr-z itself the fix is pushed to
+its branch `claude/read-narobet-gently` (`74e544f`, on top of main `8c680ce`; main untouched): 2 s
 between requests, 50 details a 3-minute cycle, at most 1200 an hour, breaker 15 minutes doubling
 to 6 hours, the last error in `/api/health`. Until then the owner can set the gentle pace with
 `/opt/mr-z/.env` alone (POLL_SECONDS=180, DETAIL_BUDGET=50, REQUEST_GAP_MS=2000).
