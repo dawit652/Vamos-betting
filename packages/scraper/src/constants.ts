@@ -177,8 +177,8 @@ export const MARKET_ODDS_LINK_WINDOW_MS = 6 * HOUR_MS;
 export const BOARD_PRICES_MAX_AGE_MS = 30 * MINUTE_MS;
 
 /**
- * How old Narobet's prices (mr-z, docs/plans/narobet-feed.md) may be for the pricing step, by the
- * time left to the kickoff: mr-z re-reads a match's markets every 10 minutes in its last 3 hours,
+ * How old Narobet's prices (through mr-z1, docs/plans/narobet-feed.md) may be for the pricing step, by
+ * the time left to the kickoff: the reader (apps/scraper tasks/narobet.ts, detailEveryMs) reads a match's detail every 10 minutes in its last 3 hours,
  * every 30 minutes in its last 24 hours and every 6 hours before that; each limit leaves slack for
  * one late read. Older prices are not used: the event goes back to our own prices.
  */

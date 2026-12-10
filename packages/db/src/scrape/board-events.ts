@@ -644,6 +644,8 @@ export async function retireUnlistedScrapedEvent(
 
 export interface NarobetEventPendingResult {
   eventId: string;
+  /** Narobet's id of the match (the event's feed_ref). */
+  feedRef: string;
   kickoff: Date;
   /** API-Football's fixture id from the match's board row; null: unknown (a person decides). */
   fixtureId: number | null;
@@ -661,7 +663,7 @@ export async function narobetEventsWithoutResult(
   const fixtureId = sql<number | null>`(SELECT o.fixture_id FROM scrape_board_odds o
       WHERE o.source_key = 'narobet:' || "events"."feed_ref")`;
   return exec
-    .select({ eventId: events.id, kickoff: events.startTime, fixtureId })
+    .select({ eventId: events.id, feedRef: events.feedRef, kickoff: events.startTime, fixtureId })
     .from(events)
     .where(
       and(

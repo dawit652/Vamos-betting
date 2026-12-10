@@ -1,4 +1,32 @@
-# Narobet prices through mr-z
+# Narobet prices through mr-z (since 10 Dec 2026: mr-z1)
+
+**10 Dec 2026, owner: "remove mr-z and integrate mr-z1 in place of it."** Nahubet now reads
+Narobet through **mr-z1** (`dawit652/mr-z1`), a proxy that passes Narobet's own JSON through
+(`GET /api/fetch?endpoint=<URL-encoded path>`), with its own warmed browser session, pacing (0.8 s
+between calls to Narobet by default), cache, 403/429 backoff and circuit breaker. mr-z (the poller
+with its SQLite copy and `/api/matches`) is no longer read. What changed in Nahubet:
+
+- `apps/scraper/src/tasks/narobet.ts` does the reading mr-z did: Narobet's day lists
+  (`/api/sports/fixtures?status=SCHEDULED&limit=500&date=D&sportSlug=football`, today and tomorrow
+  every read, later days at most every 30 minutes, `SCRAPER_NAROBET_DAYS_AHEAD` days, default 7)
+  and match details (`/api/sports/fixtures/<id>`: every market and API-Football's fixture id), at
+  most `SCRAPER_NAROBET_DETAILS_PER_READ` (default 40) per read, soonest kickoff first, each read
+  again at mr-z's old pace (table below; `detailEveryMs`). What it read is kept in memory: after a
+  restart the first reads ask for everything again. A match is priced only once its detail is read
+  (`pricesAt` = when Nahubet read it). Narobet's list alone carries only 1X2, double chance and the
+  2.5 line, and no API-Football id.
+- The results cross-check (`board-results.ts`) reads the detail of a Narobet-only match once
+  API-Football says it is finished (at most 50 a pass) and confirms as mr-z did (FINISHED, FT/AET/PEN,
+  not entered by hand, both scores).
+- Service health (`mrz`, key unchanged) shows mr-z1's own `/health`: ready, or why not (circuit
+  open, backing off after 403/429, no session, warming).
+- Settings: `SCRAPER_NAROBET_URL` (mr-z1's origin), `SCRAPER_NAROBET_TOKEN` (its `PROXY_TOKEN`, sent
+  as `X-Proxy-Token`), `SCRAPER_NAROBET_DAYS_AHEAD`, `SCRAPER_NAROBET_DETAILS_PER_READ`. Narobet-only
+  events still go up to their own horizon (30 days by default), but only for the days read: raise
+  `SCRAPER_NAROBET_DAYS_AHEAD` (and the details budget) for more.
+- Staff still see the board named "mr-z" (Feed page, agent key): only the service behind it changed.
+
+Deploy of mr-z1 and the switch from mr-z: "Deploy" at the end of this file.
 
 Written 21 November 2026. Status: **built, switched off.** Nothing changes for players until
 someone turns the switch on in the back office. mr-z runs on the server since 21 November
@@ -87,6 +115,41 @@ Before, mr-z sent up to three requests at once, 0.15 seconds apart (about 75 a m
 going after a refusal. The settings are in `/opt/mr-z/.env`. Do not raise them without the owner.
 
 ## Deploy (by the owner; never by a session)
+
+**mr-z1 in place of mr-z (10 Dec 2026), branch `claude/mr-z1-in-place-of-mr-z`.** mr-z1 needs
+Chrome, so it runs on the host as the systemd service `mr-z1` (not in Docker), listening on Docker's
+bridge address only (docker0, port 8081), with a token. The scraper reaches it as
+`http://host.docker.internal:8081` (`extra_hosts` in `infra/docker-compose.prod.yml`). Three lines
+from the owner's PC (PowerShell), one after the other:
+
+1. Install mr-z1 and point Nahubet at it (`infra/scripts/install-mr-z1.sh`: Node.js 22 and Google
+   Chrome when missing, `/opt/mr-z1` from GitHub, `proxy.env` with a token made once, the ufw rule
+   for Nahubet's network, the service, its `/health`, then `SCRAPER_NAROBET_URL` and
+   `SCRAPER_NAROBET_TOKEN` in the env file, after a dated copy of it; the token is never shown):
+
+   ```powershell
+   ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin +refs/heads/claude/mr-z1-in-place-of-mr-z:refs/remotes/origin/claude/mr-z1-in-place-of-mr-z && bash <(git show origin/claude/mr-z1-in-place-of-mr-z:infra/scripts/install-mr-z1.sh) /opt/nahubet-new/infra/.env.prod vamos"
+   ```
+
+2. Deploy Nahubet (backup, build, smoke test, rollback by itself on failure):
+
+   ```powershell
+   ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin claude/mr-z1-in-place-of-mr-z && (nohup bash -c 'ALLOW_DROPPED_SETTINGS=1 bash <(git show origin/claude/mr-z1-in-place-of-mr-z:infra/scripts/deploy-full.sh) claude/mr-z1-in-place-of-mr-z /opt/nahubet-new/infra/.env.prod vamos' > /root/deploy.log 2>&1 &) ; sleep 3 ; tail -f /root/deploy.log"
+   ```
+
+3. Once the deploy has finished well, stop mr-z (its containers go, its data stays in `/opt/mr-z`):
+
+   ```powershell
+   ssh root@13.140.208.4 "cd /opt/mr-z && docker compose down"
+   ```
+
+Then Back office → Service health → mr-z: OK (or mr-z1's own reason); Feed → "mr-z prices": the
+board is read and matches link. Turn a switch on only when the counts look right. mr-z1's log:
+`journalctl -u mr-z1 -n 50`. If Narobet refuses the server, mr-z1 backs off by itself and Service
+health says so. The way back: put the dated copy of the env file back and deploy
+`claude/happy-keller-i7cvrh` again (mr-z: `cd /opt/mr-z && docker compose up -d`).
+
+The earlier mr-z steps, for history:
 
 1. mr-z: `cd /opt/mr-z && git pull && docker compose up -d --build`. If `/opt/mr-z/.env` sets
    `POLL_SECONDS`, `DETAIL_BUDGET`, `CONCURRENCY` or `REQUEST_GAP_MS`, remove those lines so the

@@ -385,19 +385,31 @@ const envSchema = z.object({
    */
   SCRAPER_HULU_MATCHES_PER_MINUTE: z.coerce.number().int().min(1).max(50).default(30),
   /**
-   * The owner's mr-z service, which serves Narobet's odds (docs/plans/narobet-feed.md), e.g.
-   * `http://mrz:3200` on the server. Unset (the default): not read. Whether its prices are used is
-   * the back office switch `narobet_pricing`, not this setting.
+   * The owner's mr-z1 proxy, which passes Narobet's JSON through (docs/plans/narobet-feed.md), e.g.
+   * `http://host.docker.internal:8081` on the server. Unset (the default): not read. Whether its
+   * prices are used is the back office switch `narobet_pricing`, not this setting.
    */
   SCRAPER_NAROBET_URL: secret.refine(
     (value) => value === undefined || /^https?:\/\/[^/\s?#]+\/?$/.test(value),
-    { message: 'SCRAPER_NAROBET_URL must be an http(s) origin such as http://mrz:3200' },
+    {
+      message:
+        'SCRAPER_NAROBET_URL must be an http(s) origin such as http://host.docker.internal:8081',
+    },
   ),
-  /**
-   * Seconds between two reads of mr-z (60 to 3600, default 300: mr-z re-reads a match at most
-   * every 10 minutes).
-   */
+  /** mr-z1's PROXY_TOKEN, sent as X-Proxy-Token; unset: none sent (mr-z1 on 127.0.0.1). */
+  SCRAPER_NAROBET_TOKEN: secret,
+  /** Seconds between two reads of mr-z1 (60 to 3600, default 300). */
   SCRAPER_NAROBET_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(3600).default(300),
+  /**
+   * Days of Narobet's list read, today included (1 to 30, default 7). Today and tomorrow are read
+   * every time, later days at most every 30 minutes.
+   */
+  SCRAPER_NAROBET_DAYS_AHEAD: z.coerce.number().int().min(1).max(30).default(7),
+  /**
+   * Match details (all markets, API-Football's fixture id) read per read of mr-z1 at most (1 to 200,
+   * default 40). mr-z1 spaces its calls to Narobet (0.8 s apart by default).
+   */
+  SCRAPER_NAROBET_DETAILS_PER_READ: z.coerce.number().int().min(1).max(200).default(40),
 
   PAYMENT_PROVIDERS: csv.default(['mock']),
   /**
@@ -636,8 +648,14 @@ export interface ScraperConfig {
   factoryMarkets: boolean;
   /** Hulusport's sport API (SCRAPER_HULU_*); `url` null: the reader does not run. */
   hulu: { url: string | null; matchesPerMinute: number };
-  /** The mr-z board of Narobet prices (SCRAPER_NAROBET_*); `url` null: not read. */
-  narobet: { url: string | null; intervalMs: number };
+  /** Narobet's board through the mr-z1 proxy (SCRAPER_NAROBET_*); `url` null: not read. */
+  narobet: {
+    url: string | null;
+    token: string | null;
+    intervalMs: number;
+    daysAhead: number;
+    detailsPerRead: number;
+  };
 }
 
 /** The User-Agent header sent to sources: `NahubetBot/1.0 (+ops@example.com)` when a contact is set. */
@@ -1022,7 +1040,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       },
       narobet: {
         url: e.SCRAPER_NAROBET_URL === undefined ? null : e.SCRAPER_NAROBET_URL.replace(/\/$/, ''),
+        token: e.SCRAPER_NAROBET_TOKEN ?? null,
         intervalMs: e.SCRAPER_NAROBET_INTERVAL_SECONDS * 1000,
+        daysAhead: e.SCRAPER_NAROBET_DAYS_AHEAD,
+        detailsPerRead: e.SCRAPER_NAROBET_DETAILS_PER_READ,
       },
     },
     providers: { payments: e.PAYMENT_PROVIDERS, kyc: e.KYC_PROVIDER, sms: e.SMS_PROVIDER },

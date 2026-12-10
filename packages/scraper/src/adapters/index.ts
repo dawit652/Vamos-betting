@@ -70,13 +70,17 @@ export type {
   HulusportSighting,
 } from './hulusport-result';
 export {
-  MRZ_MATCHES_PATH,
-  mrzResultsPath,
   NAROBET_BOARD,
-  parseMrzMatches,
-  parseMrzResults,
+  NAROBET_MAX_PAGES,
+  narobetDetailEndpoint,
+  narobetListEndpoint,
+  narobetMatch,
+  narobetProxyPath,
+  narobetResult,
+  parseNarobetDetail,
+  parseNarobetList,
 } from './narobet';
-export type { MrzMatchList, NarobetMatch } from './narobet';
+export type { NarobetDetail, NarobetList, NarobetListFixture, NarobetMatch } from './narobet';
 export {
   API_FOOTBALL_FINISHED,
   API_FOOTBALL_HOST,

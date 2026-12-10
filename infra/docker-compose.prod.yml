@@ -136,9 +136,13 @@ x-app-env: &app-env
   # off: not read. Read only while the back office switch hulusport_pricing is on.
   SCRAPER_HULU_URL: '${SCRAPER_HULU_URL:-https://api.hulusport.com}'
   SCRAPER_HULU_MATCHES_PER_MINUTE: '${SCRAPER_HULU_MATCHES_PER_MINUTE:-30}'
-  # mr-z, Narobet's odds (docs/plans/narobet-feed.md): http://mrz:3200 on the server; empty: not read.
+  # mr-z1, the Narobet proxy on the host (docs/plans/narobet-feed.md):
+  # http://host.docker.internal:8081 on the server; empty: not read. Its token
+  # (SCRAPER_NAROBET_TOKEN) goes to the scraper service only.
   SCRAPER_NAROBET_URL: '${SCRAPER_NAROBET_URL:-}'
   SCRAPER_NAROBET_INTERVAL_SECONDS: '${SCRAPER_NAROBET_INTERVAL_SECONDS:-300}'
+  SCRAPER_NAROBET_DAYS_AHEAD: '${SCRAPER_NAROBET_DAYS_AHEAD:-7}'
+  SCRAPER_NAROBET_DETAILS_PER_READ: '${SCRAPER_NAROBET_DETAILS_PER_READ:-40}'
   # Team logos from API-Football (docs/plans/team-logos.md): on with SCRAPER_SECRET_API_FOOTBALL.
   SCRAPER_TEAM_LOGOS: '${SCRAPER_TEAM_LOGOS:-on}'
 
@@ -344,11 +348,15 @@ services:
       SCRAPER_SECRET_API_FOOTBALL: '${SCRAPER_SECRET_API_FOOTBALL:-}'
       SCRAPER_SECRET_FOOTBALL_DATA: '${SCRAPER_SECRET_FOOTBALL_DATA:-}'
       SCRAPER_SECRET_THEODDSAPI: '${SCRAPER_SECRET_THEODDSAPI:-}'
+      # mr-z1's PROXY_TOKEN (docs/plans/narobet-feed.md), sent as X-Proxy-Token; empty: none sent.
+      SCRAPER_NAROBET_TOKEN: '${SCRAPER_NAROBET_TOKEN:-}'
     volumes:
       - scraper_archive:/var/lib/vamos/scraper
     # /health and /ready are not published (nothing outside the stack needs them): scripts/smoke.sh
     # --scraper takes the container's address, see docs/deployment.md.
     networks: [vamos]
+    # mr-z1 runs on the host itself (it needs Chrome): this name reaches the host from the container.
+    extra_hosts: ['host.docker.internal:host-gateway']
     # Shutdown waits up to 60 s for in-flight source runs.
     stop_grace_period: 75s
     depends_on:

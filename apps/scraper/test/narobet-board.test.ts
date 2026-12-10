@@ -3,7 +3,7 @@ import { latestBoardOdds, setBoardPricing, setNarobetEvents, upsertBoardOdds } f
 import { priceBoardMarket } from '@vamos/feed';
 import {
   apiFootballFixturesByIdsUrl,
-  MRZ_MATCHES_PATH,
+  narobetProxyPath,
   narobetPricesMaxAgeMs,
 } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { sweepNarobetEvents } from '../src/pipeline/board-events';
 import { runNarobetResults } from '../src/tasks/board-results';
 import { hulusportReadWanted } from '../src/tasks/hulusport';
-import { narobetReadWanted, readNarobetBoard } from '../src/tasks/narobet';
+import { narobetReadWanted, newNarobetReadState, readNarobetBoard } from '../src/tasks/narobet';
 import {
   ARSENAL_CHELSEA_JSON,
   ARSENAL_CHELSEA_OF,
@@ -29,13 +29,13 @@ import {
 } from './helpers';
 
 /**
- * Narobet's odds through the owner's mr-z service (docs/plans/narobet-feed.md): mr-z's upcoming
+ * Narobet's odds through the owner's mr-z1 proxy (docs/plans/narobet-feed.md): the upcoming
  * football matches are read and linked to our events by their teams, as board `narobet`. A match
  * without markets yet, or listed past its kickoff, is not stored; one whose names do not resolve is
  * stored unlinked. Everything is SYNTHETIC.
  */
 
-const MRZ = 'http://mrz.test:3200';
+const MRZ = 'http://mrz1.test:8080';
 const actor = { system: 'test' };
 
 let h: Harness;
@@ -59,20 +59,23 @@ async function createdEvent(): Promise<string> {
   return event!.id;
 }
 
-/** One match as mr-z serves it. */
+/**
+ * One Narobet match, described flat; serveMrz1 serves it in Narobet's own shapes (the day list and
+ * the detail). `detail: false`: Narobet has no detail for it (404); `past_kickoff`: still listed as
+ * scheduled a minute after its kickoff.
+ */
 function mrzMatch(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
     id: 'cm-ars-che',
     api_id: 1001,
     league_api_id: 39,
-    sport: 'football',
     country: 'England',
     league: 'Premier League',
     hom: 'Arsenal',
     awy: 'Chelsea',
     schedule: KICKOFF.toISOString(),
     status: 'SCHEDULED',
-    detail_at: new Date(h.now().getTime() - 2 * MINUTE).toISOString(),
+    detail: true,
     past_kickoff: false,
     markets: {
       '1X2': { HOME: 1.9, DRAW: 3.5, AWAY: 4.1 },
@@ -83,16 +86,73 @@ function mrzMatch(overrides: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-function serveMrz(list: unknown) {
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+/**
+ * A fake mr-z1: `/api/fetch?endpoint=` answers Narobet's day lists (each match on its kickoff day;
+ * an entry that is not a match description goes into today's list as it is) and details.
+ */
+function serveMrz1(list: Array<Record<string, unknown>>) {
   const seen: string[] = [];
+  const kickoffOf = (m: Record<string, unknown>) =>
+    m.past_kickoff === true
+      ? new Date(h.now().getTime() - MINUTE).toISOString()
+      : String(m.schedule);
+  const listed = (m: Record<string, unknown>) => ({
+    id: m.id,
+    homeTeam: { id: `t-${String(m.hom)}`, name: m.hom, shortName: null, logo: null },
+    awayTeam: { id: `t-${String(m.awy)}`, name: m.awy, shortName: null, logo: null },
+    league: { id: 'l', name: m.league, country: m.country, sport: { slug: 'football' } },
+    status: m.status,
+    kickoffAt: kickoffOf(m),
+    homeScore: null,
+    awayScore: null,
+    minute: null,
+    odds: [],
+  });
   const fetchImpl = async (url: string) => {
     seen.push(url);
-    return new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json' } });
+    const endpoint = new URL(url).searchParams.get('endpoint') ?? '';
+    const today = h.now().toISOString().slice(0, 10);
+    const day = /[?&]date=(\d{4}-\d{2}-\d{2})/.exec(endpoint)?.[1];
+    if (day !== undefined) {
+      const fixtures = list.flatMap((m) =>
+        m.hom === undefined
+          ? day === today
+            ? [m]
+            : []
+          : kickoffOf(m).slice(0, 10) === day
+            ? [listed(m)]
+            : [],
+      );
+      return json({ fixtures, pagination: { page: 1, limit: 500, total: 1, totalPages: 1 } });
+    }
+    const id = decodeURIComponent(endpoint.replace('/api/sports/fixtures/', ''));
+    const m = list.find((x) => x.id === id && x.hom !== undefined);
+    if (m === undefined || m.detail === false) {
+      return json({ error: 'upstream returned HTTP 404', upstreamStatus: 404 }, 502);
+    }
+    const markets = Object.fromEntries(
+      Object.entries(m.markets as Record<string, Record<string, number>>).map(([name, book]) => [
+        name,
+        Object.entries(book).map(([selection, odds]) => ({ selection, odds })),
+      ]),
+    );
+    return json({
+      fixture: {
+        ...listed(m),
+        apiId: m.api_id,
+        league: { ...listed(m).league, apiId: m.league_api_id },
+        markets,
+      },
+    });
   };
   return { fetchImpl, seen };
 }
+const serveMrz = serveMrz1;
 
-describe('Narobet odds from mr-z', () => {
+describe('Narobet odds through mr-z1', () => {
   it(
     'stores the upcoming matches with markets as board narobet, linked to our event by its teams',
     async () => {
@@ -101,20 +161,35 @@ describe('Narobet odds from mr-z', () => {
         mrzMatch({}),
         mrzMatch({ id: 'cm-unknown', hom: 'Nobody United', awy: 'Nowhere Town' }),
         mrzMatch({ id: 'cm-past', past_kickoff: true }),
-        mrzMatch({ id: 'cm-undetailed', detail_at: null }),
+        mrzMatch({ id: 'cm-undetailed', detail: false }),
         { id: 'broken' },
       ]);
 
       const summary = await readNarobetBoard(h.ctx, fetchImpl);
-      expect(seen).toEqual([`${MRZ}${MRZ_MATCHES_PATH}`]);
+      // Seven day lists (today first, each endpoint URL-encoded), then the details of the
+      // upcoming matches, soonest first (not the one past its kickoff).
+      expect(seen[0]).toBe(
+        `${MRZ}${narobetProxyPath('/api/sports/fixtures?status=SCHEDULED&limit=500&date=2026-10-29&sportSlug=football')}`,
+      );
+      expect(seen.slice(7).map((u) => new URL(u).searchParams.get('endpoint'))).toEqual([
+        '/api/sports/fixtures/cm-ars-che',
+        '/api/sports/fixtures/cm-unknown',
+        '/api/sports/fixtures/cm-undetailed',
+      ]);
       expect(summary).toEqual({
         matches: 2,
         linked: 1,
         unresolved: 1,
         skipped: 2,
         rejected: 1,
+        lists: 7,
+        details: 3,
         boardEvents: { created: 0, updated: 0, skipped: 0, unchanged: 0, deferred: 0 },
       });
+      // A second read soon after: today's and tomorrow's lists only, no detail is due yet.
+      h.advance(5 * MINUTE);
+      const again = await readNarobetBoard(h.ctx, fetchImpl);
+      expect([again.lists, again.details]).toEqual([2, 0]);
 
       const narobet = await latestBoardOdds(h.ctx.db, {
         eventId,
@@ -151,10 +226,15 @@ describe('Narobet odds from mr-z', () => {
       await createdEvent();
       await expect(
         readNarobetBoard(h.ctx, async () => new Response('boom', { status: 503 })),
-      ).rejects.toThrow('mr-z matches: HTTP 503');
+      ).rejects.toThrow('mr-z1: HTTP 503');
+      await expect(
+        readNarobetBoard(h.ctx, async () =>
+          json({ error: 'upstream circuit open; retrying in 60s' }, 503),
+        ),
+      ).rejects.toThrow('mr-z1: HTTP 503: upstream circuit open; retrying in 60s');
       await expect(
         readNarobetBoard(h.ctx, async () => new Response(JSON.stringify({ error: 'x' }))),
-      ).rejects.toThrow('not a list of matches');
+      ).rejects.toThrow('is not a fixtures list');
       expect(await h.count(`SELECT count(*) AS n FROM scrape_board_odds`)).toBe(0);
     },
     TEST_TIMEOUT,
@@ -346,31 +426,31 @@ describe('Narobet-only matches', () => {
   );
 
   it(
-    're-prices only what mr-z re-read, never lists one match twice, and keeps to the horizon',
+    're-prices only a match whose detail was read again, never lists one match twice, and keeps to the horizon',
     async () => {
       await createdEvent();
       await on();
       const first = serveMrz([foreign()]);
       expect((await readNarobetBoard(h.ctx, first.fetchImpl)).boardEvents.created).toBe(1);
 
-      // The same read again: mr-z has not re-read the match, so its event is left alone.
+      // The same read again: the match's detail is not due yet, so its event is left alone.
       h.advance(5 * MINUTE);
       const again = await readNarobetBoard(h.ctx, first.fetchImpl);
       expect(again.boardEvents).toMatchObject({ created: 0, updated: 0, unchanged: 1 });
 
-      // mr-z re-read it: re-priced. A second listing of the same two clubs is not listed.
-      const reread = serveMrz([
-        foreign({ detail_at: new Date(h.now().getTime() - MINUTE).toISOString() }),
-        foreign({ id: 'cm-nb-copy', api_id: 5009 }),
-      ]);
-      const third = await readNarobetBoard(h.ctx, reread.fetchImpl);
+      // Its detail read again (as after a restart): re-priced. A second listing of the same two
+      // clubs is not listed.
+      const reread = serveMrz([foreign(), foreign({ id: 'cm-nb-copy', api_id: 5009 })]);
+      const third = await readNarobetBoard(h.ctx, reread.fetchImpl, newNarobetReadState());
       expect(third.boardEvents).toMatchObject({ created: 0, updated: 1, skipped: 1 });
       expect((await narobetEvents()).map((e) => e.feed_ref)).toEqual(['cm-nb-1']);
 
       // A horizon of one day: a match four days out is not listed.
       await on({ horizonDays: 1 });
       const far = serveMrz([foreign({ id: 'cm-nb-far', api_id: 5010, hom: 'Faraway Wanderers' })]);
-      expect((await readNarobetBoard(h.ctx, far.fetchImpl)).boardEvents.created).toBe(0);
+      expect(
+        (await readNarobetBoard(h.ctx, far.fetchImpl, newNarobetReadState())).boardEvents.created,
+      ).toBe(0);
     },
     TEST_TIMEOUT,
   );
@@ -390,9 +470,11 @@ describe('Narobet-only matches', () => {
       );
       expect(open).toBe(0);
       const later = serveMrz([foreign({ id: 'cm-nb-2', api_id: 5020, hom: 'Lateville Rangers' })]);
-      expect((await readNarobetBoard(h.ctx, later.fetchImpl)).boardEvents.created).toBe(0);
+      expect(
+        (await readNarobetBoard(h.ctx, later.fetchImpl, newNarobetReadState())).boardEvents.created,
+      ).toBe(0);
 
-      // Back on: the suspended event re-opens on the next read, although mr-z did not re-read it.
+      // Back on: the suspended event re-opens on the next read, although its detail was not read again.
       await on({ enabled: true });
       const back = await readNarobetBoard(h.ctx, fetchImpl);
       expect(back.boardEvents).toMatchObject({ updated: 1 });
@@ -403,7 +485,7 @@ describe('Narobet-only matches', () => {
 
 /**
  * Results of Narobet-only matches (docs/plans/narobet-events.md): looked up at API-Football by the
- * fixture id mr-z gave, settled once the score has stood for 15 minutes; left to a person when mr-z
+ * fixture id Narobet's detail gave, settled once the score has stood for 15 minutes; left to a person when Narobet
  * confirmed another 90-minute score, or when the match started before our betting closed.
  */
 describe('Narobet-only results', () => {
@@ -427,7 +509,7 @@ describe('Narobet-only results', () => {
     mrzMatch({ id, api_id: apiId, league_api_id: 363, country: 'Ethiopia', hom: home, awy: away });
 
   it(
-    'settles by fixture id after 15 minutes; holds a score mr-z confirmed differently',
+    'settles by fixture id after 15 minutes; holds a score Narobet confirmed differently',
     async () => {
       await listed([
         match('cm-r1', 7001, 'Testland Rovers', 'Mockville Athletic'),
@@ -437,7 +519,7 @@ describe('Narobet-only results', () => {
         apiFootballFixturesByIdsUrl([7001, 7002]),
         JSON.stringify({ errors: [], response: [fixture(7001, KICKOFF), fixture(7002, KICKOFF)] }),
       );
-      // mr-z agrees on the first match and confirmed 1-1 for the second.
+      // Narobet agrees on the first match and confirmed 1-1 for the second.
       const mrz = async () =>
         new Map([
           [7001, { status: 'FT', home: 2, away: 1, confirmed: true }],
@@ -498,12 +580,12 @@ describe('Narobet-only results', () => {
         h.ctx.db.transaction((tx) => setBoardPricing(tx, board, enabled, actor));
       const events = (enabled: boolean) =>
         h.ctx.db.transaction((tx) => setNarobetEvents(tx, { enabled }, actor));
-      // Every switch is off by default: neither mr-x nor mr-z is called.
+      // Every switch is off by default: neither mr-x nor mr-z1 is called.
       expect(await hulusportReadWanted(h.ctx)).toBe(false);
       expect(await narobetReadWanted(h.ctx)).toBe(false);
       await pricing('hulusport', true);
       expect(await hulusportReadWanted(h.ctx)).toBe(true);
-      // mr-z: either Narobet switch is enough.
+      // mr-z1: either Narobet switch is enough.
       await events(true);
       expect(await narobetReadWanted(h.ctx)).toBe(true);
       await events(false);

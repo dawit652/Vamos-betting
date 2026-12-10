@@ -23,9 +23,10 @@ import {
   MARKET_CLOSE_LEAD_MS,
   matchApiFootballFixture,
   MIN_MATCH_DURATION_MS,
-  mrzResultsPath,
+  narobetDetailEndpoint,
+  narobetResult,
   parseApiFootballFixtures,
-  parseMrzResults,
+  parseNarobetDetail,
   RESULTS_WINDOW_END_MS,
   SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
@@ -36,6 +37,7 @@ import { intervalTask, type IntervalTask } from '../lib/interval';
 import { publishAfterCommit } from '../lib/publish';
 import { auditScraper } from '../pipeline/common';
 import { hulusportReadWanted, sharedHuluClient } from './hulusport';
+import { narobetGet, ProxyError } from './narobet';
 import { createHulusportResultsReader, type HulusportResultsReader } from './hulusport-results';
 
 /**
@@ -300,23 +302,42 @@ export interface NarobetResultsSummary {
   failedRequests: number;
 }
 
-/** mr-z's stored results, for the cross-check; null when mr-z is not configured or did not answer. */
-async function readMrzResults(
+/** Narobet details read per results pass at most, for the cross-check. */
+const MAX_RESULT_DETAILS = 50;
+
+/** A Narobet-only match whose result is cross-checked: Narobet's id and API-Football's. */
+export interface NarobetResultRef {
+  feedRef: string;
+  fixtureId: number;
+}
+
+/**
+ * Narobet's own result of each match (its detail, through mr-z1), by API-Football fixture id, for
+ * the cross-check; null when mr-z1 is not configured or did not answer. A match Narobet no longer
+ * has, or whose detail names another fixture, is left out.
+ */
+async function readNarobetResults(
   ctx: ScraperContext,
-  since: Date,
+  refs: readonly NarobetResultRef[],
 ): Promise<Map<number, MrzResult> | null> {
-  const base = ctx.config.scraper.narobet.url;
-  if (base === null) return null;
+  if (ctx.config.scraper.narobet.url === null) return null;
+  const out = new Map<number, MrzResult>();
   try {
-    const response = await fetch(`${base}${mrzResultsPath(since)}`, {
-      headers: { accept: 'application/json' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return parseMrzResults(await response.text());
+    for (const ref of refs.slice(0, MAX_RESULT_DETAILS)) {
+      let body: string;
+      try {
+        body = await narobetGet(ctx, narobetDetailEndpoint(ref.feedRef));
+      } catch (error) {
+        if (error instanceof ProxyError && error.upstreamStatus === 404) continue;
+        throw error;
+      }
+      const detail = parseNarobetDetail(body);
+      if (detail === null || detail === 'gone' || detail.apiId !== ref.fixtureId) continue;
+      out.set(ref.fixtureId, narobetResult(detail, ctx.clock()));
+    }
+    return out;
   } catch (error) {
-    ctx.logger.warn({ err: (error as Error).message }, 'mr-z results not read: no cross-check');
+    ctx.logger.warn({ err: (error as Error).message }, 'mr-z1 results not read: no cross-check');
     return null;
   }
 }
@@ -325,13 +346,14 @@ async function readMrzResults(
  * Automatic results for the Narobet-only matches (docs/plans/narobet-events.md): each carries
  * API-Football's fixture id, so it is looked up by it (`/fixtures?ids=`, API_FOOTBALL_MAX_IDS per
  * request), never by names. decideNarobetResult decides: wait, apply (after BOARD_RESULT_CONFIRM_MS),
- * or leave to a person (started before our betting closed; mr-z confirmed another 90-minute
- * score). mr-z's results are its own stored copy: reading them makes mr-z read nothing.
+ * or leave to a person (started before our betting closed; Narobet confirmed another 90-minute
+ * score). Narobet's result is read through mr-z1, only for matches API-Football says are finished.
  */
 export async function runNarobetResults(
   ctx: ScraperContext,
-  fetchMrzResults: (since: Date) => Promise<Map<number, MrzResult> | null> = (since) =>
-    readMrzResults(ctx, since),
+  fetchMrzResults: (refs: readonly NarobetResultRef[]) => Promise<Map<number, MrzResult> | null> = (
+    refs,
+  ) => readNarobetResults(ctx, refs),
   options: BoardResultsPassOptions = {},
 ): Promise<NarobetResultsSummary> {
   const now = ctx.clock();
@@ -385,7 +407,15 @@ export async function runNarobetResults(
     for (const fixture of parsed.fixtures) fixtures.set(fixture.id, fixture);
   }
 
-  const mrz = await fetchMrzResults(new Date(now.getTime() - BOARD_RESULT_WINDOW_MS - DAY_MS));
+  // Narobet's own result only where API-Football's says finished (any other match waits anyway).
+  const refs = pending.flatMap((e) => {
+    const fixture = e.fixtureId === null ? undefined : fixtures.get(e.fixtureId);
+    return fixture !== undefined &&
+      (API_FOOTBALL_FINISHED as readonly string[]).includes(fixture.status)
+      ? [{ feedRef: e.feedRef, fixtureId: fixture.id }]
+      : [];
+  });
+  const mrz = refs.length === 0 ? new Map<number, MrzResult>() : await fetchMrzResults(refs);
   for (const event of pending) {
     if (event.fixtureId === null) continue;
     const fixture = fixtures.get(event.fixtureId);

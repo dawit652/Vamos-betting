@@ -10,9 +10,16 @@ import {
 } from '@vamos/db';
 import {
   MARKET_ODDS_LINK_WINDOW_MS,
-  MRZ_MATCHES_PATH,
   NAROBET_BOARD,
-  parseMrzMatches,
+  NAROBET_MAX_PAGES,
+  narobetDetailEndpoint,
+  narobetListEndpoint,
+  narobetMatch,
+  narobetProxyPath,
+  parseNarobetDetail,
+  parseNarobetList,
+  type NarobetDetail,
+  type NarobetListFixture,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
@@ -25,71 +32,235 @@ import {
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
 
 /**
- * Reads Narobet's odds from the owner's mr-z service (owner, 21 Nov 2026; docs/plans/narobet-feed.md)
- * and stores each upcoming football match in scrape_board_odds as board `narobet`, linked to the
- * Nahubet event with the same two teams and a kickoff within MARKET_ODDS_LINK_WINDOW_MS. Nothing here
- * changes a price: the pricing step uses Narobet's board only while the back office switch
- * `narobet_pricing` is on, and only for markets Nahubet already prices (event-pricing.ts,
- * boardRule). A match Nahubet does not list becomes an event of its own only while the switch
- * `narobet_events` is on (docs/plans/narobet-events.md; pipeline/board-events.ts). Only mr-z talks
- * to Narobet: this reads mr-z's own copy, and nothing here makes mr-z read more.
+ * Reads Narobet's odds through the owner's mr-z1 proxy (owner, 10 Dec 2026, in place of mr-z;
+ * docs/plans/narobet-feed.md) and stores each upcoming football match in scrape_board_odds as board
+ * `narobet`, linked to the Nahubet event with the same two teams and a kickoff within
+ * MARKET_ODDS_LINK_WINDOW_MS. Nothing here changes a price: the pricing step uses Narobet's board
+ * only while the back office switch `narobet_pricing` is on, and only for markets Nahubet already
+ * prices (event-pricing.ts, boardRule). A match Nahubet does not list becomes an event of its own
+ * only while the switch `narobet_events` is on (docs/plans/narobet-events.md;
+ * pipeline/board-events.ts). Only mr-z1 talks to Narobet, at its own pace (it spaces and caches its
+ * calls and backs off when refused); this asks it for little: the day lists (today and tomorrow
+ * every read, later days at most every LATER_DAYS_EVERY_MS) and at most `detailsPerRead` match
+ * details, each read again only as often as its kickoff needs (detailEveryMs).
  *
  * Team names resolve as every source's do (rule N2: aliases, catalogue names, the name without its
  * legal form). Narobet's data comes from API-Football, whose names the catalogue mostly uses already;
  * a name that does not resolve leaves the match unlinked.
  */
 
-const FETCH_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = 60_000;
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+/** Days after tomorrow: their list is read again at most this often. */
+export const LATER_DAYS_EVERY_MS = 30 * MINUTE_MS;
+
+/** How old a match's detail may get before it is read again, by the time left to its kickoff. */
+export function detailEveryMs(untilKickoffMs: number): number {
+  if (untilKickoffMs <= 3 * HOUR_MS) return 10 * MINUTE_MS;
+  if (untilKickoffMs <= DAY_MS) return 30 * MINUTE_MS;
+  return 6 * HOUR_MS;
+}
+
+/** What earlier reads brought, kept in memory (a restart reads everything again). */
+export interface NarobetReadState {
+  /** UTC day → when its list was read and its fixtures. */
+  lists: Map<string, { readAt: number; fixtures: NarobetListFixture[] }>;
+  /** Narobet's id → its detail (null: Narobet no longer has it) and when it was read. */
+  details: Map<string, { detail: NarobetDetail | null; readAt: Date }>;
+}
+
+export const newNarobetReadState = (): NarobetReadState => ({
+  lists: new Map(),
+  details: new Map(),
+});
+
+const states = new WeakMap<object, NarobetReadState>();
+function stateOf(ctx: ScraperContext): NarobetReadState {
+  let state = states.get(ctx);
+  if (state === undefined) {
+    state = newNarobetReadState();
+    states.set(ctx, state);
+  }
+  return state;
+}
 
 export interface NarobetReadSummary {
-  /** Upcoming matches with markets mr-z has read from Narobet. */
+  /** Upcoming matches with markets read from their detail. */
   matches: number;
   linked: number;
   /** Matches whose team names did not both resolve. */
   unresolved: number;
-  /** Matches without markets yet, started, or listed past their kickoff: not stored. */
+  /** Matches without a detail yet, without markets, started, or listed past their kickoff. */
   skipped: number;
-  /** Entries of mr-z's answer that could not be read. */
+  /** Fixtures of the lists read this time that could not be read. */
   rejected: number;
+  /** Day list pages and match details asked of mr-z1 this time. */
+  lists: number;
+  details: number;
   /** Matches Nahubet does not list, as events of their own (pipeline/board-events.ts). */
   boardEvents: NarobetEventsSummary;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
-/** One read of mr-z (a failed read throws; the interval task logs it and carries on). */
+/** An error answer of mr-z1: its status and, when Narobet answered, Narobet's status. */
+export class ProxyError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly upstreamStatus: number | null,
+  ) {
+    super(message);
+  }
+}
+
+const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** Narobet's JSON for `endpoint`, through mr-z1 (an error answer throws a ProxyError). */
+export async function narobetGet(
+  ctx: Pick<ScraperContext, 'config'>,
+  endpoint: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<string> {
+  const { url: base, token } = ctx.config.scraper.narobet;
+  if (base === null) throw new Error('SCRAPER_NAROBET_URL is not set');
+  const response = await fetchImpl(`${base}${narobetProxyPath(endpoint)}`, {
+    headers: { accept: 'application/json', ...(token === null ? {} : { 'x-proxy-token': token }) },
+    redirect: 'error',
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const body = await response.text();
+  if (body.length > MAX_BODY_BYTES) {
+    throw new Error(`mr-z1: ${body.length} bytes is too large`);
+  }
+  if (!response.ok) {
+    let upstream: number | null = null;
+    let why = '';
+    try {
+      const doc = JSON.parse(body) as unknown;
+      if (isRecord(doc)) {
+        if (typeof doc.upstreamStatus === 'number') upstream = doc.upstreamStatus;
+        if (typeof doc.error === 'string') why = `: ${plain(doc.error)}`;
+      }
+    } catch {
+      // not JSON: the status alone
+    }
+    throw new ProxyError(`mr-z1: HTTP ${response.status}${why}`, response.status, upstream);
+  }
+  return body;
+}
+
+/** One day's fixtures, every page (NAROBET_MAX_PAGES at most). */
+async function readDay(
+  ctx: ScraperContext,
+  date: string,
+  fetchImpl: FetchLike,
+): Promise<{ fixtures: NarobetListFixture[]; rejected: number; requests: number }> {
+  const fixtures: NarobetListFixture[] = [];
+  let rejected = 0;
+  for (let page = 1; ; page += 1) {
+    const list = parseNarobetList(
+      await narobetGet(ctx, narobetListEndpoint('SCHEDULED', date, page), fetchImpl),
+    );
+    if (list === null) throw new Error(`mr-z1: the list of ${date} is not a fixtures list`);
+    fixtures.push(...list.fixtures);
+    rejected += list.rejected;
+    if (list.fixtures.length === 0 || page >= Math.min(list.totalPages, NAROBET_MAX_PAGES)) {
+      return { fixtures, rejected, requests: page };
+    }
+  }
+}
+
+/** One read through mr-z1 (a failed list read throws; the interval task logs it and carries on). */
 export async function readNarobetBoard(
   ctx: ScraperContext,
   fetchImpl: FetchLike = fetch,
+  state: NarobetReadState = stateOf(ctx),
 ): Promise<NarobetReadSummary> {
-  const base = ctx.config.scraper.narobet.url;
+  const { url: base, daysAhead, detailsPerRead } = ctx.config.scraper.narobet;
   const summary: NarobetReadSummary = {
     matches: 0,
     linked: 0,
     unresolved: 0,
     skipped: 0,
     rejected: 0,
+    lists: 0,
+    details: 0,
     boardEvents: { created: 0, updated: 0, skipped: 0, unchanged: 0, deferred: 0 },
   };
   if (base === null) return summary;
-  const response = await fetchImpl(`${base}${MRZ_MATCHES_PATH}`, {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`mr-z matches: HTTP ${response.status}`);
-  const body = await response.text();
-  if (body.length > MAX_BODY_BYTES) {
-    throw new Error(`mr-z matches: ${body.length} bytes is too large`);
-  }
-  const list = parseMrzMatches(body);
-  if (list === null) throw new Error('mr-z matches: the response is not a list of matches');
-
   const now = ctx.clock();
-  summary.rejected = list.rejected;
+
+  // 1. The day lists: today and tomorrow every read, later days when theirs has grown old.
+  const days = Array.from({ length: daysAhead }, (_, i) => utcDay(now.getTime() + i * DAY_MS));
+  for (const [i, date] of days.entries()) {
+    const held = state.lists.get(date);
+    if (i > 1 && held !== undefined && now.getTime() - held.readAt < LATER_DAYS_EVERY_MS) continue;
+    const day = await readDay(ctx, date, fetchImpl);
+    state.lists.set(date, { readAt: now.getTime(), fixtures: day.fixtures });
+    summary.lists += day.requests;
+    summary.rejected += day.rejected;
+  }
+  for (const date of [...state.lists.keys()]) if (!days.includes(date)) state.lists.delete(date);
+  const upcoming = new Map<string, NarobetListFixture>();
+  for (const { fixtures } of state.lists.values()) for (const f of fixtures) upcoming.set(f.id, f);
+  for (const id of [...state.details.keys()]) if (!upcoming.has(id)) state.details.delete(id);
+
+  // 2. The details that are due, soonest kickoff first, `detailsPerRead` at most. A refusal or an
+  // outage of mr-z1 ends this step (the matches keep their last detail); a match Narobet no longer
+  // has is not asked again before its next turn.
+  const due = [...upcoming.values()]
+    .filter((f) => f.status === 'SCHEDULED' && f.kickoff.getTime() > now.getTime())
+    .filter((f) => {
+      const held = state.details.get(f.id);
+      return (
+        held === undefined ||
+        now.getTime() - held.readAt.getTime() >= detailEveryMs(f.kickoff.getTime() - now.getTime())
+      );
+    })
+    .sort((a, b) => a.kickoff.getTime() - b.kickoff.getTime())
+    .slice(0, detailsPerRead);
+  for (const f of due) {
+    summary.details += 1;
+    let detail: NarobetDetail | 'gone' | null;
+    try {
+      detail = parseNarobetDetail(await narobetGet(ctx, narobetDetailEndpoint(f.id), fetchImpl));
+    } catch (error) {
+      if (!(error instanceof ProxyError && error.upstreamStatus === 404)) {
+        ctx.logger.warn({ err: (error as Error).message }, 'narobet details stopped for this read');
+        break;
+      }
+      detail = 'gone';
+    }
+    if (detail === null) {
+      ctx.logger.warn({ id: f.id }, 'narobet detail is not a fixture: skipped');
+      continue;
+    }
+    // Stored under the match asked for, whatever id the answer carries: a wrong answer cannot
+    // price another match.
+    state.details.set(f.id, {
+      detail: detail === 'gone' ? null : { ...detail, id: f.id },
+      readAt: ctx.clock(),
+    });
+  }
+
+  const list = {
+    matches: [...upcoming.values()].map((f) => {
+      const held = state.details.get(f.id);
+      return narobetMatch(
+        f,
+        held === undefined || held.detail === null
+          ? null
+          : { detail: held.detail, readAt: held.readAt },
+        now,
+      );
+    }),
+  };
   const index = await aliasIndexCache(ctx).get('football');
-  // What the last read stored: a match mr-z has not re-read since is not re-priced.
+  // What the last read stored: a match whose detail was not read again since is not re-priced.
   const before = await boardOddsTimes(
     ctx.db,
     list.matches.map((m) => `${NAROBET_BOARD}:${m.id}`),
@@ -173,88 +344,90 @@ export async function readNarobetBoard(
   return summary;
 }
 
-const MRZ_STALE = 'mr-z has not read its board lately';
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-/** An ISO time as "HH:MM UTC" (or the text as given when it is not a time). */
-const utcTime = (iso: string): string => {
-  const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? iso : `${new Date(ms).toISOString().slice(11, 16)} UTC`;
-};
-/** mr-z's words, safe for Service health and Telegram: no address, no board's name, one short line. */
+/** mr-z1's words, safe for Service health and Telegram: no address, no board's name, one short line. */
 const plain = (text: string): string =>
   text
     .replace(/https?:\/\/\S+/gi, '')
-    .replace(/narobet/gi, 'the site')
-    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z/g, (iso) => utcTime(iso))
+    .replace(/narobet(\.bet)?/gi, 'the site')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 160);
+const inMinutes = (seconds: unknown): string =>
+  typeof seconds === 'number' && seconds >= 0
+    ? ` in ${Math.max(1, Math.ceil(seconds / 60))} min`
+    : '';
 
 /**
- * Why mr-z has not read its board lately, in its own words (the body of its 503 `/api/health`):
- * its circuit breaker after the site refused it (`breaker`: why, until when, how many times in a
- * row), the error of its last failed cycle (`lastError`, mr-z since 8 Dec), else its last finished
- * read (`lastPoll`) and why that one stopped early. Owner, 8 Dec 2026: the reason shows in Service
- * health, the Telegram alert and to the agent key, without the server's log.
+ * Why mr-z1 cannot serve Narobet's data now, in its own words (the body of its `/health`), or null
+ * when its `status` is `ready`. Owner, 8 Dec 2026: the reason shows in Service health, the Telegram
+ * alert and to the agent key, without the server's log.
  */
-export function mrzStaleReason(body: unknown): string {
-  if (!isRecord(body)) return MRZ_STALE;
-  const breaker = isRecord(body.breaker) ? body.breaker : null;
-  if (breaker !== null && typeof breaker.until === 'string') {
-    const why = typeof breaker.reason === 'string' ? plain(breaker.reason) : 'refused';
-    const times =
-      typeof breaker.refusals === 'number' && breaker.refusals > 1
-        ? `, ${breaker.refusals} times in a row`
-        : '';
-    return `${MRZ_STALE}: the site refused it (${why})${times}; it waits until ${utcTime(breaker.until)} before asking again`;
+export function mrz1HealthProblem(body: unknown): string | null {
+  if (!isRecord(body) || typeof body.status !== 'string') return 'mr-z1 health: not its answer';
+  const session = isRecord(body.session) ? body.session : {};
+  const upstream = isRecord(body.upstream) ? body.upstream : {};
+  const proxies = isRecord(body.proxies) ? body.proxies : {};
+  switch (body.status) {
+    case 'ready':
+      return null;
+    case 'warming':
+      return 'mr-z1 is still opening its session with the site';
+    case 'down': {
+      const why = typeof session.warmupError === 'string' ? `: ${plain(session.warmupError)}` : '';
+      return `mr-z1 has no session with the site${why}`;
+    }
+    case 'degraded': {
+      if (upstream.circuit === 'open') {
+        const last = isRecord(upstream.lastError) ? upstream.lastError : {};
+        const why = typeof last.message === 'string' ? ` (${plain(last.message)})` : '';
+        const times =
+          typeof upstream.failuresInARow === 'number' && upstream.failuresInARow > 1
+            ? `, ${upstream.failuresInARow} times in a row`
+            : '';
+        return `mr-z1 is held back: the site failed${why}${times}; it asks again${inMinutes(upstream.reopensInSec)}`;
+      }
+      if (proxies.fallbackToDirect === true) {
+        return 'mr-z1 is held back: every proxy is benched, calls go direct';
+      }
+      return 'mr-z1 is held back: the site refused it (HTTP 403 or 429); its calls are backing off';
+    }
+    default:
+      return `mr-z1 is ${plain(body.status)}`;
   }
-  const lastError = isRecord(body.lastError) ? body.lastError : null;
-  if (lastError !== null && typeof lastError.message === 'string') {
-    return `${MRZ_STALE}: its last cycle failed: ${plain(lastError.message)}`;
-  }
-  const lastPoll = isRecord(body.lastPoll) ? body.lastPoll : null;
-  if (lastPoll !== null && typeof lastPoll.at === 'string') {
-    const stopped =
-      typeof lastPoll.stopped === 'string' && lastPoll.stopped !== ''
-        ? `, stopped early: ${plain(lastPoll.stopped)}`
-        : '';
-    return `${MRZ_STALE} (last read ${utcTime(lastPoll.at)}${stopped})`;
-  }
-  return MRZ_STALE;
 }
 
 /**
- * Whether mr-z itself still reads Narobet: its `/api/health` answers from its own database (503 when
- * its poller has not finished a cycle lately). Null when it is fine, else why. Local only: this
- * makes mr-z read nothing from Narobet.
+ * Whether mr-z1 can serve Narobet's data: its `/health` (local only, it makes mr-z1 ask Narobet
+ * nothing). Null when it is fine, else why.
  */
-export async function mrzPollerProblem(
-  ctx: ScraperContext,
+export async function mrz1Problem(
+  ctx: Pick<ScraperContext, 'config'>,
   fetchImpl: FetchLike = fetch,
 ): Promise<string | null> {
-  const base = ctx.config.scraper.narobet.url;
+  const { url: base, token } = ctx.config.scraper.narobet;
   if (base === null) return null;
   try {
-    const response = await fetchImpl(`${base}/api/health`, {
-      headers: { accept: 'application/json' },
+    const response = await fetchImpl(`${base}/health`, {
+      headers: {
+        accept: 'application/json',
+        ...(token === null ? {} : { 'x-proxy-token': token }),
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (response.status === 503) {
-      return mrzStaleReason(await response.json().catch(() => null));
-    }
-    if (!response.ok) return `mr-z health: HTTP ${response.status}`;
-    return null;
+    if (!response.ok) return `mr-z1 health: HTTP ${response.status}`;
+    return mrz1HealthProblem(await response.json().catch(() => null));
   } catch (error) {
-    return `mr-z health: ${(error as Error).message}`;
+    return `mr-z1 health: ${(error as Error).message}`;
   }
 }
 
 /**
- * Whether mr-z's board is read: while `narobet_pricing` or `narobet_events` is on (owner, 23 Nov
+ * Whether Narobet's board is read: while `narobet_pricing` or `narobet_events` is on (owner, 23 Nov
  * 2026: an API switched off is not called and raises no alert). The results cross-check of
- * Narobet-only matches reads mr-z's stored results apart (board-results.ts) and goes on.
+ * Narobet-only matches (board-results.ts) goes on apart.
  */
 export async function narobetReadWanted(ctx: Pick<ScraperContext, 'db'>): Promise<boolean> {
   return (
@@ -264,7 +437,8 @@ export async function narobetReadWanted(ctx: Pick<ScraperContext, 'db'>): Promis
 
 /**
  * The interval task, or null when SCRAPER_NAROBET_URL is not set. While both Narobet switches are
- * off it does not call mr-z; it only closes the stale prices of Narobet-only matches.
+ * off it does not call mr-z1; it only closes the stale prices of Narobet-only matches. The service
+ * status keeps its key `mrz` (Service health, alerts).
  */
 export function narobetTask(ctx: ScraperContext): IntervalTask | null {
   const { url, intervalMs } = ctx.config.scraper.narobet;
@@ -276,8 +450,8 @@ export function narobetTask(ctx: ScraperContext): IntervalTask | null {
       try {
         if (!(await narobetReadWanted(ctx))) return;
         await readNarobetBoard(ctx);
-        // mr-z's health (service-health task, docs/plans/counter-codes-and-deposit-recovery.md G7).
-        const problem = await mrzPollerProblem(ctx);
+        // mr-z1's health (service-health task, docs/plans/counter-codes-and-deposit-recovery.md G7).
+        const problem = await mrz1Problem(ctx);
         if (problem === null) await reportServiceOk(ctx.db, 'mrz', ctx.clock());
         else await reportServiceFailure(ctx.db, 'mrz', ctx.clock(), problem);
       } catch (error) {

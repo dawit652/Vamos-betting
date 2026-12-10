@@ -16,7 +16,7 @@ import { weeklyReportTask } from './weekly-report';
 /**
  * The scraper's tasks, in start order (they stop in reverse). The Hulusport board unless
  * SCRAPER_HULU_URL is `off` (it reads nothing while `hulusport_pricing` is off); the Narobet board
- * (mr-z) only when SCRAPER_NAROBET_URL is set. With either board: the board matches' API-Football results (with a key as well) and the
+ * (mr-z1) only when SCRAPER_NAROBET_URL is set. With either board: the board matches' API-Football results (with a key as well) and the
  * cancelling of stuck board matches nobody bet on (O-F1). With the API-Football key: team logos
  * and the subscription's payment reminder.
  */

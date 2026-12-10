@@ -1,4 +1,16 @@
-# Remaining tasks (read this first; updated 8 Dec 2026)
+# Remaining tasks (read this first; updated 10 Dec 2026)
+
+**HANDOVER, 10 Dec: mr-z1 replaces mr-z (owner: "remove mr-z and integrate mr-z1 in place of
+it").** Pushed as branch `claude/mr-z1-in-place-of-mr-z` (on the server's
+`claude/happy-keller-i7cvrh`; the casino lobby stays uncommitted on `claude/casino-on-live`, now on
+top of it): the scraper reads Narobet through mr-z1's `/api/fetch` (day lists + match details,
+`apps/scraper/src/tasks/narobet.ts`), the results cross-check reads details through it, Service
+health shows mr-z1's `/health`; config `SCRAPER_NAROBET_TOKEN`, `_DAYS_AHEAD`, `_DETAILS_PER_READ`.
+Owner chose a token (not mr-z1 in Docker): the scraper service gets
+`extra_hosts: host.docker.internal:host-gateway` and the token; mr-z1 listens on docker0:8081.
+**Next (owner):** the three PowerShell lines in docs/plans/narobet-feed.md, "Deploy": install mr-z1
+(`infra/scripts/install-mr-z1.sh`, also writes the env file), deploy the branch, stop mr-z. The mr-z
+API-Football port below is obsolete.
 
 **HANDOVER, 8 Dec late evening (to the second account): finish mr-z on API-Football.** Narobet's
 firewall refuses the server (agent key: "HTTP 403 for /sports/leagues, 11 times in a row"); the
