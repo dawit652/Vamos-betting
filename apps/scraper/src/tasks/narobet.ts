@@ -22,6 +22,7 @@ import {
   type NarobetListFixture,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
+import { plain, proxyHealthProblem, proxyProblem } from '../lib/board-proxy';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import {
   sweepNarobetEvents,
@@ -346,82 +347,18 @@ export async function readNarobetBoard(
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-/** mr-z1's words, safe for Service health and Telegram: no address, no board's name, one short line. */
-const plain = (text: string): string =>
-  text
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/narobet(\.bet)?/gi, 'the site')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160);
-const inMinutes = (seconds: unknown): string =>
-  typeof seconds === 'number' && seconds >= 0
-    ? ` in ${Math.max(1, Math.ceil(seconds / 60))} min`
-    : '';
 
-/**
- * Why mr-z1 cannot serve Narobet's data now, in its own words (the body of its `/health`), or null
- * when its `status` is `ready`. Owner, 8 Dec 2026: the reason shows in Service health, the Telegram
- * alert and to the agent key, without the server's log.
- */
-export function mrz1HealthProblem(body: unknown): string | null {
-  if (!isRecord(body) || typeof body.status !== 'string') return 'mr-z1 health: not its answer';
-  const session = isRecord(body.session) ? body.session : {};
-  const upstream = isRecord(body.upstream) ? body.upstream : {};
-  const proxies = isRecord(body.proxies) ? body.proxies : {};
-  switch (body.status) {
-    case 'ready':
-      return null;
-    case 'warming':
-      return 'mr-z1 is still opening its session with the site';
-    case 'down': {
-      const why = typeof session.warmupError === 'string' ? `: ${plain(session.warmupError)}` : '';
-      return `mr-z1 has no session with the site${why}`;
-    }
-    case 'degraded': {
-      if (upstream.circuit === 'open') {
-        const last = isRecord(upstream.lastError) ? upstream.lastError : {};
-        const why = typeof last.message === 'string' ? ` (${plain(last.message)})` : '';
-        const times =
-          typeof upstream.failuresInARow === 'number' && upstream.failuresInARow > 1
-            ? `, ${upstream.failuresInARow} times in a row`
-            : '';
-        return `mr-z1 is held back: the site failed${why}${times}; it asks again${inMinutes(upstream.reopensInSec)}`;
-      }
-      if (proxies.fallbackToDirect === true) {
-        return 'mr-z1 is held back: every proxy is benched, calls go direct';
-      }
-      return 'mr-z1 is held back: the site refused it (HTTP 403 or 429); its calls are backing off';
-    }
-    default:
-      return `mr-z1 is ${plain(body.status)}`;
-  }
-}
+/** Why mr-z1 cannot serve Narobet's data now, in its own words (its `/health`), or null when ready. */
+export const mrz1HealthProblem = (body: unknown): string | null =>
+  proxyHealthProblem('mr-z1', body);
 
-/**
- * Whether mr-z1 can serve Narobet's data: its `/health` (local only, it makes mr-z1 ask Narobet
- * nothing). Null when it is fine, else why.
- */
+/** Whether mr-z1 can serve Narobet's data now (its `/health`); null when fine or not configured. */
 export async function mrz1Problem(
   ctx: Pick<ScraperContext, 'config'>,
   fetchImpl: FetchLike = fetch,
 ): Promise<string | null> {
   const { url: base, token } = ctx.config.scraper.narobet;
-  if (base === null) return null;
-  try {
-    const response = await fetchImpl(`${base}/health`, {
-      headers: {
-        accept: 'application/json',
-        ...(token === null ? {} : { 'x-proxy-token': token }),
-      },
-      redirect: 'error',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) return `mr-z1 health: HTTP ${response.status}`;
-    return mrz1HealthProblem(await response.json().catch(() => null));
-  } catch (error) {
-    return `mr-z1 health: ${(error as Error).message}`;
-  }
+  return base === null ? null : proxyProblem('mr-z1', base, token, fetchImpl);
 }
 
 /**

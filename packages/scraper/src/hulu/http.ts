@@ -52,6 +52,12 @@ export interface HttpClientOptions {
   random: () => number;
   /** Spaces request starts. Defaults to the process-wide limiter for baseUrl's origin. */
   limiter?: RateLimiter;
+  /**
+   * Through the owner's mr-hulu1 proxy (owner, 10 Dec 2026, in place of mr-x): every request goes to
+   * `<origin>/api/fetch?endpoint=<path and query>` with its token, and its error answers are read back
+   * as Hulusport's own would be (fromProxy). Unset or null: straight to baseUrl.
+   */
+  proxy?: { origin: string; token: string | null } | null;
 }
 
 export interface RequestOptions {
@@ -195,6 +201,10 @@ export class HttpClient {
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
+    const { proxy } = this.options;
+    // The whole endpoint URL-encoded: unencoded, its query would be read as the proxy's own.
+    if (proxy)
+      return `${proxy.origin}/api/fetch?endpoint=${encodeURIComponent(url.pathname + url.search)}`;
     return url.toString();
   }
 
@@ -282,6 +292,7 @@ export class HttpClient {
           'Accept-Encoding': 'gzip, deflate, br',
           'User-Agent': this.options.userAgent,
           ...conditionalHeaders(cached),
+          ...(this.options.proxy?.token ? { 'X-Proxy-Token': this.options.proxy.token } : {}),
           ...this.options.headers,
         },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -298,7 +309,10 @@ export class HttpClient {
 
     // Unchanged since the response we revalidated: hand that back, already parsed.
     if (res.status === 304 && cached) return { ...cached.response, status: 304, notModified: true };
-    if (!res.ok) throw toHttpError(res, url, text, this.options.now());
+    if (!res.ok) {
+      const now = this.options.now();
+      throw this.options.proxy ? fromProxy(res, url, text, now) : toHttpError(res, url, text, now);
+    }
 
     let data: unknown;
     try {
@@ -379,6 +393,40 @@ function toHttpError(res: Response, url: string, body: string, nowMs: number): H
   }
   if (res.status >= 500) return new ServerError(res.status, url, snippet, message);
   return new HttpError(res.status, url, snippet, message);
+}
+
+/**
+ * mr-hulu1's error answer as the error Hulusport's own answer would have been. Its JSON names
+ * Hulusport's status as `upstreamStatus` when Hulusport answered (404: the match is gone; 403 or 429:
+ * Hulusport pushed back). A 503 is the proxy holding calls back (its backoff after a 403/429, its
+ * circuit open, its queue full), with a Retry-After: a RateLimitError, which pauses this client too.
+ * Anything else without a Hulusport status is the proxy failing to reach Hulusport (5xx) or refusing
+ * the request itself (401 wrong token, 400).
+ */
+function fromProxy(res: Response, url: string, body: string, nowMs: number): HttpError {
+  const snippet = body.slice(0, 500);
+  let upstream: number | null = null;
+  let detail: string | undefined;
+  try {
+    const doc: unknown = JSON.parse(body);
+    if (doc && typeof doc === 'object') {
+      if ('upstreamStatus' in doc && typeof doc.upstreamStatus === 'number')
+        upstream = doc.upstreamStatus;
+      if ('error' in doc && typeof doc.error === 'string') detail = doc.error;
+    }
+  } catch {
+    // Not JSON: the proxy's status alone.
+  }
+  const via = upstream === null ? '' : ` (Hulusport ${upstream})`;
+  const message = `HTTP ${res.status} from mr-hulu1${via} for ${url}${detail ? `: ${detail}` : ''}`;
+  if (upstream === 404) return new NotFoundError(404, url, snippet, message);
+  if (upstream === 403) return new ForbiddenError(403, url, snippet, message);
+  if (upstream === 429 || res.status === 503) {
+    return new RateLimitError(url, snippet, parseRetryAfter(res.headers.get('retry-after'), nowMs));
+  }
+  const status = upstream ?? res.status;
+  if (status >= 500) return new ServerError(status, url, snippet, message);
+  return new HttpError(status, url, snippet, message);
 }
 
 function conditionalHeaders(cached: CachedResponse | undefined): Record<string, string> {

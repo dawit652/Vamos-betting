@@ -655,7 +655,7 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: false,
       priceExpiryMinutes: 0,
       factoryMarkets: false,
-      hulu: { url: 'https://api.hulusport.com', matchesPerMinute: 30 },
+      hulu: { url: 'https://api.hulusport.com', matchesPerMinute: 30, proxy: null },
       narobet: { url: null, token: null, intervalMs: 300_000, daysAhead: 7, detailsPerRead: 40 },
     });
     // There is no setting for the number of sources a result needs (MIN_INDEPENDENT_SOURCES).
@@ -681,6 +681,8 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       SCRAPER_FACTORY_MARKETS: 'on',
       SCRAPER_HULU_URL: ' http://127.0.0.1:3100/ ',
       SCRAPER_HULU_MATCHES_PER_MINUTE: '12',
+      SCRAPER_HULU_PROXY_URL: 'http://host.docker.internal:8082/',
+      SCRAPER_HULU_PROXY_TOKEN: ' hulu-t0ken ',
       SCRAPER_NAROBET_URL: 'http://host.docker.internal:8081/',
       SCRAPER_NAROBET_TOKEN: ' t0ken ',
       SCRAPER_NAROBET_INTERVAL_SECONDS: '600',
@@ -703,7 +705,11 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: true,
       priceExpiryMinutes: 90,
       factoryMarkets: true,
-      hulu: { url: 'http://127.0.0.1:3100', matchesPerMinute: 12 },
+      hulu: {
+        url: 'http://127.0.0.1:3100',
+        matchesPerMinute: 12,
+        proxy: { url: 'http://host.docker.internal:8082', token: 'hulu-t0ken' },
+      },
       narobet: {
         url: 'http://host.docker.internal:8081',
         token: 't0ken',
@@ -741,6 +747,7 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
         ['127.0.0.1:3100', 'ftp://hulu', 'https://hulu.test/player', 'http://a b', 'OFF', ''],
       ],
       ['SCRAPER_HULU_MATCHES_PER_MINUTE', ['0', '51', '2.5', 'many']],
+      ['SCRAPER_HULU_PROXY_URL', ['host.docker.internal:8082', 'http://x/api/fetch', 'ftp://x']],
       ['SCRAPER_NAROBET_DAYS_AHEAD', ['0', '31', '2.5', 'week']],
       ['SCRAPER_NAROBET_DETAILS_PER_READ', ['0', '201', '2.5', 'all']],
       ['SCRAPER_ARCHIVE_DIR', ['   ']],

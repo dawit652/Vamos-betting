@@ -342,6 +342,110 @@ describe('HttpClient.getJson', () => {
   });
 });
 
+/** Through the owner's mr-hulu1 proxy (its /api/fetch and its error answers). */
+describe('HttpClient through mr-hulu1', () => {
+  const proxy = { origin: 'http://mrhulu1.test:8082', token: 't0ken' };
+  const proxyError = (
+    status: number,
+    body: Record<string, unknown>,
+    headers: Record<string, string> = {},
+  ) => json(body, status, headers);
+
+  it('asks the proxy for the endpoint, URL-encoded, with its token', async () => {
+    const { http, fetch } = setup([json({ id: 7 })], { proxy });
+    const res = await http.getJson('/player/sport/events/7/', { query: { locale: 'en' } });
+    expect(res.data).toEqual({ id: 7 });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe(
+      'http://mrhulu1.test:8082/api/fetch?endpoint=%2Fplayer%2Fsport%2Fevents%2F7%2F%3Flocale%3Den',
+    );
+    expect((init?.headers as Record<string, string>)['X-Proxy-Token']).toBe('t0ken');
+  });
+
+  it('sends no token when it has none, and goes straight to baseUrl without a proxy', async () => {
+    const { http, fetch } = setup([json({}), json({})], {
+      proxy: { origin: 'http://mrhulu1.test:8082', token: null },
+    });
+    await http.getJson('/a/');
+    expect(
+      (fetch.mock.calls[0]![1]?.headers as Record<string, string>)['X-Proxy-Token'],
+    ).toBeUndefined();
+    const direct = setup([json({})]);
+    await direct.http.getJson('/a/', { query: { locale: 'en' } });
+    expect(direct.fetch.mock.calls[0]![0]).toBe('https://api.test/a/?locale=en');
+  });
+
+  it("reads Hulusport's status through the proxy: 404 gone, 403 refused", async () => {
+    const gone = setup(
+      [
+        proxyError(502, {
+          error: 'upstream returned HTTP 404',
+          upstreamStatus: 404,
+          body: { detail: 'Not found.' },
+        }),
+      ],
+      { proxy },
+    );
+    await expect(gone.http.getJson('/player/sport/events/1/')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    const refused = setup(
+      [
+        proxyError(502, {
+          error: 'upstream answered HTTP 403 (forbidden)',
+          upstreamStatus: 403,
+          blocked: true,
+        }),
+      ],
+      { proxy },
+    );
+    const err = await refused.http.getJson('/x/').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ForbiddenError);
+    expect((err as Error).message).toContain('(Hulusport 403)');
+    expect(refused.fetch).toHaveBeenCalledTimes(1); // never retried
+  });
+
+  it('a proxy holding calls back (503, Retry-After) is a rate limit: waited out when short, thrown when long', async () => {
+    const short = setup(
+      [
+        proxyError(503, { error: 'upstream backing off for 5s' }, { 'retry-after': '5' }),
+        json({ ok: true }),
+      ],
+      { proxy },
+    );
+    await expect(short.http.getJson('/x/')).resolves.toMatchObject({ data: { ok: true } });
+    expect(short.fetch).toHaveBeenCalledTimes(2);
+    const long = setup(
+      [proxyError(503, { error: 'upstream paused for 600s' }, { 'retry-after': '600' })],
+      { proxy },
+    );
+    const err = await long.http.getJson('/x/').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfterMs).toBe(600_000);
+    expect(long.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('the proxy failing to reach Hulusport is a server error (retried); its own refusals are not', async () => {
+    const down = setup(
+      [
+        proxyError(502, {
+          error: 'fetch from hulusport.com via direct failed (net::ERR_TIMED_OUT)',
+        }),
+        proxyError(504, { error: 'timed out after 60s' }),
+        json({ ok: true }),
+      ],
+      { proxy },
+    );
+    await expect(down.http.getJson('/x/')).resolves.toMatchObject({ data: { ok: true } });
+    expect(down.fetch).toHaveBeenCalledTimes(3);
+    const badToken = setup([proxyError(401, { error: 'missing or wrong token' })], { proxy });
+    const err = await badToken.http.getJson('/x/').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect([(err as HttpError).status, err instanceof ServerError]).toEqual([401, false]);
+    expect(badToken.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 /** Real fetch against a local server, to check what actually goes over the wire. No external traffic. */
 describe('HttpClient on the wire', () => {
   let server: Server;

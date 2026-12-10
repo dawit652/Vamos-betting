@@ -20,6 +20,7 @@ import {
   type BoardMatch,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
+import { proxyProblem } from '../lib/board-proxy';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import {
   sweepBoardEvents,
@@ -33,7 +34,8 @@ import { recordHulusportFixtures, type HulusportLinkedMatch } from './hulusport-
 /**
  * Reads Hulusport's board from its public sport API with the vendored mr-hulu client
  * (@vamos/scraper `hulu`; docs/plans/hulusport-feed.md; it replaced the owner's mr-x service on
- * 8 Dec 2026) and stores it per match (scrape_board_odds), linked to the Nahubet event with the same
+ * 8 Dec 2026), through the owner's mr-hulu1 proxy when SCRAPER_HULU_PROXY_URL is set (owner,
+ * 10 Dec 2026), and stores it per match (scrape_board_odds), linked to the Nahubet event with the same
  * two teams and a kickoff within MARKET_ODDS_LINK_WINDOW_MS. Nothing here changes a price: the
  * pricing step uses the stored board only while the back office switch `hulusport_pricing` is on.
  *
@@ -121,6 +123,16 @@ export function describeHuluError(error: unknown): string {
   if (error instanceof hulu.NetworkError) return 'mr-x could not be reached';
   if (error instanceof hulu.ValidationError) return 'mr-x answered something unexpected';
   return 'mr-x could not be read';
+}
+
+/**
+ * Why the board could not be read, for Service health: through mr-hulu1 (SCRAPER_HULU_PROXY_URL) its
+ * own reason while it cannot serve (warming, held back, no session), else the reader's error.
+ */
+export async function huluDownReason(ctx: ScraperContext, error: unknown): Promise<string> {
+  const proxy = ctx.config.scraper.hulu.proxy;
+  const own = proxy === null ? null : await proxyProblem('mr-hulu1', proxy.url, proxy.token);
+  return own ?? describeHuluError(error);
 }
 
 const FOOTBALL = /^(soccer|football)$/i;
@@ -271,7 +283,7 @@ export async function readHulusportBoard(
 
   const now = ctx.clock();
   if (summary.paused !== null || (summary.read === 0 && summary.failed > 0)) {
-    await reportServiceFailure(ctx.db, 'mrx', now, describeHuluError(lastError));
+    await reportServiceFailure(ctx.db, 'mrx', now, await huluDownReason(ctx, lastError));
   } else {
     await reportServiceOk(ctx.db, 'mrx', now);
   }
@@ -396,13 +408,21 @@ export async function hulusportReadWanted(ctx: Pick<ScraperContext, 'db'>): Prom
   return (await getBoardPricing(ctx.db, 'hulusport')).enabled;
 }
 
-/** The reader's client: our user agent, no response cache (every read is minutes apart). */
+/**
+ * The reader's client: our user agent, no response cache (every read is minutes apart). Through
+ * mr-hulu1 when SCRAPER_HULU_PROXY_URL is set: its pacing and browser session come on top, so a request
+ * may take longer (90 s, more than mr-hulu1's own 60 s on the server).
+ */
 export function createHuluClient(
   ctx: ScraperContext,
   overrides: Partial<hulu.HuluClientOptions> = {},
 ): hulu.HuluClient {
+  const { proxy } = ctx.config.scraper.hulu;
   return new hulu.HuluClient({
     baseUrl: ctx.config.scraper.hulu.url ?? hulu.REAL_API_ORIGIN,
+    ...(proxy === null
+      ? {}
+      : { proxy: { origin: proxy.url, token: proxy.token }, timeoutMs: 90_000 }),
     userAgent: scraperUserAgent(ctx.config.scraper),
     responseCacheSize: 0,
     onWarning: (warning) => ctx.logger.warn({ warning }, 'hulusport: an entry was skipped'),
@@ -462,7 +482,7 @@ export function hulusportTask(ctx: ScraperContext): IntervalTask | null {
         if (!(await hulusportReadWanted(ctx))) return;
         await readHulusportBoard(ctx, client, state, { matchBudget });
       } catch (error) {
-        await reportServiceFailure(ctx.db, 'mrx', ctx.clock(), describeHuluError(error));
+        await reportServiceFailure(ctx.db, 'mrx', ctx.clock(), await huluDownReason(ctx, error));
         throw error;
       } finally {
         // Also after a failed read: stale prices must not stay open.

@@ -2,6 +2,60 @@
 
 Written 14 November 2026. Status: **built, switched off.** Nothing changes for players until someone turns the switch on in the back office. mr-x runs on the server since 14 November (`/opt/mr-x`).
 
+## Since 10 December 2026: through mr-hulu1, in place of mr-x
+
+Owner, 10 Dec 2026: "remove mr-x and integrate mr-hulu1 in place of it to nahubet.com". The reader
+below is unchanged; with `SCRAPER_HULU_PROXY_URL` set, every request it makes goes through the
+owner's **mr-hulu1** proxy (`dawit652/mr-hulu1`: a warmed browser session with its own pacing,
+403/429 backoff and circuit breaker, and its own list of every finished result,
+`GET /api/results`) instead of straight to Hulusport's API:
+
+- `packages/scraper/src/hulu/http.ts`: the `proxy` option asks
+  `<SCRAPER_HULU_PROXY_URL>/api/fetch?endpoint=<path and query, URL-encoded>` with
+  `X-Proxy-Token: <SCRAPER_HULU_PROXY_TOKEN>`, and reads mr-hulu1's error answers back as Hulusport's
+  own would be (`fromProxy`): Hulusport's 404 a NotFoundError (the match is gone), its 403 a
+  ForbiddenError (the circuit breaker pauses), mr-hulu1 holding calls back (503 with Retry-After) a
+  RateLimitError (this client pauses too), mr-hulu1 failing to reach Hulusport a ServerError (retried).
+- Requests may take up to 90 s (mr-hulu1's own limit on the server is 60 s).
+- Service health (`mrx`, unchanged) shows mr-hulu1's own reason when it cannot serve (warming, held
+  back, no session): `apps/scraper/src/lib/board-proxy.ts`, shared with mr-z1.
+- mr-x is no longer used; stop it on the server (below). Staff still see the board named "mr-x".
+
+**Deploy (by the owner; never by a session).** mr-hulu1 needs Chrome, so it runs on the host as the
+systemd service `mr-hulu1` (user `mrhulu1`, `/opt/mr-hulu1`), on Docker's bridge address only
+(docker0, port 8082), with a token; ufw lets only Nahubet's network reach it. Its repository is
+private and the server's GitHub key reads only Nahubet's, so the code is copied from the PC. Four
+lines from the owner's PC (PowerShell), one after the other:
+
+1. Copy mr-hulu1 to the server (its branch with the finished-results list):
+
+   ```powershell
+   git -C "C:\Users\dawit\Desktop\claude projects\mr-hulu1" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz -o "$env:TEMP\mr-hulu1.tar.gz" claude/finished-results; scp "$env:TEMP\mr-hulu1.tar.gz" root@13.140.208.4:/root/mr-hulu1.tar.gz
+   ```
+
+2. Install it and point Nahubet at it (`infra/scripts/install-mr-hulu1.sh`; writes
+   `SCRAPER_HULU_PROXY_URL` and `SCRAPER_HULU_PROXY_TOKEN` into the env file after a dated copy):
+
+   ```powershell
+   ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin +refs/heads/claude/mr-hulu1-in-place-of-mr-x:refs/remotes/origin/claude/mr-hulu1-in-place-of-mr-x && bash <(git show origin/claude/mr-hulu1-in-place-of-mr-x:infra/scripts/install-mr-hulu1.sh) /opt/nahubet-new/infra/.env.prod vamos"
+   ```
+
+3. Deploy Nahubet:
+
+   ```powershell
+   ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin claude/mr-hulu1-in-place-of-mr-x && (nohup bash -c 'ALLOW_DROPPED_SETTINGS=1 bash <(git show origin/claude/mr-hulu1-in-place-of-mr-x:infra/scripts/deploy-full.sh) claude/mr-hulu1-in-place-of-mr-x /opt/nahubet-new/infra/.env.prod vamos' > /root/deploy.log 2>&1 &) ; sleep 3 ; tail -f /root/deploy.log"
+   ```
+
+4. Once the deploy has finished well, stop mr-x (its containers go, its data stays in `/opt/mr-x`):
+
+   ```powershell
+   ssh root@13.140.208.4 "cd /opt/mr-x && docker compose down"
+   ```
+
+Then Back office → Service health → mr-x: OK (or mr-hulu1's own reason). mr-hulu1's log:
+`journalctl -u mr-hulu1 -n 50`. The way back: put the dated copy of the env file back and deploy
+`claude/mr-z1-in-place-of-mr-z` again (mr-x: `cd /opt/mr-x && docker compose up -d`).
+
 ## Since 8 December 2026: Hulusport's API, read with mr-hulu
 
 Owner, 8 Dec 2026: "remove mr-x api and integrate mr-hulu in place of it", "compatible with the
