@@ -8,6 +8,7 @@ import type {
   FeedReviewKind,
   HulusportPricingResponse,
   NarobetPricingResponse,
+  PissbettPricingResponse,
   ApiFootballPricingResponse,
   SetSourceEnabledResponse,
   SourceHealthView,
@@ -428,6 +429,85 @@ function ApiFootballPanel() {
 }
 
 /**
+ * pissbett1 prices through mr-p (docs/plans/mr-p-board.md): the on/off switch and what its board
+ * delivers. On, a match we already price takes pissbett1's fresh prices (with our margin) for the
+ * markets it already has, unless fresh mr-x or mr-z prices come first; off, or when the prices go
+ * stale, our own prices come back.
+ */
+function PissbettPanel() {
+  const { can } = useSession();
+  const view = useFetch<PissbettPricingResponse>('/admin/feed/pissbett');
+  const data = view.data;
+  const toggle = async () => {
+    if (data === null) return;
+    await api<PissbettPricingResponse>('/admin/feed/pissbett', {
+      method: 'PUT',
+      body: { enabled: !data.enabled },
+    });
+    view.reload();
+  };
+  // Turning on needs settings access; turning off (back to our prices) trading access is enough.
+  const allowed = data !== null && (data.enabled ? can('trading.status') : can('settings.edit'));
+  return (
+    <>
+      <h2>mr-p prices</h2>
+      <Loading loading={view.loading && data === null} error={view.error} />
+      {data !== null && (
+        <section className="panel" aria-label="mr-p prices" style={{ marginBottom: 12 }}>
+          <p>
+            <Badge
+              value={data.enabled ? 'On: mr-p prices' : 'Off: our own prices'}
+              tone={data.enabled ? 'warn' : 'good'}
+            />{' '}
+            {allowed ? (
+              <ActionButton
+                label={data.enabled ? 'Switch to our prices' : 'Use mr-p prices'}
+                onAction={toggle}
+              />
+            ) : (
+              <span className="muted small">no access</span>
+            )}
+          </p>
+          <p className="muted small">
+            {data.updatedAt === null
+              ? 'Never switched.'
+              : `Last switched ${formatDateTime(data.updatedAt)} by ${data.updatedBy ?? ''}.`}{' '}
+            Only matches we already list, and only the markets we price; fresh mr-x and mr-z prices
+            come first. mr-p prices are used up to{' '}
+            {data.freshness
+              .map((step) =>
+                step.withinMinutes === null
+                  ? `${minutesText(step.maxAgeMinutes)} old for later kickoffs`
+                  : `${minutesText(step.maxAgeMinutes)} old for kickoffs within ${minutesText(step.withinMinutes)}`,
+              )
+              .join(', ')}
+            .
+          </p>
+          <p>
+            Board last read: {ageText(data.board.lastReadAt)}. Newest mr-p price:{' '}
+            {ageText(data.board.newestPricesAt)}. Upcoming matches: {data.board.upcoming}, linked to
+            our matches: {data.board.linked}, with fresh prices: {data.board.fresh}.
+          </p>
+          {data.board.unlinked.length > 0 && (
+            <details>
+              <summary>{data.board.unlinked.length} mr-p matches not linked to ours</summary>
+              <ul className="small">
+                {data.board.unlinked.map((u) => (
+                  <li key={`${u.home}|${u.away}|${u.kickoff}`}>
+                    {u.competition}: {u.home} - {u.away}, {formatDateTime(u.kickoff)}
+                    {u.teamsResolved ? '' : ' (a team name is unknown: add an alias)'}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+/**
  * Narobet prices through mr-z (docs/plans/narobet-feed.md): the on/off switch and what mr-z's board
  * delivers. On, a match we already price takes Narobet's fresh prices (with our margin) for the
  * markets it already has, unless fresh mr-x prices come first; off, or when the prices go stale,
@@ -643,6 +723,7 @@ export default function FeedOverviewPage() {
       </PageHeader>
       <HulusportPanel />
       <NarobetPanel />
+      <PissbettPanel />
       <ApiFootballPanel />
       <Loading loading={health.loading && data === null} error={health.error} />
       {data !== null && (

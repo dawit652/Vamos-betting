@@ -44,6 +44,7 @@ const PHONE_RE = /(?<![\d.])(?:\+?251[\s-]?|0)?9(?:[\s-]?\d){8}(?![\d.])/g;
 const BOARD_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
   [/hulusport/gi, 'mr-x'],
   [/narobet/gi, 'mr-z'],
+  [/pissbett1?/gi, 'mr-p'],
 ];
 
 /**

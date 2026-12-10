@@ -22,6 +22,7 @@ import {
   isRepriceItem,
   MapBatchRequest,
   NarobetPricingResponse,
+  PissbettPricingResponse,
   ApiFootballPricingResponse,
   OpenBatchRequest,
   type OpenBatchResult,
@@ -49,6 +50,7 @@ import {
   SetHulusportPricingRequest,
   SetNarobetEventsRequest,
   SetNarobetPricingRequest,
+  SetPissbettPricingRequest,
   SetApiFootballPricingRequest,
   SetSourceEnabledRequest,
   SetSourceEnabledResponse,
@@ -152,6 +154,8 @@ import {
   NAROBET_FRESHNESS_STEPS,
   NAROBET_PRICES_MAX_AGE_FAR_MS,
   nameTokens,
+  PISSBETT_FRESHNESS_STEPS,
+  PISSBETT_PRICES_MAX_AGE_FAR_MS,
   normalizeName,
   ratingsKey,
   REPRICE_SUBJECT_SUFFIX,
@@ -783,6 +787,79 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
       return inTx(deps, async (tx) => {
         await setApiFootballPricing(tx, input.enabled, actor);
         return apiFootballView(tx, deps.clock());
+      });
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // pissbett1 prices through mr-p (docs/plans/mr-p-board.md): the switch, and what its board delivers.
+
+  const pissbettView = async (exec: DbExecutor, now: Date) => {
+    const [pricing, board] = await Promise.all([
+      getBoardPricing(exec, 'pissbett'),
+      boardOddsSummary(exec, {
+        now,
+        maxAgeMs: PISSBETT_PRICES_MAX_AGE_FAR_MS,
+        steps: PISSBETT_FRESHNESS_STEPS,
+        limit: 50,
+        board: 'pissbett',
+      }),
+    ]);
+    return wire(PissbettPricingResponse, {
+      enabled: pricing.enabled,
+      updatedAt: pricing.updatedAt?.toISOString() ?? null,
+      updatedBy: pricing.updatedBy,
+      freshness: [
+        ...PISSBETT_FRESHNESS_STEPS.map((step) => ({
+          withinMinutes: Math.round(step.aheadMs / 60_000),
+          maxAgeMinutes: Math.round(step.maxAgeMs / 60_000),
+        })),
+        { withinMinutes: null, maxAgeMinutes: Math.round(PISSBETT_PRICES_MAX_AGE_FAR_MS / 60_000) },
+      ],
+      board: {
+        upcoming: board.upcoming,
+        linked: board.linked,
+        fresh: board.fresh,
+        lastReadAt: board.lastReadAt?.toISOString() ?? null,
+        newestPricesAt: board.newestPricesAt?.toISOString() ?? null,
+        unlinked: board.unlinked.map((row) => ({
+          competition: row.competitionRaw,
+          home: row.homeRaw,
+          away: row.awayRaw,
+          kickoff: row.kickoff.toISOString(),
+          teamsResolved: row.teamsResolved,
+        })),
+      },
+    });
+  };
+
+  app.get('/admin/feed/pissbett', { config: { staff: 'trading.view' } }, async () =>
+    pissbettView(deps.db, deps.clock()),
+  );
+
+  /** Turns pissbett1 prices on or off, with the same permissions as the other boards' switches. */
+  app.put(
+    '/admin/feed/pissbett',
+    { config: { staff: 'settings.edit', staffOr: 'trading.status' } },
+    async (request) => {
+      const staff = requireStaff(request);
+      let input: SetPissbettPricingRequest;
+      if (hasPermission(staff.role, 'settings.edit')) {
+        input = parseInput(SetPissbettPricingRequest, request.body);
+      } else {
+        // Without settings access only a valid request that turns the prices off is allowed.
+        const parsed = SetPissbettPricingRequest.safeParse(request.body);
+        if (!parsed.success || parsed.data.enabled) {
+          throw forbidden('forbidden', 'Your role does not allow this.', {
+            permission: 'settings.edit',
+          });
+        }
+        input = parsed.data;
+      }
+      const actor = staffActor(request);
+      return inTx(deps, async (tx) => {
+        await setBoardPricing(tx, 'pissbett', input.enabled, actor);
+        return pissbettView(tx, deps.clock());
       });
     },
   );

@@ -1,6 +1,9 @@
 # mr-p (pissbett1) in place of mr-x (Hulusport)
 
-Written 10 December 2026. Status: **planned, phase 1 next.** Build on the server's branch
+Written 10 December 2026. Status: **phase 1 built** (reader, prices for our matches, Feed panel
+"mr-p prices", Service health `mrp`, migration 0093, install-mr-p.sh; tests green); its three
+lines in `infra/docker-compose.prod.yml` and `infra/env.prod.example` wait for the owner's OK (the
+auto-mode check stops them), then push and deploy (below). Build on the server's branch
 (`claude/mr-hulu1-in-place-of-mr-x`, `81a2281b`; this work: branch `claude/mr-p-board`). Before every
 push: `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`.
 
@@ -98,3 +101,26 @@ mr-hulu1`).
 2. **mr-p-only matches and the results check**.
 3. **Hulusport removed** (code, settings, docs; migration for the CHECK and settings).
 4. Optional, mr-p itself: more than the home page's top events; fresher prices.
+
+## Deploy phase 1 (by the owner; never by a session)
+
+mr-p's repository is public, so the server clones it. Three lines from the owner's PC (PowerShell):
+
+1. Install mr-p and point Nahubet at it (`infra/scripts/install-mr-p.sh`: Node.js 22 and Chrome when
+   missing, `/opt/mr-p`, `proxy.env` with a token made once, the ufw rule, the service on
+   docker0:8083, then `SCRAPER_PISSBETT_URL` and `SCRAPER_PISSBETT_TOKEN` in the env file after a
+   dated copy):
+
+   ```powershell
+   ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin +refs/heads/claude/mr-p-board:refs/remotes/origin/claude/mr-p-board && bash <(git show origin/claude/mr-p-board:infra/scripts/install-mr-p.sh) /opt/nahubet-new/infra/.env.prod vamos"
+   ```
+
+2. Deploy Nahubet (migration 0093):
+
+   ```powershell
+   ssh -t root@13.140.208.4 "cd /opt/nahubet && git fetch origin claude/mr-p-board && (nohup bash -c 'ALLOW_DROPPED_SETTINGS=1 bash <(git show origin/claude/mr-p-board:infra/scripts/deploy-full.sh) claude/mr-p-board /opt/nahubet-new/infra/.env.prod vamos' > /root/deploy.log 2>&1 &) ; sleep 3 ; tail -f /root/deploy.log"
+   ```
+
+3. Back office → Feed → "mr-p prices": check that the board is read and how many matches link;
+   turn it on when the counts look right. Service health → mr-p shows mr-p's own reason when it
+   cannot serve.

@@ -6,7 +6,6 @@ import {
   parseMrpPage,
   pissbettMarkets,
   pissbettMatches,
-  type MrpPage,
 } from './pissbett';
 
 /**
