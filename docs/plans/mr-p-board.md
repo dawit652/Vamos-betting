@@ -1,9 +1,8 @@
 # mr-p (pissbett1) in place of mr-x (Hulusport)
 
 Written 10 December 2026. Status: **phase 1 built** (reader, prices for our matches, Feed panel
-"mr-p prices", Service health `mrp`, migration 0093, install-mr-p.sh; tests green); its three
-lines in `infra/docker-compose.prod.yml` and `infra/env.prod.example` wait for the owner's OK (the
-auto-mode check stops them), then push and deploy (below). Build on the server's branch
+"mr-p prices", Service health `mrp`, migration 0093, install-mr-p.sh, the compose lines approved
+by the owner; tests green), pushed; deployed by the owner (below). Build on the server's branch
 (`claude/mr-hulu1-in-place-of-mr-x`, `81a2281b`; this work: branch `claude/mr-p-board`). Before every
 push: `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`.
 

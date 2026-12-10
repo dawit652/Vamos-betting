@@ -146,6 +146,10 @@ x-app-env: &app-env
   SCRAPER_NAROBET_INTERVAL_SECONDS: '${SCRAPER_NAROBET_INTERVAL_SECONDS:-300}'
   SCRAPER_NAROBET_DAYS_AHEAD: '${SCRAPER_NAROBET_DAYS_AHEAD:-7}'
   SCRAPER_NAROBET_DETAILS_PER_READ: '${SCRAPER_NAROBET_DETAILS_PER_READ:-40}'
+  # mr-p, the pissbett1 proxy on the host (docs/plans/mr-p-board.md): http://host.docker.internal:8083
+  # on the server; empty: not read. Its token goes to the scraper service only.
+  SCRAPER_PISSBETT_URL: '${SCRAPER_PISSBETT_URL:-}'
+  SCRAPER_PISSBETT_INTERVAL_SECONDS: '${SCRAPER_PISSBETT_INTERVAL_SECONDS:-120}'
   # Team logos from API-Football (docs/plans/team-logos.md): on with SCRAPER_SECRET_API_FOOTBALL.
   SCRAPER_TEAM_LOGOS: '${SCRAPER_TEAM_LOGOS:-on}'
 
@@ -355,6 +359,8 @@ services:
       SCRAPER_NAROBET_TOKEN: '${SCRAPER_NAROBET_TOKEN:-}'
       # mr-hulu1's PROXY_TOKEN (docs/plans/hulusport-feed.md); empty: none sent.
       SCRAPER_HULU_PROXY_TOKEN: '${SCRAPER_HULU_PROXY_TOKEN:-}'
+      # mr-p's PROXY_TOKEN (docs/plans/mr-p-board.md); empty: none sent.
+      SCRAPER_PISSBETT_TOKEN: '${SCRAPER_PISSBETT_TOKEN:-}'
     volumes:
       - scraper_archive:/var/lib/vamos/scraper
     # /health and /ready are not published (nothing outside the stack needs them): scripts/smoke.sh
