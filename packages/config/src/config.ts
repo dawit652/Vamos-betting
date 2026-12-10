@@ -424,6 +424,22 @@ const envSchema = z.object({
    * default 40). mr-z1 spaces its calls to Narobet (0.8 s apart by default).
    */
   SCRAPER_NAROBET_DETAILS_PER_READ: z.coerce.number().int().min(1).max(200).default(40),
+  /**
+   * The owner's mr-p proxy, which records pissbett1's board (docs/plans/mr-p-board.md), e.g.
+   * `http://host.docker.internal:8083` on the server. Unset (the default): not read. Whether its
+   * prices are used is the back office switch `pissbett_pricing`, not this setting.
+   */
+  SCRAPER_PISSBETT_URL: secret.refine(
+    (value) => value === undefined || /^https?:\/\/[^/\s?#]+\/?$/.test(value),
+    {
+      message:
+        'SCRAPER_PISSBETT_URL must be an http(s) origin such as http://host.docker.internal:8083',
+    },
+  ),
+  /** mr-p's PROXY_TOKEN, sent as X-Proxy-Token; unset: none sent. */
+  SCRAPER_PISSBETT_TOKEN: secret,
+  /** Seconds between two reads of mr-p (60 to 3600, default 120: its snapshot renews every 10 min). */
+  SCRAPER_PISSBETT_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(3600).default(120),
 
   PAYMENT_PROVIDERS: csv.default(['mock']),
   /**
@@ -677,6 +693,8 @@ export interface ScraperConfig {
     daysAhead: number;
     detailsPerRead: number;
   };
+  /** pissbett1's board through the mr-p proxy (SCRAPER_PISSBETT_*); `url` null: not read. */
+  pissbett: { url: string | null; token: string | null; intervalMs: number };
 }
 
 /** The User-Agent header sent to sources: `NahubetBot/1.0 (+ops@example.com)` when a contact is set. */
@@ -1072,6 +1090,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         intervalMs: e.SCRAPER_NAROBET_INTERVAL_SECONDS * 1000,
         daysAhead: e.SCRAPER_NAROBET_DAYS_AHEAD,
         detailsPerRead: e.SCRAPER_NAROBET_DETAILS_PER_READ,
+      },
+      pissbett: {
+        url:
+          e.SCRAPER_PISSBETT_URL === undefined ? null : e.SCRAPER_PISSBETT_URL.replace(/\/$/, ''),
+        token: e.SCRAPER_PISSBETT_TOKEN ?? null,
+        intervalMs: e.SCRAPER_PISSBETT_INTERVAL_SECONDS * 1000,
       },
     },
     providers: { payments: e.PAYMENT_PROVIDERS, kyc: e.KYC_PROVIDER, sms: e.SMS_PROVIDER },

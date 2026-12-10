@@ -82,6 +82,17 @@ export {
 } from './narobet';
 export type { NarobetDetail, NarobetList, NarobetListFixture, NarobetMatch } from './narobet';
 export {
+  foldMrpPage,
+  mrpMessagesPath,
+  newMrpState,
+  parseMrpPage,
+  PISSBETT_BOARD,
+  PISSBETT_FOOTBALL,
+  pissbettMarkets,
+  pissbettMatches,
+} from './pissbett';
+export type { MrpPage, MrpState } from './pissbett';
+export {
   API_FOOTBALL_FINISHED,
   API_FOOTBALL_HOST,
   API_FOOTBALL_KEY_HEADER,

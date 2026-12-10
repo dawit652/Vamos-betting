@@ -657,6 +657,7 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       factoryMarkets: false,
       hulu: { url: 'https://api.hulusport.com', matchesPerMinute: 30, proxy: null },
       narobet: { url: null, token: null, intervalMs: 300_000, daysAhead: 7, detailsPerRead: 40 },
+      pissbett: { url: null, token: null, intervalMs: 120_000 },
     });
     // There is no setting for the number of sources a result needs (MIN_INDEPENDENT_SOURCES).
     expect(Object.keys(loadConfig({}).scraper)).not.toContain('minSources');
@@ -688,6 +689,9 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       SCRAPER_NAROBET_INTERVAL_SECONDS: '600',
       SCRAPER_NAROBET_DAYS_AHEAD: '3',
       SCRAPER_NAROBET_DETAILS_PER_READ: '20',
+      SCRAPER_PISSBETT_URL: 'http://host.docker.internal:8083/',
+      SCRAPER_PISSBETT_TOKEN: ' mrp-t0ken ',
+      SCRAPER_PISSBETT_INTERVAL_SECONDS: '300',
     });
     expect(config.scraper).toEqual({
       archiveDir: '/data/scraper',
@@ -716,6 +720,11 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
         intervalMs: 600_000,
         daysAhead: 3,
         detailsPerRead: 20,
+      },
+      pissbett: {
+        url: 'http://host.docker.internal:8083',
+        token: 'mrp-t0ken',
+        intervalMs: 300_000,
       },
     });
     // `off` does not run the Hulusport reader at all.
@@ -750,6 +759,8 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       ['SCRAPER_HULU_PROXY_URL', ['host.docker.internal:8082', 'http://x/api/fetch', 'ftp://x']],
       ['SCRAPER_NAROBET_DAYS_AHEAD', ['0', '31', '2.5', 'week']],
       ['SCRAPER_NAROBET_DETAILS_PER_READ', ['0', '201', '2.5', 'all']],
+      ['SCRAPER_PISSBETT_URL', ['host.docker.internal:8083', 'http://x/api/ws', 'ftp://x']],
+      ['SCRAPER_PISSBETT_INTERVAL_SECONDS', ['59', '3601', '2.5', 'often']],
       ['SCRAPER_ARCHIVE_DIR', ['   ']],
       ['SCRAPER_USER_AGENT', ['   ', 'Bot\r\nX-Evil: 1', 'Bøt/1.0']],
       [

@@ -1,0 +1,100 @@
+# mr-p (pissbett1) in place of mr-x (Hulusport)
+
+Written 10 December 2026. Status: **planned, phase 1 next.** Build on the server's branch
+(`claude/mr-hulu1-in-place-of-mr-x`, `81a2281b`; this work: branch `claude/mr-p-board`). Before every
+push: `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`.
+
+## The owner's decisions (10 Dec 2026)
+
+"integrate mr-p in place of mr-x and remove mr-x". Asked and answered the same day:
+
+1. **A new board** for mr-p, with its own switch and panel (not Hulusport's slot relabelled).
+2. Take from it **all three**: prices for our matches, its own matches (like Narobet-only matches),
+   and its results as a check.
+3. **Delete Hulusport** from Nahubet (the mr-x board, its reader, switch and panel).
+
+Why: Hulusport answers "Ethiopia only" (HTTP 403, its own page through Cloudflare) to the server;
+mr-hulu1 cannot read it from there (docs/plans/hulusport-feed.md). pissbett1 answers the server
+(checked 10 Dec: the site and its results API, HTTP 200).
+
+## What mr-p gives (measured 10 Dec 2026)
+
+mr-p (`dawit652/mr-p`, the same proxy software as mr-z1 and mr-hulu1) keeps a warmed browser session
+on `https://pissbett1.com/en/home` and serves:
+
+- **`GET /api/ws/messages?since=<next>&session=<id>`**: what the page's WebSocket
+  (`wss://sp.pissbett1.com/uws-player`) received, oldest first, up to 1000 messages (`next`, `more`,
+  `gap`, `reset`, `sessionId`). In order:
+  - the **menu** `{ menu, sports, countries, leagues, wsUuid }` (29 sports, 100 countries, 524 leagues:
+    `id`, `name`; a league has `country.id`, `sport.id`; football is sport **50**);
+  - the **top events** `{ action: "subscribeToTopEvents", events, teams, total, hasMore,
+serverSentAt, ... }`: 48 of 68 top football matches (the site lists 1,089 prematch football
+    matches: only the home page's top events come through). An event: `id`, `startDate` (Unix s),
+    `isLive`, `blocked`, `sport.id`, `country.id`, `league.id`, `team1.id`, `team2.id`, `markets`;
+    team names in `teams` (`id`, `name`) of the same message;
+  - **markets** per event (10 Dec: across 48 events): `1x2` 48, `DC` 48, `BTS` 48, `OU` 621 (lines),
+    `AH` 469 (lines). A market: `code`, `handicap`, `param`, `blocked`, `prices: [{ code, rate,
+blocked }]` (1x2 codes `1`, `X`, `2`);
+  - then `{ action: "update", menu, leagues, teams, events, countries }` (menu counts, names, event
+    flags: **no prices**), `{ events: [{ id, ..., meta }] }` (counts only) and `{ action: "ping" }`.
+    So prices are a **snapshot**, renewed when mr-p's session page loads again (`SESSION_MAX_AGE_MIN`,
+    60 by default: phase 1 sets 10 on the server).
+- **`GET /api/fetch?endpoint=/api/sportsbook/finished-events?sportId=50&from=&to=&limit=50&offset=`**
+  (URL-encoded): finished matches `{ events, count }`, each with `team1`/`team2`/`league`/`country`
+  (`{ id, name }`), `unix` (kickoff), `data.score.FT` / `HT` (`[home, away]`), `data.finalize`,
+  `data.ongoing`. mr-p's cache rule `CACHE_SPORTS_PREFIX=/api/sportsbook/finished-events`.
+
+## Production facts (read on the server, 10 Dec 2026)
+
+- Hulusport: events 811 finished, 358 cancelled, **none open**; **no bets** on any Hulusport match;
+  no Hulusport rows left in `scrape_board_odds`. So deleting Hulusport strands nothing.
+- Settings: `hulusport_pricing` **on** (its reads fail since the block: Service health mr-x
+  failing), `narobet_pricing` on, `narobet_events` on (30 days), `apifootball_pricing` on,
+  `board_risk_limits` ETB 2,000,000 per match.
+
+## Design
+
+Board **`pissbett`**, shown to staff as **"mr-p"** (the board's name never shows; agent `sanitize`
+names the boards mr-p and mr-z). Service status key **`mrp`**. Switches **`pissbett_pricing`** and
+**`pissbett_events`** (off by default, like Narobet's). Settings `SCRAPER_PISSBETT_URL` (mr-p's
+origin, e.g. `http://host.docker.internal:8083`) and `SCRAPER_PISSBETT_TOKEN` (scraper service only).
+
+- **Reader** (`apps/scraper/src/tasks/pissbett.ts`, every 2 min): reads new messages since its cursor
+  (a `reset`/`gap` or a new session: starts again from that session's messages), keeps the menu, the
+  teams and the latest top-events snapshot; `pricesAt` = the snapshot's `serverSentAt`. Maps markets
+  (`adapters/pissbett.ts`, pure, tests on scrubbed real messages): `1x2` → `1x2`, `DC` → `dc`, `BTS` →
+  `btts`, `OU` lines → `ou`, `AH` lines → `ah`; complete books only, blocked prices left out. Links to
+  our events by team names (resolveNames, rule N2) and kickoff, stores `scrape_board_odds` board
+  `pissbett`.
+- **Prices for our matches**: `boardRule` (event-pricing.ts) takes `pissbett` where it took
+  `hulusport`, our margin instead of theirs, only while `pissbett_pricing` is on and the snapshot is
+  fresh (steps sized to the 10-minute snapshot).
+- **Its own matches** (`pissbett_events`): pissbett1 matches in leagues we do not list become events
+  of their own (feed provider `pissbett`), never in our league or with our team, never friendlies,
+  capped by `board_risk_limits`, suspended when stale (board-events.ts, as Narobet's and
+  Hulusport's were).
+- **Results as a check**: for pissbett-only matches, API-Football by names and kickoff decides (as for
+  Hulusport-only matches); pissbett1's finished-events confirm the 90-minute score (5 minutes instead
+  of 10) or hold it for a person (another score; cancelled); never settles alone (R14 with pissbett1
+  in Hulusport's place: decideHulusportResult generalised).
+- **Removing Hulusport**: the vendored client `packages/scraper/src/hulu`, `adapters/hulusport*.ts`,
+  `apps/scraper/src/tasks/hulusport*.ts` (reader, results R14, fixtures R15), the board name in
+  `BoardName` and its switch, the Feed panel "mr-x prices" and its routes, service key `mrx`, the
+  `SCRAPER_HULU_*` settings and compose lines, docs. Kept: the core market kinds and their settlement
+  (finished matches use them; the factory too), historical events (`feed_provider` `hulusport`).
+  Migration **0093**: `scrape_board_odds_board` CHECK `('narobet', 'pissbett')`; settings
+  `hulusport_pricing` deleted, `pissbett_pricing` and `pissbett_events` added (off).
+- **Server**: mr-p as the systemd service `mr-p` on docker0:**8083** with a token
+  (`infra/scripts/install-mr-p.sh`, like install-mr-hulu1.sh; its repository: check access first),
+  `TARGET_API_BASE=https://api.pissbett1.com`, the finished-events cache rule,
+  `SESSION_MAX_AGE_MIN=10`. Then stop mr-x (`/opt/mr-x`) and mr-hulu1 (`systemctl disable --now
+mr-hulu1`).
+
+## Phases (each: tests, typecheck, lint, format; pushed; deployed by the owner)
+
+1. **mr-p board, prices for our matches**: adapter + reader + migration 0093 (board CHECK, settings) +
+   switch + pricing + Feed panel "mr-p prices" + service health `mrp` + settings + compose +
+   install-mr-p.sh. Hulusport untouched (the owner can turn its switch off meanwhile).
+2. **mr-p-only matches and the results check**.
+3. **Hulusport removed** (code, settings, docs; migration for the CHECK and settings).
+4. Optional, mr-p itself: more than the home page's top events; fresher prices.

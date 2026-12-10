@@ -39,6 +39,7 @@ const BOARD_SORT_ORDER = 1000;
 const COMPETITION_SLUG_PREFIX: Readonly<Record<BoardName, string>> = {
   hulusport: 'hl',
   narobet: 'nb',
+  pissbett: 'pb',
 };
 
 /** ASCII slug: accents dropped, anything else not a letter or digit becomes one dash. */

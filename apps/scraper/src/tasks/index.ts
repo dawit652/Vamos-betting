@@ -6,6 +6,7 @@ import { marketFamilyTask } from './market-families';
 import { boardResultsTask, stuckBoardEventsTask } from './board-results';
 import { hulusportTask } from './hulusport';
 import { narobetTask } from './narobet';
+import { pissbettTask } from './pissbett';
 import { promoteTask } from './promote';
 import { pruneTask } from './prune';
 import { schedulerTask } from './scheduler';
@@ -16,13 +17,16 @@ import { weeklyReportTask } from './weekly-report';
 /**
  * The scraper's tasks, in start order (they stop in reverse). The Hulusport board unless
  * SCRAPER_HULU_URL is `off` (it reads nothing while `hulusport_pricing` is off); the Narobet board
- * (mr-z1) only when SCRAPER_NAROBET_URL is set. With either board: the board matches' API-Football results (with a key as well) and the
+ * (mr-z1) only when SCRAPER_NAROBET_URL is set; the pissbett1 board (mr-p) only when
+ * SCRAPER_PISSBETT_URL is set (it reads nothing while `pissbett_pricing` is off). With the Hulusport
+ * or the Narobet board: the board matches' API-Football results (with a key as well) and the
  * cancelling of stuck board matches nobody bet on (O-F1). With the API-Football key: team logos
  * and the subscription's payment reminder.
  */
 export function createTasks(ctx: ScraperContext): ScraperTask[] {
   const hulusport = hulusportTask(ctx);
   const narobet = narobetTask(ctx);
+  const pissbett = pissbettTask(ctx);
   const boards = hulusport !== null || narobet !== null;
   const results = boards ? boardResultsTask(ctx) : null;
   const stuck = boards ? stuckBoardEventsTask(ctx) : null;
@@ -38,6 +42,7 @@ export function createTasks(ctx: ScraperContext): ScraperTask[] {
     aliasCheckTask(ctx),
     ...(hulusport === null ? [] : [hulusport]),
     ...(narobet === null ? [] : [narobet]),
+    ...(pissbett === null ? [] : [pissbett]),
     ...(results === null ? [] : [results]),
     ...(stuck === null ? [] : [stuck]),
     ...(logos === null ? [] : [logos]),
@@ -68,6 +73,7 @@ export {
 } from './hulusport';
 export { createHulusportResultsReader } from './hulusport-results';
 export { readNarobetBoard } from './narobet';
+export { newPissbettReaderState, readPissbettBoard } from './pissbett';
 export {
   cancelStuckBoardEvents,
   runBoardResults,

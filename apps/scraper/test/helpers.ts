@@ -90,6 +90,8 @@ export interface HarnessOptions {
   huluUrl?: string;
   /** SCRAPER_NAROBET_URL (mr-z, docs/plans/narobet-feed.md); default unset. */
   narobetUrl?: string;
+  /** SCRAPER_PISSBETT_URL (mr-p, docs/plans/mr-p-board.md); default unset. */
+  pissbettUrl?: string;
 }
 
 // --- documents -----------------------------------------------------------------
@@ -202,6 +204,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       : { OWNER_ALERT_PHONES: options.ownerAlertPhones }),
     SCRAPER_HULU_URL: options.huluUrl ?? 'off',
     ...(options.narobetUrl === undefined ? {} : { SCRAPER_NAROBET_URL: options.narobetUrl }),
+    ...(options.pissbettUrl === undefined ? {} : { SCRAPER_PISSBETT_URL: options.pissbettUrl }),
   });
 
   let clock = new Date(T0);

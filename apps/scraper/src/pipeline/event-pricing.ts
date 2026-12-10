@@ -52,6 +52,7 @@ import {
   MARKET_ODDS_MAX_AGE_MS,
   marketBacksOpening,
   narobetPricesMaxAgeMs,
+  pissbettPricesMaxAgeMs,
   ratingsKey,
   withoutHalfTimeMarkets,
 } from '@vamos/scraper';
@@ -215,7 +216,9 @@ export async function priceEvent(exec: DbExecutor, input: EventPriceInput): Prom
  * - Hulusport (owner's decision of 14 Nov 2026, docs/plans/hulusport-feed.md; switch
  *   `hulusport_pricing`), fresh within BOARD_PRICES_MAX_AGE_MS;
  * - Narobet through mr-z (owner, 21 Nov 2026, docs/plans/narobet-feed.md; switch `narobet_pricing`),
- *   fresh within narobetPricesMaxAgeMs of the event's kickoff.
+ *   fresh within narobetPricesMaxAgeMs of the event's kickoff;
+ * - pissbett1 through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md; switch
+ *   `pissbett_pricing`), fresh within pissbettPricesMaxAgeMs of the event's kickoff.
  *
  * The first board that quotes the event's 1X2 wins: every market of our prices that it also quotes
  * as a complete book takes its prices with its margin replaced by ours (priceBoardMarkets). Only
@@ -236,12 +239,15 @@ async function boardRule(
 ): Promise<EventPrice> {
   const eventId = input.eventId;
   if (eventId === null) return price;
-  for (const name of ['hulusport', 'narobet'] as const) {
+  for (const name of ['hulusport', 'narobet', 'pissbett'] as const) {
     if (!(await getBoardPricing(exec, name)).enabled) continue;
+    const kickoff = async () => (await eventStart(exec, eventId)) ?? input.now;
     const maxAgeMs =
       name === 'hulusport'
         ? BOARD_PRICES_MAX_AGE_MS
-        : narobetPricesMaxAgeMs((await eventStart(exec, eventId)) ?? input.now, input.now);
+        : name === 'narobet'
+          ? narobetPricesMaxAgeMs(await kickoff(), input.now)
+          : pissbettPricesMaxAgeMs(await kickoff(), input.now);
     const board = await latestBoardOdds(exec, { eventId, now: input.now, maxAgeMs, board: name });
     if (board === null) continue;
     const priced = withBoardPrices(price, board, name);

@@ -24,8 +24,9 @@ import { Id, IsoDateTime, OddsMilli, Santim } from './common';
  * - `PUT /admin/feed/competitions/:id` is listed with its strictest permission,
  *   `settings.edit`; a request that only turns flags off needs just
  *   `trading.status` (`competitionPolicyPermission`).
- * - `PUT /admin/feed/hulusport` and `PUT /admin/feed/narobet` likewise: turning a board's prices on
- *   needs `settings.edit`, turning them off (back to our own prices) just `trading.status`.
+ * - `PUT /admin/feed/hulusport`, `PUT /admin/feed/narobet` and `PUT /admin/feed/pissbett` likewise:
+ *   turning a board's prices on needs `settings.edit`, turning them off (back to our own prices)
+ *   just `trading.status`.
  */
 export const FEED_ROUTE_PERMISSIONS = {
   'GET /admin/feed/health': 'trading.view',
@@ -52,6 +53,8 @@ export const FEED_ROUTE_PERMISSIONS = {
   'GET /admin/feed/narobet': 'trading.view',
   'PUT /admin/feed/narobet': 'settings.edit',
   'PUT /admin/feed/narobet/events': 'settings.edit',
+  'GET /admin/feed/pissbett': 'trading.view',
+  'PUT /admin/feed/pissbett': 'settings.edit',
   'GET /admin/feed/apifootball': 'trading.view',
   'PUT /admin/feed/apifootball': 'settings.edit',
 } as const satisfies Record<string, StaffPermission>;
@@ -395,6 +398,32 @@ export type NarobetPricingResponse = z.infer<typeof NarobetPricingResponse>;
 
 export const SetNarobetPricingRequest = z.strictObject({ enabled: z.boolean() });
 export type SetNarobetPricingRequest = z.infer<typeof SetNarobetPricingRequest>;
+
+// pissbett1 prices through mr-p (GET /admin/feed/pissbett, PUT /admin/feed/pissbett;
+// docs/plans/mr-p-board.md).
+
+export const PissbettPricingResponse = z.object({
+  /**
+   * On: matches Nahubet already prices take pissbett1's fresh prices for the markets we price, with
+   * our margin (Narobet's come first while its switch is on). Off: our own prices.
+   */
+  enabled: z.boolean(),
+  updatedAt: IsoDateTime.nullable(),
+  updatedBy: z.string().nullable(),
+  /** How old pissbett1 prices may be, by the time left to the kickoff (as Narobet's `freshness`). */
+  freshness: z.array(
+    z.object({
+      withinMinutes: z.number().int().positive().nullable(),
+      maxAgeMinutes: z.number().int().positive(),
+    }),
+  ),
+  /** What the scraper last read from mr-p (the same counts as the other boards). */
+  board: HulusportBoardView,
+});
+export type PissbettPricingResponse = z.infer<typeof PissbettPricingResponse>;
+
+export const SetPissbettPricingRequest = z.strictObject({ enabled: z.boolean() });
+export type SetPissbettPricingRequest = z.infer<typeof SetPissbettPricingRequest>;
 
 /** API-Football's bookmaker prices on trial (docs/plans/feed-gaps-2026-11-23.md, E2). */
 export const ApiFootballPricingResponse = z.object({

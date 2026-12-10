@@ -13,8 +13,11 @@ import { actorLabel, auditScrape, clampLimit, type ScrapeActor } from './common'
  * @vamos/scraper).
  */
 
-/** The competitor boards read as price sources: Hulusport (mr-x) and Narobet (mr-z). */
-export type BoardName = 'hulusport' | 'narobet';
+/**
+ * The competitor boards read as price sources: Narobet (mr-z), pissbett1 (mr-p,
+ * docs/plans/mr-p-board.md) and Hulusport (mr-x, being removed).
+ */
+export type BoardName = 'hulusport' | 'narobet' | 'pissbett';
 
 export interface BoardOddsInput {
   /** The board's key for the match, e.g. 'hulusport:2281709' or 'narobet:<mr-z id>'. */
@@ -332,14 +335,17 @@ export async function boardOddsSummary(
 }
 
 // ---------------------------------------------------------------------------
-// The back office switches (settings keys `hulusport_pricing` and `narobet_pricing`)
+// The back office switches (settings keys `narobet_pricing`, `pissbett_pricing`, `hulusport_pricing`)
 
 export const HULUSPORT_PRICING_SETTING = 'hulusport_pricing';
 export const NAROBET_PRICING_SETTING = 'narobet_pricing';
+/** mr-p's prices (docs/plans/mr-p-board.md): no row is off, like the others. */
+export const PISSBETT_PRICING_SETTING = 'pissbett_pricing';
 
 const PRICING_SETTING: Readonly<Record<BoardName, string>> = {
   hulusport: HULUSPORT_PRICING_SETTING,
   narobet: NAROBET_PRICING_SETTING,
+  pissbett: PISSBETT_PRICING_SETTING,
 };
 
 export interface BoardPricing {

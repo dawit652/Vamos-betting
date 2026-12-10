@@ -197,6 +197,26 @@ export function narobetPricesMaxAgeMs(kickoff: Date, now: Date): number {
   return NAROBET_PRICES_MAX_AGE_FAR_MS;
 }
 /**
+ * How old pissbett1's prices (through mr-p, docs/plans/mr-p-board.md) may be for the pricing step, by
+ * the time left to the kickoff. They are a snapshot of the site's top events, renewed whenever mr-p's
+ * session page loads again (every 10 minutes on the server) and read every 2 minutes; each limit
+ * leaves room for a late renewal. Older prices are not used: the event goes back to our own prices.
+ */
+export const PISSBETT_FRESHNESS_STEPS: ReadonlyArray<{ aheadMs: number; maxAgeMs: number }> = [
+  { aheadMs: 3 * 60 * MINUTE_MS, maxAgeMs: 25 * MINUTE_MS },
+  { aheadMs: 24 * 60 * MINUTE_MS, maxAgeMs: 45 * MINUTE_MS },
+];
+/** Beyond the last of PISSBETT_FRESHNESS_STEPS. */
+export const PISSBETT_PRICES_MAX_AGE_FAR_MS = 3 * 60 * MINUTE_MS;
+
+export function pissbettPricesMaxAgeMs(kickoff: Date, now: Date): number {
+  const ahead = kickoff.getTime() - now.getTime();
+  for (const step of PISSBETT_FRESHNESS_STEPS) {
+    if (ahead <= step.aheadMs) return step.maxAgeMs;
+  }
+  return PISSBETT_PRICES_MAX_AGE_FAR_MS;
+}
+/**
  * Narobet-only matches (docs/plans/narobet-events.md): at most this many new events per read of
  * mr-z, so the first fill of 30 days spreads over a few hours instead of landing at once.
  */

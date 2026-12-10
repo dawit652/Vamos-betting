@@ -112,6 +112,9 @@ export async function servicesSwitchedOff(
   ) {
     off.add('mrz');
   }
+  if (services.includes('mrp') && !(await getBoardPricing(exec, 'pissbett')).enabled) {
+    off.add('mrp');
+  }
   const sourceIds = services
     .filter((service) => service.startsWith('source:'))
     .map((service) => service.slice('source:'.length));

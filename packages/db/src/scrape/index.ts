@@ -106,6 +106,7 @@ export {
   NAROBET_EVENTS_MAX_HORIZON_DAYS,
   NAROBET_EVENTS_SETTING,
   NAROBET_PRICING_SETTING,
+  PISSBETT_PRICING_SETTING,
   pruneBoardOdds,
   setBoardPricing,
   setHulusportPricing,
