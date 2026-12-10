@@ -200,7 +200,15 @@ export async function readNarobetBoard(
   for (const [i, date] of days.entries()) {
     const held = state.lists.get(date);
     if (i > 1 && held !== undefined && now.getTime() - held.readAt < LATER_DAYS_EVERY_MS) continue;
-    const day = await readDay(ctx, date, fetchImpl);
+    let day: Awaited<ReturnType<typeof readDay>>;
+    try {
+      day = await readDay(ctx, date, fetchImpl);
+    } catch (error) {
+      // Today and tomorrow must be read; a later day keeps what it had (or waits for the next read).
+      if (i <= 1) throw error;
+      ctx.logger.warn({ date, err: (error as Error).message }, 'narobet later day not read: kept');
+      continue;
+    }
     state.lists.set(date, { readAt: now.getTime(), fixtures: day.fixtures });
     summary.lists += day.requests;
     summary.rejected += day.rejected;
@@ -362,6 +370,53 @@ export async function mrz1Problem(
 }
 
 /**
+ * A failed read is tried again after these waits before mr-z1 is reported failing (owner, 11 Dec
+ * 2026: "down" alerts came while mr-z1 was back within minutes). mr-z1 renewing its session or
+ * backing off for a few seconds fails one call; read every 5 minutes, one failed read alone was a
+ * 5-minute failure and so a "down" alert (SERVICE_DOWN_AFTER_MS is 3 minutes).
+ */
+export const NAROBET_RETRY_DELAYS_MS: readonly number[] = [15_000, 45_000];
+/** After a good read, mr-z1's /health is asked this many times, this far apart, before its problem counts. */
+export const MRZ1_HEALTH_CHECKS = 3;
+export const MRZ1_HEALTH_RECHECK_MS = 15_000;
+
+export interface NarobetAttemptDeps {
+  read: () => Promise<unknown>;
+  problem: () => Promise<string | null>;
+  sleep: (ms: number) => Promise<void>;
+  warn: (fields: Record<string, unknown>, message: string) => void;
+}
+
+/**
+ * One read with its retries, then mr-z1's health: null when mr-z1 served and is fine, else why not.
+ * A read that fails every try throws its last error. A problem in /health right after a good read
+ * counts only when it stays over MRZ1_HEALTH_CHECKS checks (a 5-second backoff after one refusal is
+ * not an outage; a 10-minute pause is).
+ */
+export async function narobetAttempt(deps: NarobetAttemptDeps): Promise<string | null> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await deps.read();
+      break;
+    } catch (error) {
+      const wait = NAROBET_RETRY_DELAYS_MS[attempt];
+      if (wait === undefined) throw error;
+      deps.warn({ err: (error as Error).message, retryInMs: wait }, 'narobet read failed: retrying');
+      await deps.sleep(wait);
+    }
+  }
+  let problem: string | null = null;
+  for (let check = 0; check < MRZ1_HEALTH_CHECKS; check += 1) {
+    if (check > 0) await deps.sleep(MRZ1_HEALTH_RECHECK_MS);
+    problem = await deps.problem();
+    if (problem === null) return null;
+  }
+  return problem;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * Whether Narobet's board is read: while `narobet_pricing` or `narobet_events` is on (owner, 23 Nov
  * 2026: an API switched off is not called and raises no alert). The results cross-check of
  * Narobet-only matches (board-results.ts) goes on apart.
@@ -386,9 +441,13 @@ export function narobetTask(ctx: ScraperContext): IntervalTask | null {
     run: async () => {
       try {
         if (!(await narobetReadWanted(ctx))) return;
-        await readNarobetBoard(ctx);
         // mr-z1's health (service-health task, docs/plans/counter-codes-and-deposit-recovery.md G7).
-        const problem = await mrz1Problem(ctx);
+        const problem = await narobetAttempt({
+          read: () => readNarobetBoard(ctx),
+          problem: () => mrz1Problem(ctx),
+          sleep,
+          warn: (fields, message) => ctx.logger.warn(fields, message),
+        });
         if (problem === null) await reportServiceOk(ctx.db, 'mrz', ctx.clock());
         else await reportServiceFailure(ctx.db, 'mrz', ctx.clock(), problem);
       } catch (error) {
