@@ -10,8 +10,9 @@
 #   1. Node.js 22.12 or newer (NodeSource) and Google Chrome, when missing;
 #   2. the code in /opt/mr-p (cloned, or updated with a fast-forward pull), run as user `mrp`;
 #   3. /opt/mr-p/proxy.env: listens on Docker's bridge address only (docker0, never the internet), port
-#      8083 (MRP_PORT), a random PROXY_TOKEN made once, pissbett1's results API and its cache rule, and
-#      the session page loaded again every 10 minutes (its prices are a snapshot taken at each load);
+#      8083 (MRP_PORT), a random PROXY_TOKEN made once, pissbett1's results API and its cache rule; with
+#      mr-p's sports feed (every match, renewed every 2 minutes) no extra page loads, without it the
+#      session page loaded again every 10 minutes (its prices are a snapshot taken at each load);
 #   4. ufw (when active): lets Nahubet's network reach that port, nothing else;
 #   5. the service, restarted, and its /health;
 #   6. the env file: SCRAPER_PISSBETT_URL and SCRAPER_PISSBETT_TOKEN (a dated copy is kept first).
@@ -83,8 +84,11 @@ if [[ -n "$LISTENING" && "$ACTIVE" != "active" ]]; then
 fi
 CONF="$DIR/proxy.env"
 touch "$CONF"
-set_key() {
+del_key() {
   sed -i "/^$1=/d" "$CONF"
+}
+set_key() {
+  del_key "$1"
   printf '%s=%s\n' "$1" "$2" >>"$CONF"
 }
 set_key CHROME_PATH "$CHROME"
@@ -94,8 +98,16 @@ set_key TARGET_API_BASE https://api.pissbett1.com
 set_key CACHE_SPORTS_PREFIX /api/sportsbook/finished-events
 set_key CACHE_SPORTS_TTL_MS 60000
 set_key CACHE_SPORTS_STALE_MS 3600000
-# The home page's top events with their prices come as a snapshot each time the page loads.
-set_key SESSION_MAX_AGE_MIN 10
+# Prices are snapshots: the site pushes none. mr-p's sports feed (feed.js) takes one of every football
+# match every 2 minutes, so its page needs no extra reloads or pages (mr-p warns about both). An mr-p
+# without the feed renews its prices only when its page loads: every 10 minutes.
+if [[ -f "$DIR/feed.js" ]]; then
+  del_key SESSION_MAX_AGE_MIN
+  del_key TARGET_THEN_PATHS
+  echo "mr-p has its sports feed: every football match, prices renewed every 2 minutes"
+else
+  set_key SESSION_MAX_AGE_MIN 10
+fi
 set_key TIMEOUT_MS 60000
 if ! grep -qE '^PROXY_TOKEN=.{32,}$' "$CONF"; then
   set_key PROXY_TOKEN "$(openssl rand -hex 32)"

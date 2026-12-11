@@ -16,7 +16,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 /** A proxy's words, safe for Service health and Telegram: no address, no site's name, one short line. */
 export const plain = (text: string): string =>
   text
-    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\b(?:https?|wss?):\/\/\S+/gi, '')
     .replace(/(narobet|pissbett1?)(\.(bet|com|et))?/gi, 'the site')
     .replace(/\s+/g, ' ')
     .trim()
@@ -27,9 +27,16 @@ const inMinutes = (seconds: unknown): string =>
     ? ` in ${Math.max(1, Math.ceil(seconds / 60))} min`
     : '';
 
+const forMinutes = (seconds: unknown): string =>
+  typeof seconds === 'number' && seconds >= 0
+    ? ` for ${Math.max(1, Math.round(seconds / 60))} min`
+    : ' yet';
+
 /**
  * Why the proxy `name` cannot serve the site's data now, in its own words (the body of its `/health`),
- * or null when its `status` is `ready`.
+ * or null when its `status` is `ready`. Besides its circuit, proxies and 403/429 backoff, mr-p also
+ * answers `degraded` when its sports feed (every match, renewed every 2 minutes) has had no snapshot
+ * for a while (`feed.state` `stale`), or when its page's socket brings nothing (`session.websocket`).
  */
 export function proxyHealthProblem(name: string, body: unknown): string | null {
   if (!isRecord(body) || typeof body.status !== 'string') return `${name} health: not its answer`;
@@ -58,7 +65,20 @@ export function proxyHealthProblem(name: string, body: unknown): string | null {
       if (proxies.fallbackToDirect === true) {
         return `${name} is held back: every proxy is benched, calls go direct`;
       }
-      return `${name} is held back: the site refused it (HTTP 403 or 429); its calls are backing off`;
+      const refused = `${name} is held back: the site refused it (HTTP 403 or 429); its calls are backing off`;
+      // A refusal pauses everything else too, the feed included: it is the cause.
+      if (isRecord(upstream.backoff) && upstream.backoff.state === 'paused') return refused;
+      const feed = isRecord(body.feed) ? body.feed : {};
+      if (feed.state === 'stale') {
+        const last = isRecord(feed.lastError) ? feed.lastError : {};
+        const why = typeof last.message === 'string' ? ` (${plain(last.message)})` : '';
+        return `${name} has had no snapshot of every match${forMinutes(feed.lastOkSecAgo)}${why}`;
+      }
+      const websocket = isRecord(session.websocket) ? session.websocket : {};
+      if (websocket.stale === true) {
+        return `${name} is getting no data from the site's socket; it is renewing its session`;
+      }
+      return refused;
     }
     default:
       return `${name} is ${plain(body.status)}`;

@@ -40,7 +40,8 @@ blocked }]` (1x2 codes `1`, `X`, `2`);
   - then `{ action: "update", menu, leagues, teams, events, countries }` (menu counts, names, event
     flags: **no prices**), `{ events: [{ id, ..., meta }] }` (counts only) and `{ action: "ping" }`.
     So prices are a **snapshot**, renewed when mr-p's session page loads again (`SESSION_MAX_AGE_MIN`,
-    60 by default: phase 1 sets 10 on the server).
+    60 by default: phase 1 sets 10 on the server). Phase 4: mr-p's sports feed takes a snapshot of
+    every match every 2 minutes instead (below).
 - **`GET /api/fetch?endpoint=/api/sportsbook/finished-events?sportId=50&from=&to=&limit=50&offset=`**
   (URL-encoded): finished matches `{ events, count }`, each with `team1`/`team2`/`league`/`country`
   (`{ id, name }`), `unix` (kickoff), `data.score.FT` / `HT` (`[home, away]`), `data.finalize`,
@@ -89,8 +90,8 @@ origin, e.g. `http://host.docker.internal:8083`) and `SCRAPER_PISSBETT_TOKEN` (s
 - **Server**: mr-p as the systemd service `mr-p` on docker0:**8083** with a token
   (`infra/scripts/install-mr-p.sh`, like install-mr-hulu1.sh; its repository: check access first),
   `TARGET_API_BASE=https://api.pissbett1.com`, the finished-events cache rule,
-  `SESSION_MAX_AGE_MIN=10`. Then stop mr-x (`/opt/mr-x`) and mr-hulu1 (`systemctl disable --now
-mr-hulu1`).
+  `SESSION_MAX_AGE_MIN=10` (dropped once mr-p has its sports feed: phase 4). Then stop mr-x
+  (`/opt/mr-x`) and mr-hulu1 (`systemctl disable --now mr-hulu1`).
 
 ## Phases (each: tests, typecheck, lint, format; pushed; deployed by the owner)
 
@@ -115,7 +116,7 @@ mr-hulu1`).
    `mrx_pricing`, service `mrx` (its row deleted, so no more "mr-x is down" alerts), the
    `SCRAPER_HULU_*` settings and compose lines, install-mr-hulu1.sh. Kept: past Hulusport events,
    competitions, teams (`hulusport` stays in BOARD_FEED_PROVIDERS and the two catalogue CHECKs).
-4. Optional, mr-p itself: more than the home page's top events; fresher prices.
+4. **mr-p itself: every match, fresher prices** (12 Dec 2026: mr-p's sports feed; "Phase 4" below).
 
 ## Deploy phase 1 (by the owner; never by a session)
 
@@ -177,3 +178,43 @@ add `PAGE_VIEWPORT=1366x768` and
 `TARGET_THEN_PATHS=/en/sport/pre-match/today/50,/en/sport/pre-match,/en/sport/pre-match/upcoming` to
 `/opt/mr-p/proxy.env`, `systemctl restart mr-p`. Its log then shows "moved on to ... by its link" three
 times per session.
+
+## Phase 4: every match - mr-p's sports feed (12 Dec 2026, owner: "access all leagues and matches")
+
+The today page's request, `subscribeToSports { sports: [{ id: 50, type: 1, codes }], from, to }`, takes any
+time range. Asked for the next 30 days it answers every football match the site lists, in one message:
+measured live on 11 Dec 2026, 1,149 matches in 189 leagues (the site's own count; 4 MB, 0.3 MB on the
+wire, about 1.3 s), against 155 matches in 60 leagues from the pages of phase 3.
+
+- **mr-p** (branch `claude/more-leagues` of `dawit652/mr-p`, after `da387d8`; its deploy/README.md, "Every
+  match: the sports feed"): every `FEED_REFRESH_SEC` (120) it opens a socket of its own inside its session
+  page, takes the site's menu, asks the request above and closes the socket; GET /api/ws/messages serves
+  the menu and the answer like the page's own messages. A new session page takes its first snapshot
+  before it goes live, so `reset: true` never shows a smaller board. `/health` has a `feed` block and
+  answers `degraded` after `FEED_STALE_MIN` (10) without a snapshot.
+- **Reader**: unchanged. The phase-3 reader (`8cf1c8ee`, in `claude/mr-p-more-leagues` and later) keeps
+  the answer as the list `sports`; checked on the live recording with `foldMrpPage` /
+  `pissbettMatches`: 1,149 matches, none unnamed, all priced. The phase-2 reader folds only the top
+  events and would ignore it.
+- **Here** (this phase): `board-proxy.ts` gives mr-p's two new `degraded` reasons in plain words (no
+  snapshot of every match for N min, and why; the page's socket bringing nothing) instead of "the site
+  refused it (HTTP 403 or 429)", and `plain()` drops `ws(s)://` addresses too; `install-mr-p.sh` drops
+  `SESSION_MAX_AGE_MIN=10` and `TARGET_THEN_PATHS` when the mr-p it installs has the feed (`feed.js`),
+  and keeps the 10-minute reload for one without it.
+
+For the owner, before deploying mr-p's feed:
+
+- With `pissbett_events` on, the reader sees about 1,000 more mr-p-only matches. board-events.ts lists at
+  most `NAROBET_EVENTS_MAX_NEW_PER_READ` (100) new ones per read (every 2 minutes), so they are open
+  within about 20 minutes, each under `board_risk_limits` (ETB 2,000,000 per match in production on 10
+  Dec), never in our leagues, with our teams or in friendlies.
+- Prices are now at most about 2 minutes old; `PISSBETT_FRESHNESS_STEPS` (25 min within 3 hours of
+  kickoff, 45 within a day, 3 hours beyond) were sized to 10-minute snapshots and could be tightened (a
+  pricing decision: not changed here).
+
+Deploy order (by the owner; never by a session): Nahubet first if the server does not run the phase-3
+reader yet, then mr-p: `git -C /opt/mr-p pull --ff-only origin claude/more-leagues`, delete
+`SESSION_MAX_AGE_MIN=10` and `TARGET_THEN_PATHS` from `/opt/mr-p/proxy.env` (`PAGE_VIEWPORT` can stay; the
+new install-mr-p.sh does this itself), `systemctl restart mr-p`. Its log then shows
+`[feed] #1 first snapshot: ... matches in ... leagues` once per session and `[feed] #n refresh: ...` every
+2 minutes; Back office → Feed → "mr-p prices" shows the larger board after the next read.
