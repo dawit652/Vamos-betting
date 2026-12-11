@@ -90,7 +90,10 @@ set_key CHROME_PATH "$CHROME"
 set_key HOST "$DOCKER_IP"
 set_key PORT "$PORT"
 set_key CACHE_SPORTS_PREFIX /api/sports/fixtures
-set_key CACHE_SPORTS_TTL_MS 60000
+# 4 minutes (11 Dec 2026): the results cross-check asks a finished match's detail every 2 minutes,
+# so every other ask is answered from mr-z1's cache; the day lists (every 5 minutes) and the odds
+# details (every 10 minutes or more) still come fresh from Narobet.
+set_key CACHE_SPORTS_TTL_MS 240000
 set_key CACHE_SPORTS_STALE_MS 600000
 if ! grep -qE '^PROXY_TOKEN=.{32,}$' "$CONF"; then
   set_key PROXY_TOKEN "$(openssl rand -hex 32)"

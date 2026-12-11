@@ -171,9 +171,11 @@ export const MARKET_CLOSE_LEAD_MS = 5 * MINUTE_MS;
 export const MARKET_ODDS_LINK_WINDOW_MS = 6 * HOUR_MS;
 /**
  * How old Narobet's prices (through mr-z1, docs/plans/narobet-feed.md) may be for the pricing step, by
- * the time left to the kickoff: the reader (apps/scraper tasks/narobet.ts, detailEveryMs) reads a match's detail every 10 minutes in its last 3 hours,
- * every 30 minutes in its last 24 hours and every 6 hours before that; each limit leaves slack for
- * one late read. Older prices are not used: the event goes back to our own prices.
+ * the time left to the kickoff: the reader (apps/scraper tasks/narobet.ts) prices every match from
+ * its day list, read every 5 minutes for today and tomorrow and every 30 minutes for later days, and
+ * adds a detail's other books while the detail is younger than the limit less one read (details are
+ * read every 10 minutes in a match's last 3 hours, every 30 minutes in its last 24 hours and every
+ * 6 hours before that, detailEveryMs). Older prices are not used: the event goes back to our own prices.
  */
 export const NAROBET_FRESHNESS_STEPS: ReadonlyArray<{ aheadMs: number; maxAgeMs: number }> = [
   { aheadMs: 3 * 60 * MINUTE_MS, maxAgeMs: 20 * MINUTE_MS },

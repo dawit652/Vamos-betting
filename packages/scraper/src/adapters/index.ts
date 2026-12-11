@@ -65,7 +65,13 @@ export {
   parseNarobetDetail,
   parseNarobetList,
 } from './narobet';
-export type { NarobetDetail, NarobetList, NarobetListFixture, NarobetMatch } from './narobet';
+export type {
+  NarobetDetail,
+  NarobetList,
+  NarobetListFixture,
+  NarobetMatch,
+  NarobetMatchReads,
+} from './narobet';
 export {
   foldMrpPage,
   mrpMessagesPath,

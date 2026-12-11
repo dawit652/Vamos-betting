@@ -12,9 +12,17 @@ with its SQLite copy and `/api/matches`) is no longer read. What changed in Nahu
   and match details (`/api/sports/fixtures/<id>`: every market and API-Football's fixture id), at
   most `SCRAPER_NAROBET_DETAILS_PER_READ` (default 40) per read, soonest kickoff first, each read
   again at mr-z's old pace (table below; `detailEveryMs`). What it read is kept in memory: after a
-  restart the first reads ask for everything again. A match is priced only once its detail is read
-  (`pricesAt` = when Nahubet read it). Narobet's list alone carries only 1X2, double chance and the
-  2.5 line, and no API-Football id.
+  restart the first reads ask for everything again.
+- **Every match is priced from its day list** (owner, 11 Dec 2026: "mr-z1 should fetch all 750+
+  matches"). The list carries each match's 1X2, double chance and 2.5 line, so the board's ~750
+  upcoming matches stay fresh from about 3 calls every 5 minutes; until then a match was priced only
+  once its detail was read, and with mr-z1's cap (25 calls in 5 minutes, shared with the results
+  cross-check) only about 15 of 209 linked matches had fresh prices. A detail adds Narobet's other
+  books while it is younger than the freshness limit less one read; of the two, the newer read wins
+  each book and the kickoff, and `pricesAt` is the older read used. Details go only where they are
+  used: matches linked to our events, Narobet-only events already listed, and, while
+  `narobet_events` is on, a match's first detail (its API-Football ids decide whether it can be
+  listed). A match is re-priced when its prices or kickoff move, not on every read.
 - The results cross-check (`board-results.ts`) reads the detail of a Narobet-only match once
   API-Football says it is finished (at most 50 a pass) and confirms as mr-z did (FINISHED, FT/AET/PEN,
   not entered by hand, both scores).

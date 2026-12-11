@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 11 Dec 17:00Z the server
-   runs `claude/mr-p-phase2` (`135e7460`, worktree `../vamos-mr-z1`). Pushed, not deployed: Nahubet
-   `claude/mr-p-more-leagues` (mr-p reader: today + upcoming lists, league-name wipe fixed) and mr-p
-   `claude/more-leagues` (`da387d8`); deploy Nahubet first, then mr-p (docs/plans/mr-p-board.md Phase 3).
-   Owner: set `SCRAPER_NAROBET_DETAILS_PER_READ=120` (40 a read leaves most mr-z1 prices stale), stop
-   mr-hulu1/mr-x. Key "Nahu all" works. Casino lobby uncommitted on `claude/casino-on-live`; next 0095.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 11 Dec 20:00Z the server
+   runs `claude/mr-p-phase2` (`135e7460`). Not deployed: Nahubet `claude/narobet-list-prices` (worktree
+   `../vamos-mr-z1`, on `claude/mr-p-more-leagues`: Narobet prices every match from its day lists,
+   details only where used) and mr-p `claude/more-leagues` (`da387d8`); deploy Nahubet first, then mr-p.
+   mr-z1 `4ddf4cc` (call queue, lean warmups; cache TTL 240 s). Keep `SCRAPER_NAROBET_DETAILS_PER_READ` ≤ 40:
+   mr-z1 allows 25 calls in 5 min. Owner: stop mr-hulu1/mr-x. Casino lobby `claude/casino-on-live`; next 0095.
 
 ## Overview
 

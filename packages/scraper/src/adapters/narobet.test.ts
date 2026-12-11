@@ -143,10 +143,21 @@ describe("Narobet's day list", () => {
   });
 });
 
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const LIST_AT = new Date('2026-11-21T09:59:00.000Z'); // a minute after READ_AT
+const marketKey = (x: { type: string; line: string | null }) => `${x.type}:${x.line ?? ''}`;
+/** The reads of a match that has only its detail (no list books). */
+const detailOnly = (detail: NarobetDetail) => ({
+  listAt: null,
+  detail: { detail, readAt: READ_AT },
+  detailMaxAgeMs: HOUR,
+});
+
 describe("Narobet's match detail", () => {
   it("reads API-Football's ids and maps every supported market, complete books only", () => {
     const [f] = listOf(fixture()).fixtures;
-    const m = narobetMatch(f!, { detail: detailOf(), readAt: READ_AT }, NOW);
+    const m = narobetMatch(f!, detailOnly(detailOf()), NOW);
     expect(m).toMatchObject({
       id: 'cm-abc',
       apiId: 1631645,
@@ -184,12 +195,101 @@ describe("Narobet's match detail", () => {
     expect(m.dropped).toBe(1);
   });
 
-  it('without a detail: the list books, but no prices time (not priced yet)', () => {
-    const [f] = listOf(fixture()).fixtures;
-    const m = narobetMatch(f!, null, NOW);
-    expect(m.apiId).toBeNull();
-    expect(m.pricesAt).toBeNull();
-    expect(m.markets.map((x) => `${x.type}:${x.line ?? ''}`)).toEqual(['1x2:', 'ou:2.5']);
+  it('prices every match from its day list; a fresh detail adds its other books, the newer read winning', () => {
+    const [f] = listOf(
+      fixture({
+        odds: [
+          { marketType: '1X2', selection: 'HOME', odds: 1.95 },
+          { marketType: '1X2', selection: 'DRAW', odds: 3.5 },
+          { marketType: '1X2', selection: 'AWAY', odds: 4.0 },
+          { marketType: 'OVER_UNDER', selection: 'OVER_2.5', odds: 1.9 },
+          { marketType: 'OVER_UNDER', selection: 'UNDER_2.5', odds: 1.9 },
+        ],
+      }),
+    ).fixtures;
+    const moved = detailOf({ kickoffAt: '2026-11-22T17:00:00.000Z' });
+
+    // The list alone: its books, as fresh as the list; no API-Football ids yet.
+    const listOnly = narobetMatch(f!, { listAt: LIST_AT, detail: null, detailMaxAgeMs: HOUR }, NOW);
+    expect(listOnly.markets.map(marketKey)).toEqual(['1x2:', 'ou:2.5']);
+    expect([listOnly.pricesAt, listOnly.apiId]).toEqual([LIST_AT, null]);
+
+    // A fresh detail read before the list: the list's 1X2, 2.5 line and kickoff, the detail's other
+    // books and lines; as old as the older read, the detail.
+    const both = narobetMatch(
+      f!,
+      { listAt: LIST_AT, detail: { detail: moved, readAt: READ_AT }, detailMaxAgeMs: HOUR },
+      NOW,
+    );
+    expect(both.markets.map(marketKey)).toEqual([
+      '1x2:',
+      'ht_1x2:',
+      'dc:',
+      'btts:',
+      'dnb:',
+      'ou:1.5',
+      'ou:2.5',
+    ]);
+    expect(both.markets[0]!.prices[0]).toEqual({ code: '1', priceMilli: 1950 });
+    expect(both.markets.find((x) => x.line === '2.5')!.prices).toEqual([
+      { code: 'over', priceMilli: 1900 },
+      { code: 'under', priceMilli: 1900 },
+    ]);
+    expect(both.markets.find((x) => x.line === '1.5')!.prices[0]).toEqual({
+      code: 'over',
+      priceMilli: 1250,
+    });
+    expect([both.pricesAt, both.apiId]).toEqual([READ_AT, 1631645]);
+    expect(both.kickoff.toISOString()).toBe('2026-11-22T16:30:00.000Z');
+
+    // A detail read after the list wins its books and the kickoff; the match is as old as the list.
+    const later = new Date(LIST_AT.getTime() + 30_000);
+    const newer = narobetMatch(
+      f!,
+      { listAt: LIST_AT, detail: { detail: moved, readAt: later }, detailMaxAgeMs: HOUR },
+      NOW,
+    );
+    expect(newer.markets[0]!.prices[0]).toEqual({ code: '1', priceMilli: 1850 });
+    expect(newer.pricesAt).toEqual(LIST_AT);
+    expect(newer.kickoff.toISOString()).toBe('2026-11-22T17:00:00.000Z');
+
+    // A detail older than allowed: the list's books alone; its ids still count.
+    const old = narobetMatch(
+      f!,
+      { listAt: LIST_AT, detail: { detail: moved, readAt: READ_AT }, detailMaxAgeMs: MINUTE },
+      NOW,
+    );
+    expect(old.markets.map(marketKey)).toEqual(['1x2:', 'ou:2.5']);
+    expect([old.pricesAt, old.apiId]).toEqual([LIST_AT, 1631645]);
+
+    // Neither read: not priced.
+    const none = narobetMatch(f!, { listAt: null, detail: null, detailMaxAgeMs: HOUR }, NOW);
+    expect([none.pricesAt, none.markets]).toEqual([null, []]);
+  });
+
+  it('a book the list now quotes incomplete replaces the older one whole, never mixed', () => {
+    const [f] = listOf(
+      fixture({
+        odds: [
+          { marketType: '1X2', selection: 'HOME', odds: 1.95 },
+          { marketType: '1X2', selection: 'DRAW', odds: 3.5 },
+        ],
+      }),
+    ).fixtures;
+    const m = narobetMatch(
+      f!,
+      { listAt: LIST_AT, detail: { detail: detailOf(), readAt: READ_AT }, detailMaxAgeMs: HOUR },
+      NOW,
+    );
+    expect(m.markets.some((x) => x.type === '1x2')).toBe(false);
+    expect(m.markets.map(marketKey)).toEqual([
+      'ht_1x2:',
+      'dc:',
+      'btts:',
+      'dnb:',
+      'ou:1.5',
+      'ou:2.5',
+    ]);
   });
 
   it('drops incomplete or unpriceable books; flags a scheduled match past its kickoff', () => {
@@ -197,7 +297,7 @@ describe("Narobet's match detail", () => {
     const detail = detailOf({
       markets: { '1X2': book({ HOME: 1.85, DRAW: 3.6 }), BTTS: book({ YES: 'n/a', NO: 2.05 }) },
     });
-    const m = narobetMatch(f!, { detail, readAt: READ_AT }, NOW);
+    const m = narobetMatch(f!, detailOnly(detail), NOW);
     expect(m.markets).toEqual([]);
     expect(m.dropped).toBe(2);
     expect(m.pastKickoff).toBe(true);

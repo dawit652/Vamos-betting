@@ -3,6 +3,7 @@ import {
   findEventByTeams,
   getBoardPricing,
   getNarobetEvents,
+  listBoardEvents,
   reportServiceFailure,
   reportServiceOk,
   upsertBoardOdds,
@@ -15,11 +16,13 @@ import {
   narobetDetailEndpoint,
   narobetListEndpoint,
   narobetMatch,
+  narobetPricesMaxAgeMs,
   narobetProxyPath,
   parseNarobetDetail,
   parseNarobetList,
   type NarobetDetail,
   type NarobetListFixture,
+  type NarobetMatch,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { plain, proxyHealthProblem, proxyProblem } from '../lib/board-proxy';
@@ -44,6 +47,13 @@ import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run
  * calls and backs off when refused); this asks it for little: the day lists (today and tomorrow
  * every read, later days at most every LATER_DAYS_EVERY_MS) and at most `detailsPerRead` match
  * details, each read again only as often as its kickoff needs (detailEveryMs).
+ *
+ * The day lists price every match: each fixture carries Narobet's 1X2, double chance and 2.5 line,
+ * so all of Narobet's upcoming matches stay fresh from a few calls (owner, 11 Dec 2026: "mr-z1
+ * should fetch all 750+ matches"; with mr-z1's call cap a detail per match left most of them
+ * stale). A detail adds Narobet's other books and API-Football's ids, so details go only where
+ * they are used: matches linked to our events, Narobet-only events already listed, and the first
+ * detail of a match that may become one while `narobet_events` is on.
  *
  * Team names resolve as every source's do (rule N2: aliases, catalogue names, the name without its
  * legal form). Narobet's data comes from API-Football, whose names the catalogue mostly uses already;
@@ -71,12 +81,24 @@ export interface NarobetReadState {
   lists: Map<string, { readAt: number; fixtures: NarobetListFixture[] }>;
   /** Narobet's id → its detail (null: Narobet no longer has it) and when it was read. */
   details: Map<string, { detail: NarobetDetail | null; readAt: Date }>;
+  /** Narobet's id → the kickoff and markets last stored: a match is re-priced when they change. */
+  priced: Map<string, string>;
 }
 
 export const newNarobetReadState = (): NarobetReadState => ({
   lists: new Map(),
   details: new Map(),
+  priced: new Map(),
 });
+
+/** A match's names resolved, and our event with the same two teams (null: none). */
+interface NarobetLink {
+  competition: string;
+  ids: ReturnType<typeof resolveNames>;
+  /** Both teams known and different. */
+  resolved: boolean;
+  eventId: string | null;
+}
 
 const states = new WeakMap<object, NarobetReadState>();
 function stateOf(ctx: ScraperContext): NarobetReadState {
@@ -181,7 +203,7 @@ export async function readNarobetBoard(
   fetchImpl: FetchLike = fetch,
   state: NarobetReadState = stateOf(ctx),
 ): Promise<NarobetReadSummary> {
-  const { url: base, daysAhead, detailsPerRead } = ctx.config.scraper.narobet;
+  const { url: base, daysAhead, detailsPerRead, intervalMs } = ctx.config.scraper.narobet;
   const summary: NarobetReadSummary = {
     matches: 0,
     linked: 0,
@@ -214,22 +236,101 @@ export async function readNarobetBoard(
     summary.rejected += day.rejected;
   }
   for (const date of [...state.lists.keys()]) if (!days.includes(date)) state.lists.delete(date);
-  const upcoming = new Map<string, NarobetListFixture>();
-  for (const { fixtures } of state.lists.values()) for (const f of fixtures) upcoming.set(f.id, f);
-  for (const id of [...state.details.keys()]) if (!upcoming.has(id)) state.details.delete(id);
+  // Every upcoming fixture, with when its day's list was read.
+  const upcoming = new Map<string, { fixture: NarobetListFixture; listAt: Date }>();
+  for (const { readAt, fixtures } of state.lists.values()) {
+    for (const f of fixtures) upcoming.set(f.id, { fixture: f, listAt: new Date(readAt) });
+  }
+  for (const map of [state.details, state.priced]) {
+    for (const id of [...map.keys()]) if (!upcoming.has(id)) map.delete(id);
+  }
 
-  // 2. The details that are due, soonest kickoff first, `detailsPerRead` at most. A refusal or an
-  // outage of mr-z1 ends this step (the matches keep their last detail); a match Narobet no longer
-  // has is not asked again before its next turn.
-  const due = [...upcoming.values()]
-    .filter((f) => f.status === 'SCHEDULED' && f.kickoff.getTime() > now.getTime())
-    .filter((f) => {
-      const held = state.details.get(f.id);
-      return (
-        held === undefined ||
-        now.getTime() - held.readAt.getTime() >= detailEveryMs(f.kickoff.getTime() - now.getTime())
+  /**
+   * The match as the reads so far make it. Its detail's books count while they stay fresh enough
+   * for the pricing step until the next read; its list's books always.
+   */
+  const matchOf = ({ fixture, listAt }: { fixture: NarobetListFixture; listAt: Date }) => {
+    const held = state.details.get(fixture.id);
+    return narobetMatch(
+      fixture,
+      {
+        listAt,
+        detail:
+          held === undefined || held.detail === null
+            ? null
+            : { detail: held.detail, readAt: held.readAt },
+        detailMaxAgeMs: narobetPricesMaxAgeMs(fixture.kickoff, now) - intervalMs,
+      },
+      now,
+    );
+  };
+
+  // Each match's names and our event, looked up once per read (again only if its kickoff moved).
+  const index = await aliasIndexCache(ctx).get('football');
+  const links = new Map<string, { key: string; link: NarobetLink }>();
+  const linkOf = async (match: NarobetMatch): Promise<NarobetLink> => {
+    const competition =
+      match.league === null
+        ? `league ${match.leagueApiId ?? '?'}`
+        : match.country === null
+          ? match.league
+          : `${match.country} - ${match.league}`;
+    const key = `${competition}\n${match.home}\n${match.away}\n${match.kickoff.getTime()}`;
+    const known = links.get(match.id);
+    if (known?.key === key) return known.link;
+    const unknown: UnknownName[] = [];
+    const ids = resolveNames(
+      index,
+      {
+        sport: 'football',
+        sourceId: NAROBET_BOARD,
+        competition,
+        home: match.home,
+        away: match.away,
+        kickoff: match.kickoff,
+      },
+      unknown,
+    );
+    let resolved = false;
+    let eventId: string | null = null;
+    if (ids.homeTeamId !== null && ids.awayTeamId !== null && ids.homeTeamId !== ids.awayTeamId) {
+      resolved = true;
+      eventId = await findEventByTeams(
+        ctx.db,
+        { homeTeamId: ids.homeTeamId, awayTeamId: ids.awayTeamId, kickoff: match.kickoff },
+        MARKET_ODDS_LINK_WINDOW_MS,
       );
-    })
+    }
+    const link = { competition, ids, resolved, eventId };
+    links.set(match.id, { key, link });
+    return link;
+  };
+
+  // 2. The details that are due, soonest kickoff first, `detailsPerRead` at most, only where a
+  // detail is used: Narobet's other books for a match linked to our event or listed as a
+  // Narobet-only event, and, while `narobet_events` is on, the first detail of any match (its
+  // API-Football ids decide whether it can be listed). A refusal or an outage of mr-z1 ends this
+  // step (the matches keep their last detail); a match Narobet no longer has is not asked again
+  // before its next turn.
+  const eventsOn = (await getNarobetEvents(ctx.db)).enabled;
+  const listed = eventsOn
+    ? new Set((await listBoardEvents(ctx.db, now, NAROBET_BOARD)).map((e) => e.feedRef))
+    : new Set<string>();
+  const wanted: NarobetListFixture[] = [];
+  for (const u of upcoming.values()) {
+    const f = u.fixture;
+    if (f.status !== 'SCHEDULED' || f.kickoff.getTime() <= now.getTime()) continue;
+    const held = state.details.get(f.id);
+    const linked = (await linkOf(matchOf(u))).eventId !== null;
+    const due =
+      held === undefined
+        ? linked || eventsOn
+        : (linked || listed.has(f.id)) &&
+          now.getTime() - held.readAt.getTime() >=
+            detailEveryMs(f.kickoff.getTime() - now.getTime());
+    if (due) wanted.push(f);
+  }
+  const due = wanted
     .sort((a, b) => a.kickoff.getTime() - b.kickoff.getTime())
     .slice(0, detailsPerRead);
   for (const f of due) {
@@ -256,27 +357,16 @@ export async function readNarobetBoard(
     });
   }
 
-  const list = {
-    matches: [...upcoming.values()].map((f) => {
-      const held = state.details.get(f.id);
-      return narobetMatch(
-        f,
-        held === undefined || held.detail === null
-          ? null
-          : { detail: held.detail, readAt: held.readAt },
-        now,
-      );
-    }),
-  };
-  const index = await aliasIndexCache(ctx).get('football');
-  // What the last read stored: a match whose detail was not read again since is not re-priced.
+  const matches = [...upcoming.values()].map(matchOf);
+  // What the last read stored: a match whose kickoff and prices did not move is not re-priced.
   const before = await boardOddsTimes(
     ctx.db,
-    list.matches.map((m) => `${NAROBET_BOARD}:${m.id}`),
+    matches.map((m) => `${NAROBET_BOARD}:${m.id}`),
   );
   const rows: BoardOddsInput[] = [];
   const entries: NarobetEntry[] = [];
-  for (const match of list.matches) {
+  const pricedNow = new Map<string, string>(); // into state.priced once the read is stored
+  for (const match of matches) {
     if (
       match.pricesAt === null ||
       match.markets.length === 0 ||
@@ -287,39 +377,13 @@ export async function readNarobetBoard(
       continue;
     }
     summary.matches += 1;
-    const competition =
-      match.league === null
-        ? `league ${match.leagueApiId ?? '?'}`
-        : match.country === null
-          ? match.league
-          : `${match.country} - ${match.league}`;
-    const unknown: UnknownName[] = [];
-    const ids = resolveNames(
-      index,
-      {
-        sport: 'football',
-        sourceId: NAROBET_BOARD,
-        competition,
-        home: match.home,
-        away: match.away,
-        kickoff: match.kickoff,
-      },
-      unknown,
-    );
-    let eventId: string | null = null;
-    if (ids.homeTeamId !== null && ids.awayTeamId !== null && ids.homeTeamId !== ids.awayTeamId) {
-      eventId = await findEventByTeams(
-        ctx.db,
-        { homeTeamId: ids.homeTeamId, awayTeamId: ids.awayTeamId, kickoff: match.kickoff },
-        MARKET_ODDS_LINK_WINDOW_MS,
-      );
-    } else {
-      summary.unresolved += 1;
-    }
+    const { competition, ids, resolved, eventId } = await linkOf(match);
+    if (!resolved) summary.unresolved += 1;
     if (eventId !== null) summary.linked += 1;
     const sameTeam = ids.homeTeamId !== null && ids.homeTeamId === ids.awayTeamId;
     const sourceKey = `${NAROBET_BOARD}:${match.id}`;
     const previous = before.get(sourceKey);
+    const priced = JSON.stringify([match.kickoff.getTime(), match.markets]);
     entries.push({
       match,
       competitionId: ids.competitionId,
@@ -328,9 +392,10 @@ export async function readNarobetBoard(
       eventId,
       reprice:
         previous === undefined ||
-        previous.pricesAt.getTime() !== match.pricesAt.getTime() ||
-        previous.kickoff.getTime() !== match.kickoff.getTime(),
+        previous.kickoff.getTime() !== match.kickoff.getTime() ||
+        state.priced.get(match.id) !== priced,
     });
+    pricedNow.set(match.id, priced);
     rows.push({
       sourceKey,
       board: 'narobet',
@@ -349,6 +414,7 @@ export async function readNarobetBoard(
   }
   await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
   summary.boardEvents = await syncNarobetEvents(ctx, entries, now);
+  for (const [id, priced] of pricedNow) state.priced.set(id, priced);
   ctx.logger.info({ ...summary }, 'narobet board read');
   return summary;
 }

@@ -362,19 +362,80 @@ export function parseNarobetDetail(body: string): NarobetDetail | 'gone' | null 
   };
 }
 
+/** What the reads of one match brought: its day list (with the list's books) and its detail. */
+export interface NarobetMatchReads {
+  /** When the day's list carrying the fixture was read; null: the list's books are not used. */
+  listAt: Date | null;
+  /** The match's detail and when it was read, or null. */
+  detail: { detail: NarobetDetail; readAt: Date } | null;
+  /**
+   * The detail's books are used while it is at most this old (its ids always): older, and the
+   * pricing step would find the match's prices too old before the next read.
+   */
+  detailMaxAgeMs: number;
+}
+
+const NO_MARKETS: RawMarkets = Object.freeze(Object.create(null) as RawMarkets);
+
 /**
- * The match as the pricing and event steps take it. The detail's books (all of Narobet's) replace
- * the list's three once it has been read; without a detail `pricesAt` is null and the match is not
- * priced yet.
+ * `over` laid on `base`: each book of `over` replaces the same book of `base`, each over/under line
+ * on its own (a line is its OVER and UNDER), so the detail's other lines stay beside the list's 2.5.
+ */
+function overlay(base: RawMarkets, over: RawMarkets): RawMarkets {
+  const out = Object.assign(Object.create(null) as RawMarkets, base);
+  const lineOf = (selection: string) => OU_SELECTION.exec(selection)?.[2];
+  for (const [name, book] of Object.entries(over)) {
+    const under = out[name];
+    if (name !== 'OVER_UNDER' || under === undefined) {
+      out[name] = book;
+      continue;
+    }
+    const lines = new Set(Object.keys(book).map(lineOf));
+    const merged = Object.create(null) as Record<string, number>;
+    for (const [selection, price] of Object.entries(under)) {
+      if (!lines.has(lineOf(selection))) merged[selection] = price;
+    }
+    out[name] = Object.assign(merged, book);
+  }
+  return out;
+}
+
+/**
+ * The match as the pricing and event steps take it. Narobet's day list carries the three main books
+ * (1X2, double chance, the 2.5 line) of every match and is read every few minutes, so every match is
+ * priced from it; a detail adds Narobet's other books while it is fresh enough (`detailMaxAgeMs`).
+ * Of the two, the newer read wins each book it has, and the kickoff. `pricesAt` is when the older
+ * of the reads used was made, so every book is at least as fresh as the pricing step requires.
+ * With neither, `pricesAt` is null and the match is not priced.
  */
 export function narobetMatch(
   fixture: NarobetListFixture,
-  detail: { detail: NarobetDetail; readAt: Date } | null,
+  reads: NarobetMatchReads,
   now: Date,
 ): NarobetMatch {
-  const detailMarkets = detail === null ? {} : detail.detail.markets;
-  const useDetail = Object.keys(detailMarkets).length > 0;
-  const { markets, dropped } = marketsOf(useDetail ? detailMarkets : fixture.markets);
+  const { listAt, detail } = reads;
+  const listBooks = listAt === null ? NO_MARKETS : fixture.markets;
+  const hasList = listAt !== null && Object.keys(listBooks).length > 0;
+  const detailBooks = detail === null ? NO_MARKETS : detail.detail.markets;
+  const detailFresh =
+    detail !== null &&
+    Object.keys(detailBooks).length > 0 &&
+    now.getTime() - detail.readAt.getTime() <= reads.detailMaxAgeMs;
+  const detailNewer =
+    detail !== null && (listAt === null || detail.readAt.getTime() > listAt.getTime());
+  let books = NO_MARKETS;
+  let pricesAt: Date | null = null;
+  if (detailFresh && hasList) {
+    books = detailNewer ? overlay(listBooks, detailBooks) : overlay(detailBooks, listBooks);
+    pricesAt = detailNewer ? listAt : detail.readAt;
+  } else if (detailFresh) {
+    books = detailBooks;
+    pricesAt = detail.readAt;
+  } else if (hasList) {
+    books = listBooks;
+    pricesAt = listAt;
+  }
+  const { markets, dropped } = marketsOf(books);
   return {
     id: fixture.id,
     apiId: detail?.detail.apiId ?? null,
@@ -383,8 +444,8 @@ export function narobetMatch(
     country: fixture.country,
     home: fixture.home,
     away: fixture.away,
-    kickoff: detail?.detail.kickoff ?? fixture.kickoff,
-    pricesAt: detail === null ? null : detail.readAt,
+    kickoff: (detailNewer ? detail.detail.kickoff : null) ?? fixture.kickoff,
+    pricesAt,
     pastKickoff: fixture.status === 'SCHEDULED' && fixture.kickoff.getTime() <= now.getTime(),
     markets,
     dropped,
