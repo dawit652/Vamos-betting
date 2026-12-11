@@ -13,9 +13,11 @@
 # What it does, stopping at the first problem:
 #   1. refuses a checkout with uncommitted changes, or an env file that is not licensed
 #      (OPERATING_MODE and NEXT_PUBLIC_OPERATING_MODE must both be `licensed`);
-#   2. refuses when the compose file the running project was started with has lines this branch's
-#      lacks: settings that exist only on the server, which the deploy would drop (review them,
-#      put them in git, or rerun with ALLOW_DROPPED_SETTINGS=1). Lines the branch adds are fine;
+#   2. refuses when the compose file the running project was started with (this checkout's, as the
+#      last deploy checked it out: HEAD) has lines this branch's lacks, settings the deploy would
+#      drop (review them, add them to the branch, or rerun with ALLOW_DROPPED_SETTINGS=1). Lines the
+#      branch adds are fine. A docker-compose.prod.yml next to the env file is an old copy the
+#      running project does not use: it only gets a warning, never compare with or start from it;
 #   3. takes a database dump with infra/scripts/backup.sh (BACKUP_DIR, default /root/vamos-backups)
 #      and stops if it fails;
 #   4. tags the images the running containers use as <image>:before-<timestamp>, the way back;
@@ -53,20 +55,27 @@ fi
 
 git fetch origin "$BRANCH"
 
-# Settings only the server has: lines of the live compose file that this branch's lacks.
-LIVE_COMPOSE="$(dirname "$ENV_FILE")/docker-compose.prod.yml"
-if [[ -f "$LIVE_COMPOSE" ]]; then
-  DROPPED="$(git show "origin/$BRANCH:infra/docker-compose.prod.yml" |
-    diff "$LIVE_COMPOSE" - | sed -n 's/^< //p' || true)"
-  if [[ -n "$DROPPED" ]]; then
-    echo "these lines of $LIVE_COMPOSE are not in origin/$BRANCH and the deploy would drop them:" >&2
-    echo "$DROPPED" >&2
-    if [[ "${ALLOW_DROPPED_SETTINGS:-0}" != "1" ]]; then
-      echo "put them in git first (or review them and rerun with ALLOW_DROPPED_SETTINGS=1). Nothing changed." >&2
-      exit 1
-    fi
-    echo "dropping them (ALLOW_DROPPED_SETTINGS=1)" >&2
+# Settings the deploy would drop: lines of the compose file the running project was started with
+# that this branch's lacks. Deploys start it from this checkout (COMPOSE_FILE below), and step 1
+# refused local changes, so that file is HEAD's.
+DROPPED="$(diff <(git show HEAD:infra/docker-compose.prod.yml 2>/dev/null || true) \
+  <(git show "origin/$BRANCH:infra/docker-compose.prod.yml") | sed -n 's/^< //p' || true)"
+if [[ -n "$DROPPED" ]]; then
+  echo "these lines of the running compose file ($(pwd)/infra/docker-compose.prod.yml at HEAD) are not in origin/$BRANCH and the deploy would drop them:" >&2
+  echo "$DROPPED" >&2
+  if [[ "${ALLOW_DROPPED_SETTINGS:-0}" != "1" ]]; then
+    echo "add them to the branch first (or review them and rerun with ALLOW_DROPPED_SETTINGS=1). Nothing changed." >&2
+    exit 1
   fi
+  echo "dropping them (ALLOW_DROPPED_SETTINGS=1)" >&2
+fi
+# An old compose file next to the env file (/opt/nahubet-new/infra on the server) is not the running
+# project's: `docker compose` with it rebuilds services from old settings (11 Dec 2026: every feed
+# stopped until the scraper was recreated from this checkout).
+OLD_COMPOSE="$(dirname "$ENV_FILE")/docker-compose.prod.yml"
+if [[ -f "$OLD_COMPOSE" && "$(realpath "$OLD_COMPOSE")" != "$(realpath infra/docker-compose.prod.yml)" ]]; then
+  echo "note: $OLD_COMPOSE is not the running project's compose file ($(pwd)/infra/docker-compose.prod.yml):" >&2
+  echo "      never run docker compose with it; move it away when convenient." >&2
 fi
 
 export COMPOSE_FILE=infra/docker-compose.prod.yml
