@@ -81,7 +81,7 @@ describe('football-data.org league source files', () => {
     ['aliases-openfootball-en1.csv', 'aliases-openfootball-top-leagues.csv'].flatMap((file) =>
       read(file)
         .trim()
-        .split('\n')
+        .split(/\r?\n/)
         .slice(1)
         .map((line) => line.split(','))
         .filter(([kind, , , , scope]) => kind === 'competition' && scope === '')

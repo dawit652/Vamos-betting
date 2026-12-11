@@ -1,0 +1,26 @@
+# Text files are stored and checked out with LF on every machine (CI, the Linux server and Windows
+# PCs alike): Prettier checks endOfLine lf and some tests read data files line by line. Git tells
+# text from binary by itself; the types below are marked binary so their bytes are never touched.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.avif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.mp3 binary
+*.mp4 binary
+*.webm binary
+*.wav binary
+*.wasm binary
