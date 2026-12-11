@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 11 Dec, the server
-   runs `claude/mr-hulu1-in-place-of-mr-x` (`81a2281b`). This branch `claude/mr-p-phase2`: mr-p-only
-   matches (switch `pissbett_events`), the better board wins, Hulusport/mr-x removed (owner, 11 Dec),
-   migration 0094; deploy: docs/plans/mr-p-board.md "Deploy phases 2 and 3". Open: the live site lists
-   0 matches in mr-z1's leagues (nb-*) although `narobet_events` is on (needs Service health or an
-   admin-scope agent key to see why). Casino lobby uncommitted on `claude/casino-on-live`; next 0095.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 11 Dec 17:00Z the server
+   runs `claude/mr-p-phase2` (`135e7460`, worktree `../vamos-mr-z1`). Pushed, not deployed: Nahubet
+   `claude/mr-p-more-leagues` (mr-p reader: today + upcoming lists, league-name wipe fixed) and mr-p
+   `claude/more-leagues` (`da387d8`); deploy Nahubet first, then mr-p (docs/plans/mr-p-board.md Phase 3).
+   Owner: set `SCRAPER_NAROBET_DETAILS_PER_READ=120` (40 a read leaves most mr-z1 prices stale), stop
+   mr-hulu1/mr-x. Key "Nahu all" works. Casino lobby uncommitted on `claude/casino-on-live`; next 0095.
 
 ## Overview
 

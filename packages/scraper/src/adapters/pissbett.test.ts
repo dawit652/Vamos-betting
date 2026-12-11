@@ -195,6 +195,62 @@ describe("pissbett1's board from the snapshot", () => {
     expect([...later.events.keys()]).toEqual([7009]);
     expect(later.snapshotAt?.getTime()).toBe(SENT + 600_000);
   });
+
+  it("keeps each list's latest snapshot; a match in several is priced as of the newest", () => {
+    const upcoming = {
+      action: 'subscribeToUpcomingEvents',
+      requestId: 'upcoming-50--1',
+      total: 1264,
+      hasMore: true,
+      serverSentAt: SENT + 60_000,
+      teams: [{ id: 5, name: 'Fifth FC' }],
+      events: [event(7001), event(7004, { team1: { id: 5 }, team2: { id: 1 } })],
+    };
+    // Leaving a page: the same actions answer with the events as { id, r: 1 }, no markets.
+    const leftTop = {
+      action: 'subscribeToTopEvents',
+      requestId: 'unsubscribe-from-top-events',
+      total: 0,
+      serverSentAt: SENT + 90_000,
+      teams: [],
+      events: [{ id: 7001, r: 1 }],
+    };
+    const sports = {
+      action: 'subscribeToSports',
+      requestId: 'filter-sports-[50]-1-2',
+      serverSentAt: SENT + 120_000,
+      teams: [],
+      events: [event(7005, { team1: { id: 2 }, team2: { id: 5 } })],
+    };
+    const leftSports = { ...sports, serverSentAt: SENT + 150_000, events: [{ id: 7005, r: 1 }] };
+    const state = built([MENU, TOP, leftTop, upcoming, sports, leftSports]);
+    expect(state.snapshotAt?.getTime()).toBe(SENT + 120_000);
+    const at = (s: typeof state) =>
+      Object.fromEntries(
+        pissbettMatches(s, NOW).matches.map((m) => [m.id, (m.pricesAt?.getTime() ?? 0) - SENT]),
+      );
+    // 7003's away team is still unnamed; 7002 is tennis.
+    expect(at(state)).toEqual({ '7001': 60_000, '7004': 60_000, '7005': 120_000 });
+
+    // A later top snapshot replaces only the top list; an update reaches every list's copy.
+    const later = foldMrpPage(
+      state,
+      parseMrpPage(
+        page(
+          [
+            { ...TOP, serverSentAt: SENT + 600_000, events: [event(7009)] },
+            { action: 'update', events: [{ id: 7004, isLive: 1 }] },
+            // Updates carry the menu's counts and a few leagues: the names stay.
+            { action: 'update', menu: { live: 3 }, leagues: [{ id: 52, count: 9 }], teams: [] },
+          ],
+          { next: 20 },
+        ),
+      )!,
+    );
+    expect(at(later)).toEqual({ '7001': 60_000, '7004': 60_000, '7005': 120_000, '7009': 600_000 });
+    const live = pissbettMatches(later, NOW).matches.find((m) => m.id === '7004');
+    expect(live?.expired).toBe(true);
+  });
 });
 
 describe('pissbett1 markets', () => {

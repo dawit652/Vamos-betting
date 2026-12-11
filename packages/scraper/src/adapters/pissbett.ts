@@ -4,10 +4,12 @@ import { decimalToMilli } from './odds-price';
 
 /**
  * pissbett1's board as the owner's mr-p proxy serves it (owner, 10 Dec 2026: mr-p in place of mr-x;
- * docs/plans/mr-p-board.md). mr-p records what the site's home page receives over its WebSocket
- * (`GET /api/ws/messages`): the menu (sports, countries, leagues), then a snapshot of the top events
- * with their markets, then updates (names, counts, flags: no prices). So the board here is the latest
- * snapshot, priced as of the moment the site sent it. Read as a price source only: the pricing step
+ * docs/plans/mr-p-board.md). mr-p records what the site's page receives over its WebSocket
+ * (`GET /api/ws/messages`): the menu (sports, countries, leagues), then a snapshot of each list of
+ * matches the page subscribes to (the home page's top events; with mr-p's TARGET_THEN_PATHS also
+ * today's football and the soonest upcoming matches) with their markets, then updates (names,
+ * counts, flags: no prices). So the board here is the latest snapshot of each list, each match priced
+ * as of the newest snapshot that carries it. Read as a price source only: the pricing step
  * removes pissbett1's margin and applies ours, and only while the back office switch
  * `pissbett_pricing` is on. Pure: no I/O.
  */
@@ -75,9 +77,22 @@ export function parseMrpPage(body: string): MrpPage | null {
   };
 }
 
-/** One top event as the snapshot carried it (flags updated by later messages). */
+/**
+ * The site's lists of matches, by the action that answers a page's subscription: the top events
+ * (home page), the matches of a sport between two times (`/en/sport/pre-match/today/50`) and the
+ * soonest upcoming ones (`/en/sport/pre-match/upcoming`, 100 at most). Their events are alike.
+ */
+const LISTS: Readonly<Record<string, string>> = {
+  subscribeToTopEvents: 'top',
+  subscribeToSports: 'sports',
+  subscribeToUpcomingEvents: 'upcoming',
+};
+
+/** One event as a list's snapshot carried it (flags updated by later messages). */
 interface RawEvent {
   id: number;
+  /** When the site sent the snapshot that carried it (its prices are as of then). */
+  pricesAt: Date | null;
   startDate: number | null;
   isLive: boolean;
   blocked: boolean;
@@ -89,7 +104,7 @@ interface RawEvent {
   markets: unknown[];
 }
 
-/** What the reads so far built: names, and the latest snapshot of the top events. */
+/** What the reads so far built: names, and the latest snapshot of each list of matches. */
 export interface MrpState {
   /** mr-p's session the cursor belongs to, and the cursor (`since`). */
   sessionId: number | null;
@@ -97,8 +112,11 @@ export interface MrpState {
   leagues: Map<number, { name: string; countryId: number | null; sportId: number | null }>;
   countries: Map<number, string>;
   teams: Map<number, string>;
+  /** Each list's latest snapshot (LISTS), by event id. */
+  lists: Map<string, Map<number, RawEvent>>;
+  /** Every list's events in one: of an event in several, the copy of the newest snapshot. */
   events: Map<number, RawEvent>;
-  /** When the site sent the snapshot (its prices are as of then); null: no snapshot yet. */
+  /** When the site sent the newest snapshot; null: no snapshot yet. */
   snapshotAt: Date | null;
   /** The last answer reported dropped messages (cleared by the next snapshot). */
   gap: boolean;
@@ -110,16 +128,18 @@ export const newMrpState = (): MrpState => ({
   leagues: new Map(),
   countries: new Map(),
   teams: new Map(),
+  lists: new Map(),
   events: new Map(),
   snapshotAt: null,
   gap: false,
 });
 
-function rawEvent(e: Json): RawEvent | null {
+function rawEvent(e: Json, pricesAt: Date | null): RawEvent | null {
   const id = int(e.id);
   if (id === null) return null;
   return {
     id,
+    pricesAt,
     startDate: int(e.startDate),
     isLive: e.isLive === 1 || e.isLive === true,
     blocked: e.blocked === 1 || e.blocked === true,
@@ -157,9 +177,11 @@ function mergeNames(state: MrpState, d: Json): void {
 
 /**
  * Folds one answer into the state. A rebuilt session page (`reset`, or another session than the
- * cursor's) starts again from its messages; a menu replaces the names; a top-events snapshot replaces
- * the events (its `serverSentAt` is when its prices held); updates merge names and event flags (live,
- * blocked); counts and pings are ignored. The cursor moves to the answer's `next`.
+ * cursor's) starts again from its messages; a menu replaces the names; a list's snapshot replaces
+ * that list's events (its `serverSentAt` is when its prices held); the answer to leaving a page (the
+ * same action, its events `{ id, r: 1 }` without markets) is not a snapshot: the list keeps its last
+ * one, which ages out by its time; updates merge names and event flags (live, blocked); counts and
+ * pings are ignored. The cursor moves to the answer's `next`.
  */
 export function foldMrpPage(state: MrpState, page: MrpPage): MrpState {
   const s: MrpState =
@@ -172,34 +194,59 @@ export function foldMrpPage(state: MrpState, page: MrpPage): MrpState {
   for (const m of page.messages) {
     const d = m.data;
     if (!isObject(d)) continue;
-    if (d.menu !== undefined) {
+    // The menu is the socket's first message, without an action; updates carry `menu` too (counts
+    // only, with a few leagues): those merge, or every league would lose its name.
+    if (d.menu !== undefined && d.action === undefined) {
       s.leagues = new Map();
       s.countries = new Map();
       mergeNames(s, d);
-    } else if (d.action === 'subscribeToTopEvents') {
+    } else if (typeof d.action === 'string' && Object.hasOwn(LISTS, d.action)) {
       mergeNames(s, d);
-      const events = new Map<number, RawEvent>();
-      for (const e of Array.isArray(d.events) ? d.events : []) {
-        const raw = isObject(e) ? rawEvent(e) : null;
-        if (raw !== null) events.set(raw.id, raw);
-      }
-      s.events = events;
+      const raws = (Array.isArray(d.events) ? d.events : []).filter(isObject);
+      if (!raws.some((e) => Array.isArray(e.markets))) continue; // leaving a page: not a snapshot
       const sent = int(d.serverSentAt);
       const at = sent !== null ? new Date(sent) : new Date(m.at);
-      s.snapshotAt = Number.isNaN(at.getTime()) ? null : at;
+      const pricesAt = Number.isNaN(at.getTime()) ? null : at;
+      const events = new Map<number, RawEvent>();
+      for (const e of raws) {
+        const raw = rawEvent(e, pricesAt);
+        if (raw !== null) events.set(raw.id, raw);
+      }
+      s.lists.set(LISTS[d.action]!, events);
+      s.events = newestOf(s.lists);
+      if (pricesAt !== null && (s.snapshotAt === null || pricesAt > s.snapshotAt)) {
+        s.snapshotAt = pricesAt;
+      }
       s.gap = false;
     } else if (d.action === 'update') {
       mergeNames(s, d);
       for (const e of Array.isArray(d.events) ? d.events : []) {
         if (!isObject(e)) continue;
-        const held = s.events.get(int(e.id) ?? -1);
-        if (held === undefined) continue;
-        if (e.isLive !== undefined) held.isLive = e.isLive === 1 || e.isLive === true;
-        if (e.blocked !== undefined) held.blocked = e.blocked === 1 || e.blocked === true;
+        const id = int(e.id) ?? -1;
+        for (const list of s.lists.values()) {
+          const held = list.get(id);
+          if (held === undefined) continue;
+          if (e.isLive !== undefined) held.isLive = e.isLive === 1 || e.isLive === true;
+          if (e.blocked !== undefined) held.blocked = e.blocked === 1 || e.blocked === true;
+        }
       }
     }
   }
   return s;
+}
+
+/** Every list's events in one map: of an event in several lists, the copy of the newest snapshot. */
+function newestOf(lists: Map<string, Map<number, RawEvent>>): Map<number, RawEvent> {
+  const out = new Map<number, RawEvent>();
+  for (const list of lists.values()) {
+    for (const e of list.values()) {
+      const held = out.get(e.id);
+      if (held === undefined || (e.pricesAt?.getTime() ?? 0) > (held.pricesAt?.getTime() ?? 0)) {
+        out.set(e.id, e);
+      }
+    }
+  }
+  return out;
 }
 
 /** pissbett1's market code to the Vamos type, its selection codes and the kind of line. */
@@ -301,8 +348,8 @@ export function pissbettMarkets(markets: readonly unknown[]): {
 }
 
 /**
- * The football matches of the latest snapshot, as the board pipeline takes them: names from the
- * menu and the snapshot's teams, kickoff from `startDate`, priced as of the snapshot. A match is
+ * The football matches of the latest snapshots, as the board pipeline takes them: names from the
+ * menu and the snapshots' teams, kickoff from `startDate`, each priced as of its snapshot. A match is
  * `expired` once it is live, blocked or past its kickoff. One whose teams or league cannot be named
  * is left out (counted in `unnamed`).
  */
@@ -336,7 +383,7 @@ export function pissbettMatches(
       expired: e.isLive || e.blocked || kickoff.getTime() <= now.getTime(),
       markets,
       dropped,
-      pricesAt: state.snapshotAt,
+      pricesAt: e.pricesAt,
     });
   }
   return { matches, unnamed };

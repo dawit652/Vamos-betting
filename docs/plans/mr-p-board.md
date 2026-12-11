@@ -152,3 +152,28 @@ ssh root@13.140.208.4 "systemctl disable --now mr-hulu1; cd /opt/mr-x 2>/dev/nul
 
 The `SCRAPER_HULU_*` lines left in `/opt/nahubet-new/infra/.env.prod` are ignored. Then Back office →
 Feed → "mr-p prices" → "mr-p-only matches": List them, when the board counts look right.
+
+## Phase 3: more than the top events (11 Dec 2026, owner: "do both")
+
+Why mr-p had 5 leagues: it records only what its session page subscribes to, and the home page
+subscribes to the top events (48 matches, the big five). Measured live on 11 Dec: the site's
+`/en/sport/pre-match/today/50` subscribes to today's football (`subscribeToSports`, 86 matches, 50
+leagues) and `/en/sport/pre-match/upcoming` to the soonest 100 (`subscribeToUpcomingEvents`, 57
+leagues, of 1,264); their events are shaped like the top events. The upcoming page subscribes only
+when reached inside the site (its link on `/en/sport/pre-match`), and only in the desktop layout
+(at 800x600 the phone layout redirects to `/en/sport/pre-match/football`).
+
+- **mr-p** (branch `claude/more-leagues` of `dawit652/mr-p`, `da387d8`): `TARGET_THEN_PATHS` (pages the
+  session moves on to after the home page: its link, else the app's router) and `PAGE_VIEWPORT`.
+- **Reader** (branch `claude/mr-p-more-leagues`, `adapters/pissbett.ts`): keeps each list's latest
+  snapshot, each match priced as of the newest list carrying it; ignores the answer to leaving a page
+  (the same action, events `{ id, r: 1 }`, no markets). Also fixed: updates carry `menu` (counts), which
+  replaced the menu and wiped every league name after the first update of a session, so mr-p matches
+  went unnamed until the next session. Checked on a live recording: 155 matches, 58 leagues, all named.
+
+Deploy order (by the owner): **Nahubet first** (an older reader would take the answer to leaving a
+page as an empty top list), then mr-p: `git -C /opt/mr-p pull --ff-only origin claude/more-leagues`,
+add `PAGE_VIEWPORT=1366x768` and
+`TARGET_THEN_PATHS=/en/sport/pre-match/today/50,/en/sport/pre-match,/en/sport/pre-match/upcoming` to
+`/opt/mr-p/proxy.env`, `systemctl restart mr-p`. Its log then shows "moved on to ... by its link" three
+times per session.
