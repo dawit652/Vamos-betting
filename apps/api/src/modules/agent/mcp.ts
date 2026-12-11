@@ -30,7 +30,7 @@ const INSTRUCTIONS = [
   "Nahubet's live data. Nothing here places bets or pays money: every tool reads, except the writing tools of keys with an opt-in scope: admin_feed_review_resolve and admin_feed_review_resolve_many decide feed review items (feed_write: names, teams, items that move no money; trading_write: price moves, kickoffs, odds approvals; results_write: results), admin_betting_open (trading_write) opens betting on matches waiting in Odds approval when every check passes, admin_kickoff_confirm (trading_write) confirms a kickoff our sources cannot confirm once you checked it, admin_team_ratings_set (trading_write) sets a team's ratings by hand, admin_switch_set (settings_write) flips a feed switch; admin_kickoff_evidence shows why a kickoff is unconfirmed. They act as the admin who made the key and write only with confirm: true (otherwise a dry run says what would happen). Before a decision that changes a price, a rating, a kickoff or a result, check reliable sources (API-Football, the competition's official site, major sports media) and name them in evidence.",
   'Money is Ethiopian birr (ETB) as decimal strings; odds are decimal.',
   'Times are UTC (ISO 8601); fields ending in Addis are Addis Ababa time (UTC+3), where each business day runs midnight to midnight.',
-  "No player's personal data is returned. The odds boards are called mr-x and mr-z.",
+  "No player's personal data is returned. The odds boards are called mr-z1 and mr-p: admin_board_matches, admin_board_leagues and admin_board_results show what the scraper last read from each (its matches and prices, its leagues, its own matches' results), as fresh as that read.",
   "Call `about` for the date and time now and this key's scopes.",
 ].join(' ');
 

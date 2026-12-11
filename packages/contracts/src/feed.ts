@@ -24,7 +24,7 @@ import { Id, IsoDateTime, OddsMilli, Santim } from './common';
  * - `PUT /admin/feed/competitions/:id` is listed with its strictest permission,
  *   `settings.edit`; a request that only turns flags off needs just
  *   `trading.status` (`competitionPolicyPermission`).
- * - `PUT /admin/feed/hulusport`, `PUT /admin/feed/narobet` and `PUT /admin/feed/pissbett` likewise:
+ * - `PUT /admin/feed/narobet` and `PUT /admin/feed/pissbett` likewise:
  *   turning a board's prices on needs `settings.edit`, turning them off (back to our own prices)
  *   just `trading.status`.
  */
@@ -48,13 +48,12 @@ export const FEED_ROUTE_PERMISSIONS = {
   'PUT /admin/feed/competitions/:id': 'settings.edit',
   'GET /admin/feed/market-families': 'trading.view',
   'POST /admin/feed/market-families/:family/reset': 'settings.edit',
-  'GET /admin/feed/hulusport': 'trading.view',
-  'PUT /admin/feed/hulusport': 'settings.edit',
   'GET /admin/feed/narobet': 'trading.view',
   'PUT /admin/feed/narobet': 'settings.edit',
   'PUT /admin/feed/narobet/events': 'settings.edit',
   'GET /admin/feed/pissbett': 'trading.view',
   'PUT /admin/feed/pissbett': 'settings.edit',
+  'PUT /admin/feed/pissbett/events': 'settings.edit',
   'GET /admin/feed/apifootball': 'trading.view',
   'PUT /admin/feed/apifootball': 'settings.edit',
 } as const satisfies Record<string, StaffPermission>;
@@ -72,7 +71,7 @@ export const FEED_ADAPTERS = [
   'therundown',
   'theoddsapi',
   'apifootball',
-  // mr-hulu, written by the Hulusport reader (docs/scraper.md R15), never fetched.
+  // mr-hulu (R15), retired with Hulusport on 11 Dec 2026: its source row stays, switched off.
   'hulu',
 ] as const;
 export const FEED_DATA_CLASSES = ['fixtures', 'results'] as const;
@@ -289,11 +288,11 @@ export const SetSourceEnabledResponse = z.object({ source: SourceHealthView });
 export type SetSourceEnabledResponse = z.infer<typeof SetSourceEnabledResponse>;
 
 // ---------------------------------------------------------------------------
-// Hulusport prices (GET /admin/feed/hulusport, PUT /admin/feed/hulusport; docs/plans/hulusport-feed.md).
+// A competitor board as the scraper last read it (mr-z1's Narobet, mr-p's pissbett1).
 
-/** What the scraper last read from the mr-x board of Hulusport prices. */
-export const HulusportBoardView = z.object({
-  /** Upcoming matches on the board (with odds mr-x has read). */
+/** What the scraper last read from a board. */
+export const BoardOddsView = z.object({
+  /** Upcoming matches on the board (with odds the board's proxy has read). */
   upcoming: z.number().int().nonnegative(),
   /** Of those, linked to a Nahubet match by their two teams and kickoff. */
   linked: z.number().int().nonnegative(),
@@ -313,46 +312,38 @@ export const HulusportBoardView = z.object({
     }),
   ),
 });
-export type HulusportBoardView = z.infer<typeof HulusportBoardView>;
-
-export const HulusportPricingResponse = z.object({
-  /** On: matches with fresh Hulusport prices take them, with our margin. Off: our own prices. */
-  enabled: z.boolean(),
-  updatedAt: IsoDateTime.nullable(),
-  updatedBy: z.string().nullable(),
-  /** Hulusport prices older than this are not used. */
-  maxAgeMinutes: z.number().int().positive(),
-  board: HulusportBoardView,
-  /** Hulusport matches Nahubet does not list itself, shown as matches of their own. */
-  events: z.object({
-    upcoming: z.number().int().nonnegative(),
-    bettingOpen: z.number().int().nonnegative(),
-    /** Kicked off more than two hours ago and no result yet: a person enters it. */
-    awaitingResultTotal: z.number().int().nonnegative(),
-    awaitingResult: z.array(
-      z.object({
-        eventId: z.string(),
-        gameId: z.number().int(),
-        competition: z.string(),
-        home: z.string(),
-        away: z.string(),
-        kickoff: IsoDateTime,
-      }),
-    ),
-  }),
-});
-export type HulusportPricingResponse = z.infer<typeof HulusportPricingResponse>;
-
-export const SetHulusportPricingRequest = z.strictObject({ enabled: z.boolean() });
-export type SetHulusportPricingRequest = z.infer<typeof SetHulusportPricingRequest>;
+export type BoardOddsView = z.infer<typeof BoardOddsView>;
 
 // ---------------------------------------------------------------------------
 // Narobet prices (GET /admin/feed/narobet, PUT /admin/feed/narobet; docs/plans/narobet-feed.md).
 
+/** A board's own matches (switch `narobet_events` or `pissbett_events`): the switch and counts. */
+export const BoardEventsView = z.object({
+  enabled: z.boolean(),
+  horizonDays: z.number().int().min(1).max(30),
+  updatedAt: IsoDateTime.nullable(),
+  updatedBy: z.string().nullable(),
+  upcoming: z.number().int().nonnegative(),
+  bettingOpen: z.number().int().nonnegative(),
+  /** Kicked off more than two hours ago and no result yet. */
+  awaitingResultTotal: z.number().int().nonnegative(),
+  awaitingResult: z.array(
+    z.object({
+      eventId: z.string(),
+      gameId: z.number().int(),
+      competition: z.string(),
+      home: z.string(),
+      away: z.string(),
+      kickoff: IsoDateTime,
+    }),
+  ),
+});
+export type BoardEventsView = z.infer<typeof BoardEventsView>;
+
 export const NarobetPricingResponse = z.object({
   /**
    * On: matches Nahubet already prices take Narobet's fresh prices for the markets we price, with
-   * our margin (Hulusport's come first while its switch is on). Off: our own prices.
+   * our margin (of two boards quoting a match, the better one wins). Off: our own prices.
    */
   enabled: z.boolean(),
   updatedAt: IsoDateTime.nullable(),
@@ -367,32 +358,13 @@ export const NarobetPricingResponse = z.object({
       maxAgeMinutes: z.number().int().positive(),
     }),
   ),
-  /** What the scraper last read from mr-z (the same counts as Hulusport's board). */
-  board: HulusportBoardView,
+  /** What the scraper last read from mr-z (the same counts as every board). */
+  board: BoardOddsView,
   /**
    * Narobet matches Nahubet does not list, shown as matches of their own (switch `narobet_events`,
    * docs/plans/narobet-events.md): off by default; listed up to `horizonDays` ahead.
    */
-  events: z.object({
-    enabled: z.boolean(),
-    horizonDays: z.number().int().min(1).max(30),
-    updatedAt: IsoDateTime.nullable(),
-    updatedBy: z.string().nullable(),
-    upcoming: z.number().int().nonnegative(),
-    bettingOpen: z.number().int().nonnegative(),
-    /** Kicked off more than two hours ago and no result yet. */
-    awaitingResultTotal: z.number().int().nonnegative(),
-    awaitingResult: z.array(
-      z.object({
-        eventId: z.string(),
-        gameId: z.number().int(),
-        competition: z.string(),
-        home: z.string(),
-        away: z.string(),
-        kickoff: IsoDateTime,
-      }),
-    ),
-  }),
+  events: BoardEventsView,
 });
 export type NarobetPricingResponse = z.infer<typeof NarobetPricingResponse>;
 
@@ -405,7 +377,7 @@ export type SetNarobetPricingRequest = z.infer<typeof SetNarobetPricingRequest>;
 export const PissbettPricingResponse = z.object({
   /**
    * On: matches Nahubet already prices take pissbett1's fresh prices for the markets we price, with
-   * our margin (Narobet's come first while its switch is on). Off: our own prices.
+   * our margin (of two boards quoting a match, the better one wins). Off: our own prices.
    */
   enabled: z.boolean(),
   updatedAt: IsoDateTime.nullable(),
@@ -418,7 +390,12 @@ export const PissbettPricingResponse = z.object({
     }),
   ),
   /** What the scraper last read from mr-p (the same counts as the other boards). */
-  board: HulusportBoardView,
+  board: BoardOddsView,
+  /**
+   * pissbett1 matches Nahubet does not list, shown as matches of their own (switch
+   * `pissbett_events`, docs/plans/mr-p-board.md phase 2): off by default.
+   */
+  events: BoardEventsView,
 });
 export type PissbettPricingResponse = z.infer<typeof PissbettPricingResponse>;
 
@@ -453,6 +430,10 @@ export const SetNarobetEventsRequest = z
     message: 'enabled or horizonDays is required',
   });
 export type SetNarobetEventsRequest = z.infer<typeof SetNarobetEventsRequest>;
+
+/** PUT /admin/feed/pissbett/events: the same body as Narobet's. */
+export const SetPissbettEventsRequest = SetNarobetEventsRequest;
+export type SetPissbettEventsRequest = SetNarobetEventsRequest;
 
 // ---------------------------------------------------------------------------
 // Competition policy (GET /admin/feed/competitions, PUT /admin/feed/competitions/:id).

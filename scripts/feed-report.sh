@@ -103,8 +103,8 @@ from drizzle.__drizzle_migrations;
 \endif
 \echo ===== 22. Feed switches (back office Feed page; changed = when)
 select key, left(value::text, 120) as value, to_char(updated_at, 'MM-DD HH24:MI') as changed from settings
-where key in ('hulusport_pricing', 'narobet_pricing', 'narobet_events', 'board_risk_limits') order by key;
-\echo ===== 23. Board prices (mr-x = hulusport, mr-z = narobet): rows, linked to our matches, fresh
+where key in ('narobet_pricing', 'narobet_events', 'pissbett_pricing', 'pissbett_events', 'board_risk_limits') order by key;
+\echo ===== 23. Board prices (mr-z = narobet, mr-p = pissbett): rows, linked to our matches, fresh
 select board, count(*) as rows, count(*) filter (where kickoff > now()) as upcoming,
   count(*) filter (where kickoff > now() and event_id is not null) as upcoming_linked,
   count(*) filter (where kickoff > now() and event_id is null) as upcoming_unlinked,
@@ -206,7 +206,7 @@ docker compose logs --since 6h --no-color scraper 2>&1 | grep -o '"msg":"[^"]*"'
 echo "===== 34. Warnings and errors by message in the last 24 hours (scraper, worker, api)"
 docker compose logs --since 24h --no-color scraper worker api 2>&1 | grep -E '"level":(40|50)' \
   | grep -o '"msg":"[^"]*"' | sort | uniq -c | sort -rn | head -20
-echo "===== 35. mr-z as the scraper reaches it (mr-x is Hulusport's API, read by the scraper itself: see the service status and section 23)"
+echo "===== 35. mr-z as the scraper reaches it (mr-p: see the service status and section 23)"
 docker compose exec -T scraper node -e '
 const clean = (v) => JSON.stringify(v, (k, x) => (typeof x === "string" && /https?:|@/.test(x) ? "[hidden]" : x));
 const probe = async (name, env, path, pick) => {

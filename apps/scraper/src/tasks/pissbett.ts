@@ -1,6 +1,7 @@
 import {
   findEventByTeams,
   getBoardPricing,
+  getPissbettEvents,
   reportServiceFailure,
   reportServiceOk,
   upsertBoardOdds,
@@ -19,6 +20,12 @@ import {
 import type { ScraperContext } from '../context';
 import { plain, proxyProblem } from '../lib/board-proxy';
 import { intervalTask, type IntervalTask } from '../lib/interval';
+import {
+  sweepPissbettEvents,
+  syncPissbettEvents,
+  type BoardEntry,
+  type NarobetEventsSummary,
+} from '../pipeline/board-events';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
 
 /**
@@ -29,6 +36,9 @@ import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run
  * board only while the back office switch `pissbett_pricing` is on, and only for markets Nahubet
  * already prices (event-pricing.ts, boardRule). mr-p records what pissbett1's home page receives over
  * its WebSocket; reading it makes mr-p ask pissbett1 nothing.
+ *
+ * While the switch `pissbett_events` is on, its matches in leagues we do not list become events of
+ * their own (board-events.ts, phase 2 of the plan).
  *
  * Team names resolve as every source's do (rule N2: aliases, catalogue names, the name without its
  * legal form); a name that does not resolve leaves the match unlinked.
@@ -70,6 +80,8 @@ export interface PissbettReadSummary {
   pages: number;
   /** When pissbett1 sent the snapshot (its prices hold as of then); null: none yet. */
   snapshotAt: string | null;
+  /** mr-p-only matches (switch `pissbett_events`); absent when the snapshot had none to list. */
+  boardEvents?: NarobetEventsSummary;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -131,6 +143,7 @@ export async function readPissbettBoard(
   summary.unnamed = unnamed;
   const index = await aliasIndexCache(ctx).get('football');
   const rows: BoardOddsInput[] = [];
+  const entries: BoardEntry[] = [];
   for (const match of matches) {
     if (match.pricesAt === null || match.markets.length === 0 || match.expired) {
       summary.skipped += 1;
@@ -164,6 +177,13 @@ export async function readPissbettBoard(
     }
     if (eventId !== null) summary.linked += 1;
     const sameTeam = ids.homeTeamId !== null && ids.homeTeamId === ids.awayTeamId;
+    entries.push({
+      match,
+      competitionId: ids.competitionId,
+      homeTeamId: sameTeam ? null : ids.homeTeamId,
+      awayTeamId: sameTeam ? null : ids.awayTeamId,
+      eventId,
+    });
     rows.push({
       sourceKey: `${PISSBETT_BOARD}:${match.id}`,
       board: 'pissbett',
@@ -181,6 +201,7 @@ export async function readPissbettBoard(
     });
   }
   await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
+  summary.boardEvents = await syncPissbettEvents(ctx, entries, now);
   ctx.logger.info({ ...summary }, 'pissbett board read');
   return summary;
 }
@@ -195,16 +216,18 @@ export async function mrpProblem(
 }
 
 /**
- * Whether pissbett1's board is read: while `pissbett_pricing` is on (owner, 23 Nov 2026: an API
+ * Whether pissbett1's board is read: while `pissbett_pricing` or `pissbett_events` is on (owner, 23 Nov 2026: an API
  * switched off is not called and raises no alert).
  */
 export async function pissbettReadWanted(ctx: Pick<ScraperContext, 'db'>): Promise<boolean> {
-  return (await getBoardPricing(ctx.db, 'pissbett')).enabled;
+  return (
+    (await getBoardPricing(ctx.db, 'pissbett')).enabled || (await getPissbettEvents(ctx.db)).enabled
+  );
 }
 
 /**
- * The interval task, or null when SCRAPER_PISSBETT_URL is not set. While its switch is off it calls
- * nothing. The service status key is `mrp` (Service health, alerts).
+ * The interval task, or null when SCRAPER_PISSBETT_URL is not set. While both its switches are off it
+ * calls nothing; it only closes the stale prices of mr-p-only matches. The service status key is `mrp` (Service health, alerts).
  */
 export function pissbettTask(ctx: ScraperContext): IntervalTask | null {
   const { url, intervalMs } = ctx.config.scraper.pissbett;
@@ -222,6 +245,9 @@ export function pissbettTask(ctx: ScraperContext): IntervalTask | null {
       } catch (error) {
         await reportServiceFailure(ctx.db, 'mrp', ctx.clock(), (error as Error).message);
         throw error;
+      } finally {
+        // Also after a failed read: stale prices must not stay open.
+        await sweepPissbettEvents(ctx, ctx.clock());
       }
     },
     logger: ctx.logger,

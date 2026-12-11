@@ -6,7 +6,6 @@ import type {
   FeedCompetitionsResponse,
   FeedHealthResponse,
   FeedReviewKind,
-  HulusportPricingResponse,
   NarobetPricingResponse,
   PissbettPricingResponse,
   ApiFootballPricingResponse,
@@ -234,139 +233,6 @@ function CreditPanel({ credit }: { credit: CreditKeyView }) {
   );
 }
 
-/**
- * Hulusport prices (docs/plans/hulusport-feed.md): the on/off switch and what the mr-x board
- * delivers. On, every match with fresh Hulusport prices takes them (with our margin) for the
- * markets it already has; off, or when the prices go stale, our own prices come back.
- */
-function HulusportPanel() {
-  const { can } = useSession();
-  const view = useFetch<HulusportPricingResponse>('/admin/feed/hulusport');
-  const data = view.data;
-  const toggle = async () => {
-    if (data === null) return;
-    await api<HulusportPricingResponse>('/admin/feed/hulusport', {
-      method: 'PUT',
-      body: { enabled: !data.enabled },
-    });
-    view.reload();
-  };
-  // Turning on needs settings access; turning off (back to our prices) trading access is enough.
-  const allowed = data !== null && (data.enabled ? can('trading.status') : can('settings.edit'));
-  return (
-    <>
-      <h2>mr-x prices</h2>
-      <Loading loading={view.loading && data === null} error={view.error} />
-      {data !== null && (
-        <section className="panel" aria-label="mr-x prices" style={{ marginBottom: 12 }}>
-          <p>
-            <Badge
-              value={data.enabled ? 'On: mr-x prices' : 'Off: our own prices'}
-              tone={data.enabled ? 'warn' : 'good'}
-            />{' '}
-            {allowed ? (
-              <ActionButton
-                label={data.enabled ? 'Switch to our prices' : 'Use mr-x prices'}
-                onAction={toggle}
-              />
-            ) : (
-              <span className="muted small">no access</span>
-            )}
-          </p>
-          <p className="muted small">
-            {data.updatedAt === null
-              ? 'Never switched.'
-              : `Last switched ${formatDateTime(data.updatedAt)} by ${data.updatedBy ?? ''}.`}{' '}
-            mr-x prices older than {data.maxAgeMinutes} minutes are not used.
-          </p>
-          <p>
-            Board last read: {ageText(data.board.lastReadAt)}. Newest mr-x price:{' '}
-            {ageText(data.board.newestPricesAt)}. Upcoming matches: {data.board.upcoming}, linked to
-            our matches: {data.board.linked}, with fresh prices: {data.board.fresh}.
-          </p>
-          <p>
-            mr-x-only matches on the site: {data.events.upcoming} upcoming,{' '}
-            {data.events.bettingOpen} open for betting. Their results are entered by hand.
-          </p>
-          {data.events.awaitingResultTotal > 0 && (
-            <details open>
-              <summary>
-                <Badge
-                  value={`${data.events.awaitingResultTotal} waiting for a result`}
-                  tone="warn"
-                />
-              </summary>
-              <p className="muted small">
-                Open a match and enter its final score (and half-time score) to settle its bets.
-              </p>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Kickoff</th>
-                      <th>Game</th>
-                      <th>League</th>
-                      <th>Match</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.events.awaitingResult.map((e) => (
-                      <tr key={e.eventId}>
-                        <td>{formatDateTime(e.kickoff)}</td>
-                        <td>
-                          <Link href={`/trading/${e.eventId}`}>{e.gameId}</Link>
-                        </td>
-                        <td>{e.competition}</td>
-                        <td>
-                          {e.home} v {e.away}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-          {data.board.unlinked.length > 0 && (
-            <details>
-              <summary>Not linked ({data.board.unlinked.length} shown)</summary>
-              <p className="muted small">
-                Add an alias under Aliases for a team name we do not know; a match whose names are
-                known but that we do not list is simply not priced from mr-x.
-              </p>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Kickoff</th>
-                      <th>mr-x league</th>
-                      <th>Match</th>
-                      <th>Names known</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.board.unlinked.map((m) => (
-                      <tr key={`${m.kickoff}|${m.home}|${m.away}`}>
-                        <td>{formatDateTime(m.kickoff)}</td>
-                        <td>{m.competition}</td>
-                        <td>
-                          {m.home} v {m.away}
-                        </td>
-                        <td>{m.teamsResolved ? 'yes (we do not list it)' : 'no'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-        </section>
-      )}
-    </>
-  );
-}
-
-/** "20 minutes" or "7 hours". */
 const minutesText = (minutes: number) =>
   minutes % 60 === 0 && minutes >= 60 ? `${minutes / 60} hours` : `${minutes} minutes`;
 
@@ -431,8 +297,8 @@ function ApiFootballPanel() {
 /**
  * pissbett1 prices through mr-p (docs/plans/mr-p-board.md): the on/off switch and what its board
  * delivers. On, a match we already price takes pissbett1's fresh prices (with our margin) for the
- * markets it already has, unless fresh mr-x or mr-z prices come first; off, or when the prices go
- * stale, our own prices come back.
+ * markets it already has, unless mr-z covers more of them; off, or when the prices go stale, our own
+ * prices come back.
  */
 function PissbettPanel() {
   const { can } = useSession();
@@ -448,6 +314,16 @@ function PissbettPanel() {
   };
   // Turning on needs settings access; turning off (back to our prices) trading access is enough.
   const allowed = data !== null && (data.enabled ? can('trading.status') : can('settings.edit'));
+  const toggleEvents = async () => {
+    if (data === null) return;
+    await api<PissbettPricingResponse>('/admin/feed/pissbett/events', {
+      method: 'PUT',
+      body: { enabled: !data.events.enabled },
+    });
+    view.reload();
+  };
+  const eventsAllowed =
+    data !== null && (data.events.enabled ? can('trading.status') : can('settings.edit'));
   return (
     <>
       <h2>mr-p prices</h2>
@@ -472,8 +348,8 @@ function PissbettPanel() {
             {data.updatedAt === null
               ? 'Never switched.'
               : `Last switched ${formatDateTime(data.updatedAt)} by ${data.updatedBy ?? ''}.`}{' '}
-            Only matches we already list, and only the markets we price; fresh mr-x and mr-z prices
-            come first. mr-p prices are used up to{' '}
+            Only matches we already list, and only the markets we price; when another board also
+            quotes a match, the one covering more markets wins. mr-p prices are used up to{' '}
             {data.freshness
               .map((step) =>
                 step.withinMinutes === null
@@ -487,6 +363,33 @@ function PissbettPanel() {
             Board last read: {ageText(data.board.lastReadAt)}. Newest mr-p price:{' '}
             {ageText(data.board.newestPricesAt)}. Upcoming matches: {data.board.upcoming}, linked to
             our matches: {data.board.linked}, with fresh prices: {data.board.fresh}.
+          </p>
+          <h3>mr-p-only matches</h3>
+          <p>
+            <Badge
+              value={data.events.enabled ? 'On: listed' : 'Off: not listed'}
+              tone={data.events.enabled ? 'warn' : 'good'}
+            />{' '}
+            {eventsAllowed ? (
+              <ActionButton
+                label={data.events.enabled ? 'Stop listing them' : 'List them'}
+                onAction={toggleEvents}
+              />
+            ) : (
+              <span className="muted small">no access</span>
+            )}
+          </p>
+          <p className="muted small">
+            mr-p matches in leagues we do not list, priced from mr-p with our margin, never with our
+            league or team and never friendlies. Each pays out at most the board cap under Settings.
+            Results come from API-Football (matched by team names and kickoff).{' '}
+            {data.events.updatedAt === null
+              ? 'Never switched.'
+              : `Last changed ${formatDateTime(data.events.updatedAt)} by ${data.events.updatedBy ?? ''}.`}
+          </p>
+          <p>
+            Upcoming mr-p-only matches: {data.events.upcoming}, with betting open:{' '}
+            {data.events.bettingOpen}, waiting for a result: {data.events.awaitingResultTotal}.
           </p>
           {data.board.unlinked.length > 0 && (
             <details>
@@ -510,8 +413,8 @@ function PissbettPanel() {
 /**
  * Narobet prices through mr-z (docs/plans/narobet-feed.md): the on/off switch and what mr-z's board
  * delivers. On, a match we already price takes Narobet's fresh prices (with our margin) for the
- * markets it already has, unless fresh mr-x prices come first; off, or when the prices go stale,
- * our own prices come back. Narobet-only matches (docs/plans/narobet-events.md) have a switch of
+ * markets it already has, unless mr-p covers more of them; off, or when the prices go stale, our
+ * own prices come back. Narobet-only matches (docs/plans/narobet-events.md) have a switch of
  * their own and a horizon in days.
  */
 function NarobetPanel() {
@@ -562,8 +465,8 @@ function NarobetPanel() {
             {data.updatedAt === null
               ? 'Never switched.'
               : `Last switched ${formatDateTime(data.updatedAt)} by ${data.updatedBy ?? ''}.`}{' '}
-            Only matches we already list, and only the markets we price; fresh mr-x prices come
-            first. mr-z prices are used up to{' '}
+            Only matches we already list, and only the markets we price; when another board also
+            quotes a match, the one covering more markets wins. mr-z prices are used up to{' '}
             {data.freshness
               .map((step) =>
                 step.withinMinutes === null
@@ -600,7 +503,7 @@ function NarobetPanel() {
           <p className="muted small">
             mr-z matches in leagues we do not list, priced from mr-z with our margin, never with our
             league or team and never club friendlies. Each pays out at most the cap under Settings,
-            &ldquo;Caps for mr-x-only and mr-z-only matches&rdquo;. Results come from API-Football.{' '}
+            &ldquo;Caps for mr-z-only and mr-p-only matches&rdquo;. Results come from API-Football.{' '}
             {data.events.updatedAt === null
               ? 'Never switched.'
               : `Last changed ${formatDateTime(data.events.updatedAt)} by ${data.events.updatedBy ?? ''}.`}
@@ -721,7 +624,6 @@ export default function FeedOverviewPage() {
         <Link href="/feed/aliases">Aliases</Link>
         <Link href="/feed/families">Market families</Link>
       </PageHeader>
-      <HulusportPanel />
       <NarobetPanel />
       <PissbettPanel />
       <ApiFootballPanel />

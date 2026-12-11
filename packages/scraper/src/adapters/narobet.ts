@@ -1,6 +1,6 @@
 import { type MarketTypeCode, parseLine } from '@vamos/core';
 import type { MrzResult } from './apifootball-results';
-import type { BoardMarket } from './hulusport';
+import type { BoardMarket } from './board';
 import { decimalToMilli } from './odds-price';
 
 /**

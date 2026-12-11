@@ -148,7 +148,7 @@ export function createTasks(
     agentStatementsTask(ctx),
     // Alerts about the agent shops (big wins, repeated picks, cancels, late tickets, balances...).
     retailAlertsTask(ctx),
-    // A service down (payments, feeds, mr-x, mr-z): Telegram every 15 minutes, then "works again".
+    // A service down (payments, feeds, mr-z, mr-p): Telegram every 15 minutes, then "works again".
     serviceHealthTask(ctx),
     // The server's disk: Telegram from 85% full, every 6 hours while it lasts (owner, 30 Nov 2026).
     diskSpaceTask(ctx),

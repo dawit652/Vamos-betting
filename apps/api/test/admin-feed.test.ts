@@ -44,7 +44,7 @@ import {
 } from '@vamos/core';
 import {
   finishRun,
-  getHulusportPricing,
+  getBoardPricing,
   loadAliasInputs,
   openReviewItem,
   recordEventHeld,
@@ -414,6 +414,28 @@ describe('pissbett1 prices through mr-p (docs/plans/mr-p-board.md)', () => {
     );
     expect(off.enabled).toBe(false);
     expect(await auditActions('scrape.pissbett_pricing.updated')).toHaveLength(2);
+
+    // mr-p-only matches (phase 2): off by default; on needs settings.edit, off trading.status.
+    expect(view.events).toMatchObject({ enabled: false, horizonDays: 30, upcoming: 0 });
+    const eventsRefused = await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/pissbett/events', {
+      enabled: true,
+    });
+    expect(eventsRefused.statusCode).toBe(403);
+    const listing = PissbettPricingResponse.parse(
+      expectOk(
+        await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/pissbett/events', { enabled: true }),
+      ),
+    );
+    expect(listing.events.enabled).toBe(true);
+    expect(await auditActions('scrape.pissbett_events.updated')).toHaveLength(1);
+    const stopped = PissbettPricingResponse.parse(
+      expectOk(
+        await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/pissbett/events', {
+          enabled: false,
+        }),
+      ),
+    );
+    expect(stopped.events.enabled).toBe(false);
   });
 });
 
@@ -480,8 +502,8 @@ describe('Narobet prices (docs/plans/narobet-feed.md)', () => {
     expect(on.updatedBy).not.toBeNull();
     const audits = await auditActions('scrape.narobet_pricing.updated');
     expect(audits).toHaveLength(1);
-    // Hulusport's switch is a separate one.
-    expect((await getHulusportPricing(db)).enabled).toBe(false);
+    // mr-p's switch is a separate one.
+    expect((await getBoardPricing(db, 'pissbett')).enabled).toBe(false);
 
     const off = NarobetPricingResponse.parse(
       expectOk(await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/narobet', { enabled: false })),

@@ -1,5 +1,5 @@
 /**
- * The owner's board proxies, mr-z1 (Narobet) and mr-hulu1 (Hulusport), are the same software: a
+ * The owner's board proxies, mr-z1 (Narobet) and mr-p (pissbett1), are the same software: a
  * warmed browser session that passes the site's JSON through, with its own pacing, backoff and circuit
  * breaker, and a `/health` that says whether it can serve now. Owner, 8 Dec 2026: why a board is not
  * read shows in Service health, the Telegram alert and to the agent key, in plain words and without
@@ -17,7 +17,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 export const plain = (text: string): string =>
   text
     .replace(/https?:\/\/\S+/gi, '')
-    .replace(/(narobet|hulusport)(\.(bet|com|et))?/gi, 'the site')
+    .replace(/(narobet|pissbett1?)(\.(bet|com|et))?/gi, 'the site')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 160);

@@ -11,7 +11,6 @@ import { priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { sweepNarobetEvents } from '../src/pipeline/board-events';
 import { runNarobetResults } from '../src/tasks/board-results';
-import { hulusportReadWanted } from '../src/tasks/hulusport';
 import { narobetReadWanted, newNarobetReadState, readNarobetBoard } from '../src/tasks/narobet';
 import {
   ARSENAL_CHELSEA_JSON,
@@ -203,9 +202,14 @@ describe('Narobet odds through mr-z1', () => {
         'btts:',
         'ou:2.5',
       ]);
-      // Not a Hulusport row: the Hulusport board of the event stays empty.
+      // Not a mr-p row: the mr-p board of the event stays empty.
       expect(
-        await latestBoardOdds(h.ctx.db, { eventId, now: h.now(), maxAgeMs: 30 * MINUTE }),
+        await latestBoardOdds(h.ctx.db, {
+          eventId,
+          now: h.now(),
+          maxAgeMs: 30 * MINUTE,
+          board: 'pissbett',
+        }),
       ).toBeNull();
       const stored = await rows<{ source_key: string; board: string; event_id: string | null }>(
         `SELECT source_key, board, event_id FROM scrape_board_odds ORDER BY source_key`,
@@ -241,7 +245,7 @@ describe('Narobet odds through mr-z1', () => {
   );
 
   it(
-    'prices: Narobet over the markets we price while its switch is on and its prices fresh; Hulusport first',
+    'prices: Narobet over the markets we price while its switch is on and its prices fresh; the better board wins',
     async () => {
       const eventId = await createdEvent();
       const { fetchImpl } = serveMrz([mrzMatch({})]);
@@ -261,7 +265,7 @@ describe('Narobet odds through mr-z1', () => {
         minRatingMatches: 1,
         now: h.now(),
       };
-      const switchTo = (board: 'hulusport' | 'narobet', enabled: boolean) =>
+      const switchTo = (board: 'narobet' | 'pissbett', enabled: boolean) =>
         h.ctx.db.transaction((tx) => setBoardPricing(tx, board, enabled, actor));
 
       // Off (the default): our own prices.
@@ -282,7 +286,7 @@ describe('Narobet odds through mr-z1', () => {
       const expected = priceBoardMarket(narobet!.markets.find((m) => m.type === '1x2') as never)!;
       expect(on.markets.find((m) => m.type === '1x2')!.selections).toEqual(expected.selections);
 
-      // Teams not calibrated: Narobet never prices a whole match (rule O1h is Hulusport's only).
+      // Teams not calibrated: a board never prices a whole match (rule O1h left with Hulusport).
       const uncalibrated = await priceEvent(h.ctx.db, {
         ...input,
         homeRatings: null,
@@ -291,12 +295,13 @@ describe('Narobet odds through mr-z1', () => {
       expect(isBoardPricedKey(uncalibrated.key)).toBe(false);
       expect(uncalibrated).toMatchObject({ source: 'model', backsOpening: false });
 
-      // Hulusport first: with both switches on and a fresh Hulusport row, Hulusport's prices win.
+      // Of two boards the better one (owner, 11 Dec 2026): mr-p quotes only the 1X2, Narobet more of
+      // our markets, so Narobet wins although mr-p is fresher; mr-p alone wins.
       await h.ctx.db.transaction((tx) =>
         upsertBoardOdds(tx, [
           {
-            sourceKey: 'hulusport:77',
-            board: 'hulusport',
+            sourceKey: 'pissbett:77',
+            board: 'pissbett',
             competitionRaw: 'England - Premier League',
             homeRaw: 'Arsenal',
             awayRaw: 'Chelsea',
@@ -320,9 +325,12 @@ describe('Narobet odds through mr-z1', () => {
           },
         ]),
       );
-      await switchTo('hulusport', true);
-      expect((await priceEvent(h.ctx.db, input)).board?.name).toBe('hulusport');
-      await switchTo('hulusport', false);
+      await switchTo('pissbett', true);
+      expect((await priceEvent(h.ctx.db, input)).board?.name).toBe('narobet');
+      await switchTo('narobet', false);
+      expect((await priceEvent(h.ctx.db, input)).board?.name).toBe('pissbett');
+      await switchTo('narobet', true);
+      await switchTo('pissbett', false);
       expect((await priceEvent(h.ctx.db, input)).board?.name).toBe('narobet');
 
       // Too old for the time left to the kickoff (mr-z's re-read pace): our own prices again.
@@ -576,15 +584,14 @@ describe('Narobet-only results', () => {
     'a board is read only while one of its switches is on (owner, 23 Nov 2026)',
     async () => {
       h = await createHarness({ narobetUrl: MRZ });
-      const pricing = (board: 'hulusport' | 'narobet', enabled: boolean) =>
+      const pricing = (board: 'narobet' | 'pissbett', enabled: boolean) =>
         h.ctx.db.transaction((tx) => setBoardPricing(tx, board, enabled, actor));
       const events = (enabled: boolean) =>
         h.ctx.db.transaction((tx) => setNarobetEvents(tx, { enabled }, actor));
-      // Every switch is off by default: neither mr-x nor mr-z1 is called.
-      expect(await hulusportReadWanted(h.ctx)).toBe(false);
+      // Every switch is off by default: mr-z1 is not called; another board's switch changes nothing.
       expect(await narobetReadWanted(h.ctx)).toBe(false);
-      await pricing('hulusport', true);
-      expect(await hulusportReadWanted(h.ctx)).toBe(true);
+      await pricing('pissbett', true);
+      expect(await narobetReadWanted(h.ctx)).toBe(false);
       // mr-z1: either Narobet switch is enough.
       await events(true);
       expect(await narobetReadWanted(h.ctx)).toBe(true);

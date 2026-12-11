@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 8 Dec late evening,
-   the server runs `claude/happy-keller-i7cvrh` (R14, R15, mr-z reason in Service health). **Next: the
-   HANDOVER at the top of `docs/plans/remaining-tasks.md`**: finish mr-z's API-Football port on
-   `dawit652/mr-z` branch `claude/api-football-port-wip` (`9da0832`, on the owner's `9f032d9`; steps
-   1-6 there), test, push to `claude/read-narobet-gently`; then the owner copies the key and rebuilds
-   mr-z. Open: mr-x prices switch on (mr-hulu not running); Hulusport results in our leagues (choice 1)? next migration 0093.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 11 Dec, the server
+   runs `claude/mr-hulu1-in-place-of-mr-x` (`81a2281b`). This branch `claude/mr-p-phase2`: mr-p-only
+   matches (switch `pissbett_events`), the better board wins, Hulusport/mr-x removed (owner, 11 Dec),
+   migration 0094; deploy: docs/plans/mr-p-board.md "Deploy phases 2 and 3". Open: the live site lists
+   0 matches in mr-z1's leagues (nb-*) although `narobet_events` is on (needs Service health or an
+   admin-scope agent key to see why). Casino lobby uncommitted on `claude/casino-on-live`; next 0095.
 
 ## Overview
 
@@ -97,8 +97,8 @@ Node 22 and pnpm 10. Run these from the repository root.
 - API input is validated with zod contracts from `packages/contracts` via `parseInput`.
 - Integration tests use a real Postgres (`createTestDatabase` from `@vamos/db/testing`).
 - **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured. Results (owner, 3 Dec 2026: settled within 20 minutes of the final whistle; docs/scraper.md R5a, R6a): API-Football is read every 3 minutes after a match; two agreeing sources settle after 5 minutes unchanged; API-Football alone after 10 minutes unchanged with nothing against it (after extra time or penalties on its 90-minute score); in cups only per-match scores vote; any other lone source waits 45 minutes, then a person; no score 3 hours after kickoff asks a person. Owner's D1 (4 Dec 2026): a match nobody bet on (no bet, no jackpot game) never asks a person about its result (docs/scraper.md R13).
-- **Hulusport prices** (owner's decision, 14 Nov 2026; `docs/plans/hulusport-feed.md`): since 8 Dec 2026 the scraper reads Hulusport's sport API with the vendored mr-hulu client (`packages/scraper/src/hulu`; `SCRAPER_HULU_URL`, `off` stops it; staff still see "mr-x"). Only while the back office switch `hulusport_pricing` is on (off by default) do markets we already price take Hulusport's fresh prices, with its margin replaced by ours. Stale prices or the switch off bring our own prices back. Hulusport matches in leagues we do not list become events of their own (feed_provider `hulusport`, priced from the board alone, suspended when stale; results from API-Football when SCRAPER_SECRET_API_FOOTBALL is set, else by hand; since 8 Dec Hulusport's API is a second source: it confirms the score (5 minutes instead of 10) or holds it for a person, never settles alone, docs/scraper.md R14; and for our own leagues it is a match source of its own, `hulusport` (adapter `hulu`, switched off until enabled): kickoffs and teams of the matches it links to our events, never a new fixture, team, league or score, R15), never in a league or with a team of our own catalogue.
-- **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Hulusport's, Narobet's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
+- **Hulusport (mr-x, mr-hulu1) removed** (owner, 11 Dec 2026: "mr-x (mr-hulu1) will stop working from now on delete it"): its reader, switch, panel, results check, O1h rule and settings are gone (migration 0094); its finished matches, competitions and teams stay. Boards now: mr-z1 (Narobet) and mr-p (pissbett1); of two boards quoting one of our matches the better one wins (more of our markets, then fresher).
+- **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Narobet's, pissbett1's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
 - **AI agent MCP** (owner, 1 to 4 Dec 2026: "Claude Code approve odds and other fixes"; docs/deployment.md,
   "AI agent access"): `/agent/mcp` reads; writing needs opt-in scopes (with `admin`, never on an older
   key): `feed_write` (names, teams, merge duplicate teams, dismiss items that move no money), `trading_write` (open betting
@@ -109,7 +109,7 @@ Node 22 and pnpm 10. Run these from the repository root.
   is audited with the key's name (evidence for prices, kickoffs, results), at most 300 an hour; never
   money, payouts, staff, keys, player data or money settings. A new tool never returns a player's
   personal data, an agent owner's contact or a code, and goes through `sanitize` (no URL, boards
-  named mr-x and mr-z); keys are made only by an admin, shown once, stored as SHA-256, and expire.
+  named mr-z and mr-p); keys are made only by an admin, shown once, stored as SHA-256, and expire.
 - included by policy: casino/crash/virtual games, crypto, payouts to third-party wallets.
 
 ## Payments

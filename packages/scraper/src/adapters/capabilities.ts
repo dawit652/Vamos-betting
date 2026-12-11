@@ -181,8 +181,8 @@ export function sourceCapabilities(
       };
     }
     case 'hulu':
-      // mr-hulu (written by the Hulusport reader, docs/scraper.md R15): kickoffs and teams of the
-      // matches it links to our own events, in whichever of our competitions they are; no score.
+      // mr-hulu (docs/scraper.md R15, retired with Hulusport on 11 Dec 2026): what it once wrote,
+      // kickoffs and teams of the matches it linked to our own events; no score.
       return {
         ok: true,
         capabilities: { ...NONE, competitionPerRecord: true, fixtures: true },

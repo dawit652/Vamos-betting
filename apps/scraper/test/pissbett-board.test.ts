@@ -1,6 +1,7 @@
-import { latestBoardOdds, setBoardPricing } from '@vamos/db';
+import { latestBoardOdds, setBoardPricing, setPissbettEvents, upsertBoardOdds } from '@vamos/db';
 import { afterEach, describe, expect, it } from 'vitest';
-import { priceEvent } from '../src/pipeline/event-pricing';
+import { sweepPissbettEvents } from '../src/pipeline/board-events';
+import { betterBoard, priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { pissbettReadWanted, readPissbettBoard } from '../src/tasks/pissbett';
 import {
@@ -61,14 +62,14 @@ const market = (code: string, prices: Record<string, number>, handicap = '') => 
 /** mr-p's messages: the menu, then a snapshot of two top events (ours, and an unknown one). */
 function serveMrp(sentAt: Date) {
   const seen: string[] = [];
-  const event = (id: number, team1: number, team2: number) => ({
+  const event = (id: number, team1: number, team2: number, league = 52, country = 47) => ({
     id,
     isLive: 0,
     blocked: 0,
     startDate: KICKOFF.getTime() / 1000,
     sport: { id: 50 },
-    country: { id: 47 },
-    league: { id: 52 },
+    country: { id: country },
+    league: { id: league },
     team1: { id: team1 },
     team2: { id: team2 },
     markets: [
@@ -86,8 +87,14 @@ function serveMrp(sentAt: Date) {
       data: {
         menu: {},
         sports: [{ id: 50, name: 'Football' }],
-        countries: [{ id: 47, name: 'England' }],
-        leagues: [{ id: 52, name: 'Premier League', country: { id: 47 }, sport: { id: 50 } }],
+        countries: [
+          { id: 47, name: 'England' },
+          { id: 99, name: 'Kenya' },
+        ],
+        leagues: [
+          { id: 52, name: 'Premier League', country: { id: 47 }, sport: { id: 50 } },
+          { id: 53, name: 'Super League', country: { id: 99 }, sport: { id: 50 } },
+        ],
       },
     },
     {
@@ -103,7 +110,7 @@ function serveMrp(sentAt: Date) {
           { id: 3, name: 'Nobody United' },
           { id: 4, name: 'Nowhere Town' },
         ],
-        events: [event(8001, 1, 2), event(8002, 3, 4)],
+        events: [event(8001, 1, 2), event(8002, 3, 4, 53, 99)],
       },
     },
   ];
@@ -217,6 +224,106 @@ describe('pissbett1 odds through mr-p', () => {
       // A snapshot older than its limit: our own prices again.
       await h.pool.query(`UPDATE scrape_board_odds SET prices_at = prices_at - interval '4 hours'`);
       expect((await priceEvent(h.ctx.db, input)).board).toBeUndefined();
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'mr-p-only matches: a league we do not list becomes a match of its own while pissbett_events is on; stale prices suspend it',
+    async () => {
+      await createdEvent();
+      const { fetchImpl } = serveMrp(new Date(h.now().getTime() - 2 * MINUTE));
+      // Off (the default): nothing listed.
+      expect((await readPissbettBoard(h.ctx, fetchImpl)).boardEvents?.created).toBe(0);
+      expect(
+        await h.count(`SELECT count(*) AS n FROM events WHERE feed_provider = 'pissbett'`),
+      ).toBe(0);
+
+      await h.ctx.db.transaction((tx) => setPissbettEvents(tx, { enabled: true }, actor));
+      const again = serveMrp(new Date(h.now().getTime() - 2 * MINUTE));
+      const summary = await readPissbettBoard(h.ctx, again.fetchImpl);
+      // 8001 is our own match (priced by boardRule), 8002 is in Kenya's Super League.
+      expect(summary.boardEvents).toMatchObject({ created: 1 });
+      const listed = await rows<{ feed_ref: string; slug: string; open: number }>(
+        `SELECT e.feed_ref, c.slug,
+                (SELECT count(*)::int FROM markets m WHERE m.event_id = e.id AND m.status = 'open') AS open
+           FROM events e JOIN competitions c ON c.id = e.competition_id
+          WHERE e.feed_provider = 'pissbett'`,
+      );
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({ feed_ref: '8002' });
+      expect(listed[0]!.slug.startsWith('pb-')).toBe(true);
+      expect(listed[0]!.open).toBeGreaterThanOrEqual(3);
+
+      // Fresh: the sweep leaves it open; stale: it suspends its markets.
+      expect(await sweepPissbettEvents(h.ctx, h.now())).toBe(0);
+      await h.pool.query(`UPDATE scrape_board_odds SET prices_at = prices_at - interval '4 hours'`);
+      expect(await sweepPissbettEvents(h.ctx, h.now())).toBe(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'two boards on one match: the better one (more of our markets, then fresher) wins, whatever the order',
+    async () => {
+      expect(
+        betterBoard({ markets: 3, pricesAt: new Date(0) }, { markets: 1, pricesAt: new Date(9) }),
+      ).toBe(true);
+      expect(
+        betterBoard({ markets: 2, pricesAt: new Date(5) }, { markets: 2, pricesAt: new Date(9) }),
+      ).toBe(false);
+      expect(
+        betterBoard({ markets: 2, pricesAt: new Date(9) }, { markets: 2, pricesAt: new Date(5) }),
+      ).toBe(true);
+
+      const eventId = await createdEvent();
+      const { fetchImpl } = serveMrp(new Date(h.now().getTime() - 2 * MINUTE));
+      await readPissbettBoard(h.ctx, fetchImpl);
+      // mr-z quotes only the 1X2 of the same match (fresher): it came first before 11 Dec.
+      await h.ctx.db.transaction((tx) =>
+        upsertBoardOdds(tx, [
+          {
+            sourceKey: 'narobet:9001',
+            board: 'narobet',
+            competitionRaw: 'England - Premier League',
+            homeRaw: 'Arsenal',
+            awayRaw: 'Chelsea',
+            kickoff: KICKOFF,
+            homeTeamId: null,
+            awayTeamId: null,
+            eventId,
+            markets: [
+              {
+                type: '1x2',
+                line: null,
+                prices: [
+                  { code: '1', priceMilli: 2000 },
+                  { code: 'X', priceMilli: 3300 },
+                  { code: '2', priceMilli: 3900 },
+                ],
+              },
+            ],
+            pricesAt: new Date(h.now().getTime() - MINUTE),
+            observedAt: h.now(),
+            fixtureId: null,
+          },
+        ]),
+      );
+      await h.ctx.db.transaction(async (tx) => {
+        await setBoardPricing(tx, 'narobet', true, actor);
+        await setBoardPricing(tx, 'pissbett', true, actor);
+      });
+      const calibrated = { attack: 1.1, defence: 0.95, matches: 12 };
+      const priced = await priceEvent(h.ctx.db, {
+        competitionPricingSource: 'model' as const,
+        eventId,
+        homeRatings: calibrated,
+        awayRatings: { ...calibrated, attack: 0.9 },
+        minRatingMatches: 1,
+        now: h.now(),
+      });
+      expect(priced.board?.name).toBe('pissbett');
+      expect(priced.board!.markets).toBeGreaterThan(1);
     },
     TEST_TIMEOUT,
   );

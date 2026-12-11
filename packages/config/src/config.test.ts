@@ -655,7 +655,6 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: false,
       priceExpiryMinutes: 0,
       factoryMarkets: false,
-      hulu: { url: 'https://api.hulusport.com', matchesPerMinute: 30, proxy: null },
       narobet: { url: null, token: null, intervalMs: 300_000, daysAhead: 7, detailsPerRead: 40 },
       pissbett: { url: null, token: null, intervalMs: 120_000 },
     });
@@ -680,10 +679,6 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       SCRAPER_CAP_AT_BEST_PRICE: 'on',
       SCRAPER_PRICE_EXPIRY_MINUTES: '90',
       SCRAPER_FACTORY_MARKETS: 'on',
-      SCRAPER_HULU_URL: ' http://127.0.0.1:3100/ ',
-      SCRAPER_HULU_MATCHES_PER_MINUTE: '12',
-      SCRAPER_HULU_PROXY_URL: 'http://host.docker.internal:8082/',
-      SCRAPER_HULU_PROXY_TOKEN: ' hulu-t0ken ',
       SCRAPER_NAROBET_URL: 'http://host.docker.internal:8081/',
       SCRAPER_NAROBET_TOKEN: ' t0ken ',
       SCRAPER_NAROBET_INTERVAL_SECONDS: '600',
@@ -709,11 +704,6 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: true,
       priceExpiryMinutes: 90,
       factoryMarkets: true,
-      hulu: {
-        url: 'http://127.0.0.1:3100',
-        matchesPerMinute: 12,
-        proxy: { url: 'http://host.docker.internal:8082', token: 'hulu-t0ken' },
-      },
       narobet: {
         url: 'http://host.docker.internal:8081',
         token: 't0ken',
@@ -727,8 +717,8 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
         intervalMs: 300_000,
       },
     });
-    // `off` does not run the Hulusport reader at all.
-    expect(loadConfig({ SCRAPER_HULU_URL: 'off' }).scraper.hulu.url).toBeNull();
+    // The retired mr-x settings (removed 11 Dec 2026) left in an env file are ignored.
+    expect('hulu' in loadConfig({ SCRAPER_HULU_URL: 'off' }).scraper).toBe(false);
     // A blank contact (as in an env file) is "not set".
     expect(loadConfig({ SCRAPER_CONTACT: '' }).scraper.contact).toBeUndefined();
     // A blank priority list (as in an env file) is "not set": every competition is priority.
@@ -751,12 +741,6 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       ['SCRAPER_CAP_AT_BEST_PRICE', ['true', 'ON', '1', '']],
       ['SCRAPER_PRICE_EXPIRY_MINUTES', ['-1', '1441', 'abc', '1.5']],
       ['SCRAPER_FACTORY_MARKETS', ['true', 'ON', '1', '']],
-      [
-        'SCRAPER_HULU_URL',
-        ['127.0.0.1:3100', 'ftp://hulu', 'https://hulu.test/player', 'http://a b', 'OFF', ''],
-      ],
-      ['SCRAPER_HULU_MATCHES_PER_MINUTE', ['0', '51', '2.5', 'many']],
-      ['SCRAPER_HULU_PROXY_URL', ['host.docker.internal:8082', 'http://x/api/fetch', 'ftp://x']],
       ['SCRAPER_NAROBET_DAYS_AHEAD', ['0', '31', '2.5', 'week']],
       ['SCRAPER_NAROBET_DETAILS_PER_READ', ['0', '201', '2.5', 'all']],
       ['SCRAPER_PISSBETT_URL', ['host.docker.internal:8083', 'http://x/api/ws', 'ftp://x']],

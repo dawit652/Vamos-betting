@@ -97,8 +97,24 @@ mr-hulu1`).
 1. **mr-p board, prices for our matches**: adapter + reader + migration 0093 (board CHECK, settings) +
    switch + pricing + Feed panel "mr-p prices" + service health `mrp` + settings + compose +
    install-mr-p.sh. Hulusport untouched (the owner can turn its switch off meanwhile).
-2. **mr-p-only matches and the results check**.
-3. **Hulusport removed** (code, settings, docs; migration for the CHECK and settings).
+2. **mr-p-only matches and the results check** (built 11 Dec 2026, branch `claude/mr-p-phase2`,
+   migration **0094**: the board-competition and board-team CHECKs take `pissbett`): switch
+   `pissbett_events` (off; Feed → "mr-p prices" → "mr-p-only matches"; agent switches `mrp_events`,
+   `mrp_pricing`, `mrz_events`, `mrz_pricing`); its leagues we do not list become matches (`pb-`
+   competitions, never friendlies, at most 30 new a read), capped by `board_risk_limits` (`pissbett` is
+   in BOARD_FEED_PROVIDERS), suspended when stale; results from API-Football by names and kickoff (the
+   Hulusport-only pass now takes `pissbett` events too). Owner, 11 Dec: of two boards quoting one of
+   our matches, **the better one wins** (betterBoard: more of our markets, then fresher), no longer
+   the first in a fixed order. **Left:** finished-events as the second results source (R14), and a
+   board-only match both boards list stays with the board that listed it first.
+3. **Hulusport removed** (owner, 11 Dec 2026: "mr-x (mr-hulu1) will stop working from now on delete
+   it"; built the same day on `claude/mr-p-phase2`, in the same migration 0094): the vendored client,
+   adapters, reader, R14 results check, R15 match source (the `hulu` adapter value stays, its source
+   row switched off), rule O1h (a board pricing a whole match for teams the model cannot rate), the
+   switch `hulusport_pricing` (row deleted), Feed panel "mr-x prices" and its routes, agent switch
+   `mrx_pricing`, service `mrx` (its row deleted, so no more "mr-x is down" alerts), the
+   `SCRAPER_HULU_*` settings and compose lines, install-mr-hulu1.sh. Kept: past Hulusport events,
+   competitions, teams (`hulusport` stays in BOARD_FEED_PROVIDERS and the two catalogue CHECKs).
 4. Optional, mr-p itself: more than the home page's top events; fresher prices.
 
 ## Deploy phase 1 (by the owner; never by a session)
@@ -123,3 +139,16 @@ mr-p's repository is public, so the server clones it. Three lines from the owner
 3. Back office → Feed → "mr-p prices": check that the board is read and how many matches link;
    turn it on when the counts look right. Service health → mr-p shows mr-p's own reason when it
    cannot serve.
+
+## Deploy phases 2 and 3 (by the owner; never by a session)
+
+Deploy `claude/mr-p-phase2` the same way as phase 1 (step 2 above, with that branch name; keep
+`ALLOW_DROPPED_SETTINGS=1`: the `SCRAPER_HULU_*` compose lines go). Then stop mr-hulu1 and the old
+mr-x on the server:
+
+```powershell
+ssh root@13.140.208.4 "systemctl disable --now mr-hulu1; cd /opt/mr-x 2>/dev/null && docker compose down"
+```
+
+The `SCRAPER_HULU_*` lines left in `/opt/nahubet-new/infra/.env.prod` are ignored. Then Back office →
+Feed → "mr-p prices" → "mr-p-only matches": List them, when the board counts look right.

@@ -1,5 +1,12 @@
-import { createAgentKey, openReviewItem, revokeAgentKey } from '@vamos/db';
-import { auditLog } from '@vamos/db/schema';
+import {
+  createAgentKey,
+  openReviewItem,
+  recordBoardResultSighting,
+  revokeAgentKey,
+  upsertBoardOdds,
+  type BoardOddsInput,
+} from '@vamos/db';
+import { auditLog, events } from '@vamos/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asStaff, seedStaff, staffLogin, type StaffSession } from './admin-helpers';
@@ -192,6 +199,9 @@ describe('the MCP protocol', () => {
       'admin_owner_report',
       'admin_service_health',
       'admin_feed_health',
+      'admin_board_matches',
+      'admin_board_leagues',
+      'admin_board_results',
       'admin_kickoff_evidence',
       'admin_liabilities',
       'admin_money_waiting',
@@ -388,6 +398,235 @@ describe('the tools', () => {
       notCredited: { payments: 0, amountEtb: '0.00' },
       openClaims: 0,
     });
+  });
+});
+
+describe('the boards: what the scraper last read from mr-z1 and mr-p (owner, 11 Dec 2026)', () => {
+  it("lists a board's matches with its prices, its leagues and its own matches' results, to an admin key only", async () => {
+    const db = ctx.deps.db;
+    const kenya = await insertCategory(db, 'football', 'hl-kenya', { en: 'Kenya' }, 30, 'KE');
+    const superLeague = await insertCompetition(db, {
+      sportId: 'football',
+      categoryId: kenya,
+      slug: 'pb-41',
+      name: { en: 'Super League' },
+    });
+    const team = (code: string, name: string) => insertTeam(db, 'football', code, { en: name });
+    const gor = await team('GOR', 'Gor Mahia');
+    const afc = await team('AFC', 'AFC Leopards');
+    const tusker = await team('TUS', 'Tusker');
+    const bandari = await team('BAN', 'Bandari');
+    const ulinzi = await team('ULI', 'Ulinzi Stars');
+    const kcb = await team('KCB', 'KCB');
+    const KICK = new Date('2026-12-01T15:00:00Z');
+    const boardEvent = async (
+      ref: string,
+      home: string,
+      away: string,
+      startTime: Date,
+      extra: { score?: [number, number]; finished?: boolean } = {},
+    ) => {
+      const made = await insertEvent(db, {
+        sportId: 'football',
+        competitionId: superLeague,
+        homeTeamId: home,
+        awayTeamId: away,
+        startTime,
+        ...(extra.score === undefined
+          ? {}
+          : { score: extra.score, htScore: [1, 0] as [number, number] }),
+        ...(extra.finished === true ? { status: 'finished' as const } : {}),
+      });
+      await db
+        .update(events)
+        .set({
+          feedProvider: 'pissbett',
+          feedRef: ref,
+          ...(extra.finished === true ? { resultedAt: NOW } : {}),
+        })
+        .where(eq(events.id, made.id));
+      return made;
+    };
+    // One of ours the board prices (linked), and one board-only match listed on the site.
+    const ours = await insertEvent(db, {
+      sportId: 'football',
+      competitionId: superLeague,
+      homeTeamId: gor,
+      awayTeamId: afc,
+      startTime: KICK,
+    });
+    const listed = await boardEvent('8002', tusker, bandari, KICK);
+    await insertMarket(db, listed.id, '1x2', null, [
+      ['1', 1900],
+      ['X', 3200],
+      ['2', 3900],
+    ]);
+    const markets = [
+      {
+        type: '1x2',
+        line: null,
+        prices: [
+          { code: '1', priceMilli: 1950 },
+          { code: 'X', priceMilli: 3400 },
+          { code: '2', priceMilli: 4000 },
+        ],
+      },
+      {
+        type: 'ou',
+        line: '2.5',
+        prices: [
+          { code: 'over', priceMilli: 1850 },
+          { code: 'under', priceMilli: 1950 },
+        ],
+      },
+    ];
+    const row = (
+      ref: string,
+      home: string,
+      away: string,
+      eventId: string | null,
+      board: 'pissbett' | 'narobet' = 'pissbett',
+    ): BoardOddsInput => ({
+      sourceKey: `${board}:${ref}`,
+      board,
+      competitionRaw: 'Kenya - Super League',
+      homeRaw: home,
+      awayRaw: away,
+      kickoff: KICK,
+      homeTeamId: eventId === null ? null : gor,
+      awayTeamId: eventId === null ? null : afc,
+      eventId,
+      markets,
+      pricesAt: new Date(NOW.getTime() - 2 * 60_000),
+      observedAt: NOW,
+      fixtureId: null,
+    });
+    await db.transaction((tx) =>
+      upsertBoardOdds(tx, [
+        row('8001', 'Gor Mahia', 'AFC Leopards', ours.id),
+        row('8002', 'Tusker', 'Bandari', null),
+        row('8003', 'Nobody United', 'Nowhere Town', null),
+        row('cm-1', 'Gor Mahia', 'AFC Leopards', null, 'narobet'),
+      ]),
+    );
+
+    const answer = await call(fullKey, 'admin_board_matches', { board: 'mr-p' });
+    expect(answer.isError).toBeUndefined();
+    const content = answer.structuredContent as {
+      matches: Array<Record<string, unknown>>;
+    };
+    expect(answer.structuredContent).toMatchObject({
+      board: 'mr-p',
+      pricesForOurMatches: 'off',
+      ownMatches: 'off',
+      upcoming: 3,
+      linkedToOurMatches: 1,
+      total: 3,
+      nextOffset: null,
+    });
+    expect(content.matches.map((m) => m.ref)).toEqual(['8001', '8002', '8003']);
+    expect(content.matches[0]).toMatchObject({
+      league: 'Kenya - Super League',
+      home: 'Gor Mahia',
+      kickoffAddis: '2026-12-01 18:00',
+      fresh: true,
+      teamsKnown: true,
+      ourMatch: { id: ours.id, gameId: ours.gameId },
+      listedAs: null,
+      markets: [{ type: '1x2', line: null, odds: { '1': '1.95', X: '3.40', '2': '4.00' } }],
+      otherMarkets: 1,
+    });
+    expect(content.matches[1]).toMatchObject({
+      ourMatch: null,
+      listedAs: { gameId: listed.gameId, bettingOpen: true, openMarkets: 1 },
+    });
+    // The boards are never named after the site they read.
+    expect(JSON.stringify(answer.structuredContent)).not.toMatch(/pissbett|narobet/i);
+    const unlinked = await call(fullKey, 'admin_board_matches', {
+      board: 'mr-p',
+      filter: 'unlinked',
+      markets: 'all',
+    });
+    expect(unlinked.structuredContent).toMatchObject({
+      total: 1,
+      matches: [
+        {
+          ref: '8003',
+          teamsKnown: false,
+          markets: [{ type: '1x2' }, { type: 'ou', line: '2.5' }],
+        },
+      ],
+    });
+    // Each board reads its own rows.
+    expect(
+      (await call(fullKey, 'admin_board_matches', { board: 'mr-z1' })).structuredContent,
+    ).toMatchObject({ board: 'mr-z1', total: 1, matches: [{ ref: 'cm-1' }] });
+
+    const leagues = await call(fullKey, 'admin_board_leagues', { board: 'mr-p' });
+    expect(leagues.structuredContent).toMatchObject({
+      leaguesTotal: 1,
+      leagues: [
+        {
+          league: 'Kenya - Super League',
+          matches: 3,
+          linkedToOurMatches: 1,
+          listedOnSite: 1,
+          bettingOpen: 1,
+          nextKickoff: KICK.toISOString(),
+        },
+      ],
+    });
+
+    // Its own matches that kicked off: resulted, confirming (API-Football seen), waiting.
+    const hoursAgo = (n: number) => new Date(NOW.getTime() - n * 3_600_000);
+    const done = await boardEvent('7001', ulinzi, kcb, hoursAgo(4), {
+      score: [2, 1],
+      finished: true,
+    });
+    const seen = await boardEvent('7002', kcb, ulinzi, hoursAgo(3));
+    await boardEvent('7003', bandari, tusker, hoursAgo(2.5));
+    await db.transaction((tx) =>
+      recordBoardResultSighting(tx, {
+        eventId: seen.id,
+        fixtureId: 991,
+        status: 'FT',
+        home: 0,
+        away: 0,
+        htHome: 0,
+        htAway: 0,
+        seenAt: hoursAgo(1),
+      }),
+    );
+    const results = await call(fullKey, 'admin_board_results', { board: 'mr-p' });
+    expect(results.structuredContent).toMatchObject({
+      matches: 3,
+      resulted: 1,
+      confirming: 1,
+      waiting: 1,
+    });
+    const byGame = new Map(
+      (results.structuredContent as { results: Array<{ gameId: number }> }).results.map((r) => [
+        r.gameId,
+        r,
+      ]),
+    );
+    expect(byGame.get(done.gameId)).toMatchObject({
+      state: 'resulted',
+      score: { home: 2, away: 1, htHome: 1, htAway: 0 },
+    });
+    expect(byGame.get(seen.gameId)).toMatchObject({
+      state: 'confirming',
+      apiFootball: { fixtureId: 991, status: 'FT', score: { home: 0, away: 0 }, appliedAt: null },
+    });
+
+    // A key without the admin scope does not see them.
+    const outside = await mcp(siteKey, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: { name: 'admin_board_matches', arguments: { board: 'mr-p' } },
+    });
+    expect(outside.json<Rpc>().error?.message).toMatch(/Unknown tool/);
   });
 });
 

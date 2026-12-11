@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto';
 import {
   anyMarketKey,
   BOARD_KEY_MARKER,
-  BOARD_PRICING_KEY_PREFIX,
-  isBoardPricedKey,
   bestBookPrices,
   capAtBestPrice,
   cappedPricingKey,
@@ -19,7 +17,6 @@ import {
 import {
   consensusRows,
   getBoardPricing,
-  getHulusportPricing,
   latestBoardOdds,
   type BoardName,
   type LatestBoardOdds,
@@ -36,16 +33,12 @@ import {
   matchStrengths,
   priceBoardMarkets,
   priceFactoryMarkets,
-  boardConsensus,
-  boardGoalsFit,
   priceFixture,
-  priceFootball,
   priceFootballFromMarket,
   type BoardMarketInput,
   type TeamRatings,
 } from '@vamos/feed';
 import {
-  BOARD_PRICES_MAX_AGE_MS,
   checkMarkets,
   isCalibrated,
   isHalfTimeMarket,
@@ -202,9 +195,9 @@ export async function priceEvent(exec: DbExecutor, input: EventPriceInput): Prom
   // the market, or from the model since 16 Nov 2026).
   const needsPlan = input.factoryMarkets === true && input.factoryPlan === undefined;
   const plan = needsPlan ? await loadFactoryPricingPlan(exec) : input.factoryPlan;
-  // Our own prices (with the factory's markets), then a competitor board's prices (Hulusport, else
-  // Narobet) over the markets we already price, then the half-time rule.
-  const own = priceBook(input, rows, plan, await o1hBoard(exec, input));
+  // Our own prices (with the factory's markets), then the better competitor board's prices
+  // (boardRule) over the markets we already price, then the half-time rule.
+  const own = priceBook(input, rows, plan);
   const price = await halfTimeRule(exec, input, await boardRule(exec, input, own));
   return capRule(price, rows, input.capAtBestPrice === true);
 }
@@ -213,15 +206,14 @@ export async function priceEvent(exec: DbExecutor, input: EventPriceInput): Prom
  * A competitor board's prices over the markets we already price. The boards are tried in this
  * order, each only while its back office switch is on:
  *
- * - Hulusport (owner's decision of 14 Nov 2026, docs/plans/hulusport-feed.md; switch
- *   `hulusport_pricing`), fresh within BOARD_PRICES_MAX_AGE_MS;
  * - Narobet through mr-z (owner, 21 Nov 2026, docs/plans/narobet-feed.md; switch `narobet_pricing`),
  *   fresh within narobetPricesMaxAgeMs of the event's kickoff;
  * - pissbett1 through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md; switch
  *   `pissbett_pricing`), fresh within pissbettPricesMaxAgeMs of the event's kickoff.
  *
- * The first board that quotes the event's 1X2 wins: every market of our prices that it also quotes
- * as a complete book takes its prices with its margin replaced by ours (priceBoardMarkets). Only
+ * Of the boards that quote the event's 1X2, the better one wins (betterBoard): every market of our
+ * prices that it also quotes as a complete book takes its prices with its margin replaced by ours
+ * (priceBoardMarkets). Only
  * markets we already price are replaced, never added: the catalogue never removes a market a later
  * price leaves out, so a board-only line would keep an old price once the board dropped it. Nothing
  * changes without a board's 1X2 (the main market), for a new event, or when a board links the event
@@ -239,21 +231,35 @@ async function boardRule(
 ): Promise<EventPrice> {
   const eventId = input.eventId;
   if (eventId === null) return price;
-  for (const name of ['hulusport', 'narobet', 'pissbett'] as const) {
+  let best: EventPrice | null = null;
+  for (const name of ['narobet', 'pissbett'] as const) {
     if (!(await getBoardPricing(exec, name)).enabled) continue;
     const kickoff = async () => (await eventStart(exec, eventId)) ?? input.now;
     const maxAgeMs =
-      name === 'hulusport'
-        ? BOARD_PRICES_MAX_AGE_MS
-        : name === 'narobet'
-          ? narobetPricesMaxAgeMs(await kickoff(), input.now)
-          : pissbettPricesMaxAgeMs(await kickoff(), input.now);
+      name === 'narobet'
+        ? narobetPricesMaxAgeMs(await kickoff(), input.now)
+        : pissbettPricesMaxAgeMs(await kickoff(), input.now);
     const board = await latestBoardOdds(exec, { eventId, now: input.now, maxAgeMs, board: name });
     if (board === null) continue;
     const priced = withBoardPrices(price, board, name);
-    if (priced !== null) return priced;
+    if (priced !== null && (best === null || betterBoard(priced.board!, best.board!))) {
+      best = priced;
+    }
   }
-  return price;
+  return best ?? price;
+}
+
+/**
+ * Owner, 11 Dec 2026 ("the same league they share, take the prices from the better one"): of two
+ * boards that both quote the event, the one whose complete books cover more of our markets, and on
+ * a tie the fresher one; on a full tie the earlier board of boardRule's order stays.
+ */
+export function betterBoard(
+  a: { markets: number; pricesAt: Date },
+  b: { markets: number; pricesAt: Date },
+): boolean {
+  if (a.markets !== b.markets) return a.markets > b.markets;
+  return a.pricesAt.getTime() > b.pricesAt.getTime();
 }
 
 /** The event's kickoff, or null when it is not found. */
@@ -340,18 +346,12 @@ function priceBook(
   input: EventPriceInput,
   rows: readonly MarketPriceRow[],
   plan: FactoryPricingPlan | undefined,
-  board: LatestBoardOdds | null,
 ): EventPrice {
   let fallback: EventPrice['fallback'];
   if (input.competitionPricingSource === 'market' && input.eventId !== null) {
     const market = marketPrice(rows, input.factoryMarkets === true ? (plan ?? null) : null);
     if (market.kind === 'priced') return market.price;
     fallback = market.reason;
-  }
-  // Rule O1h: teams the model cannot price yet, and a fresh board that explains its own prices.
-  if (board !== null) {
-    const fromBoard = boardPrice(board, input.factoryMarkets === true ? (plan ?? null) : null);
-    if (fromBoard !== null) return fromBoard;
   }
   const own = priceFixture('football', input.homeRatings ?? null, input.awayRatings ?? null);
   // The factory's markets from the model's own expected goals (owner's request of 16 Nov 2026: about
@@ -380,65 +380,6 @@ function priceBook(
 }
 
 /**
- * Rule O1h (16-18 Nov 2026, the owner's locked odds): the fresh Hulusport board linked to an event
- * whose teams are NOT both calibrated, while the switch `hulusport_pricing` is on; null otherwise
- * (calibrated teams keep the model, with boardRule over the markets the board quotes).
- */
-async function o1hBoard(exec: DbExecutor, input: EventPriceInput): Promise<LatestBoardOdds | null> {
-  if (input.eventId === null) return null;
-  if (
-    isCalibrated(input.homeRatings ?? null, input.minRatingMatches) &&
-    isCalibrated(input.awayRatings ?? null, input.minRatingMatches)
-  ) {
-    return null;
-  }
-  if (!(await getHulusportPricing(exec)).enabled) return null;
-  return latestBoardOdds(exec, {
-    eventId: input.eventId,
-    now: input.now,
-    maxAgeMs: BOARD_PRICES_MAX_AGE_MS,
-  });
-}
-
-/**
- * Rule O1h: the WHOLE book of an event from the expected goals that explain the board's own 1X2
- * and goal line (boardGoalsFit, the conditions of O5), so no market is priced from empty ratings:
- * today's markets as priceFootball prices them, then the factory's from the same goals. Treated as
- * a market price that backs opening (one strong source, as for the board-only matches the owner
- * accepted on 14 Nov 2026): the hand-over, F7b and a person may open it while the stored prices
- * are these very prices, and rule A2 suspends it once the board is no longer fresh. boardRule then
- * puts the board's own prices (with our margin) over the markets it quotes. Null without a fit.
- */
-function boardPrice(board: LatestBoardOdds, factory: FactoryPricingPlan | null): EventPrice | null {
-  const books = board.markets as BoardMarketInput[];
-  const fit = boardGoalsFit(books);
-  if (fit === null || fit.totalsLine === null) return null;
-  const own: PricedMarket[] = priceFootball(fit.lambdaHome, fit.lambdaAway);
-  const markets =
-    factory === null
-      ? own
-      : [...own, ...factoryMarketsFrom(fit.lambdaHome, fit.lambdaAway, factory)];
-  const digest = createHash('sha256')
-    .update(JSON.stringify(boardConsensus(books)))
-    .digest('hex')
-    .slice(0, 16);
-  const key = `${BOARD_PRICING_KEY_PREFIX}|${digest}`;
-  return {
-    source: 'market',
-    markets,
-    key: factory === null ? key : `${key}${factoryKeySuffix(factory)}`,
-    calibrated: true,
-    pricesSane: checkMarkets(markets).ok,
-    residual: fit.residual,
-    books: 1,
-    bookmakers: ['hulusport'],
-    backsOpening: true,
-    totalsLine: fit.totalsLine,
-    outOfLine: [],
-  };
-}
-
-/**
  * Rule O1m: whether an event whose teams are not calibrated (O1) may still open betting because
  * its prices come from a strong market. All of: the competition takes market prices; the event is
  * priced from the market NOW (fresh 1X2 consensus, an over/under line, a good fit: O5); those 1X2
@@ -450,8 +391,9 @@ export async function backedByMarket(exec: DbExecutor, input: EventPriceInput): 
   if (input.eventId === null) return false;
   const price = await priceEvent(exec, input);
   if (price.source !== 'market' || !price.backsOpening) return false;
-  // O1h: board-priced prices back opening in any competition; O1m only where the market is asked.
-  if (input.competitionPricingSource !== 'market' && !isBoardPricedKey(price.key)) return false;
+  // O1m only where the market is asked (O1h, the Hulusport board pricing a whole match, was removed
+  // with Hulusport on 11 Dec 2026).
+  if (input.competitionPricingSource !== 'market') return false;
   const stamp = (await listEventPricing(exec, [input.eventId])).get(input.eventId);
   return stamp?.ratingsKey === price.key;
 }

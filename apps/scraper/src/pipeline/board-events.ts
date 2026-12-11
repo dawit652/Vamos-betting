@@ -1,20 +1,17 @@
 import { anyMarketKey, type FactoryPricingPlan } from '@vamos/core';
 import {
-  BOARD_FEED_PROVIDER,
   boardOddsTimes,
   ensureBoardCompetition,
   ensureBoardTeam,
   followedApiFootballLeagueIds,
-  getHulusportPricing,
   getNarobetEvents,
+  getPissbettEvents,
   listBoardEvents,
   listBoardEventsBetween,
   loadBoardCatalog,
   loadFactoryPricingPlan,
   marketsWithSelections,
   raiseCloseLead,
-  rekeyBoardEvent,
-  renameBoardTeam,
   setMarketStatus,
   suspendEvent,
   upsertFixture,
@@ -25,10 +22,7 @@ import {
 } from '@vamos/db';
 import { boardGoalsFit, priceBoardMarkets } from '@vamos/feed';
 import {
-  BOARD_PRICES_MAX_AGE_MS,
   checkMarkets,
-  HULUSPORT_SOURCE_ID,
-  isLegacyHulusportKey,
   MARKET_CLOSE_LEAD_MS,
   MARKET_ODDS_LINK_WINDOW_MS,
   MIN_LEAD_MS,
@@ -37,6 +31,8 @@ import {
   NAROBET_EXCLUDED_LEAGUE_IDS,
   NAROBET_FACTORY_WITHIN_MS,
   narobetPricesMaxAgeMs,
+  PISSBETT_BOARD,
+  pissbettPricesMaxAgeMs,
   sameMatchLikely,
   type BoardMatch,
   type NarobetMatch,
@@ -48,14 +44,16 @@ import { factoryMarketsFrom, type PricedMarket } from './event-pricing';
 /**
  * Competitor board matches Nahubet does not list itself become events of their own:
  *
- * - Hulusport's (owner's decision of 14 Nov 2026, docs/plans/hulusport-feed.md), while the switch
- *   `hulusport_pricing` is on;
  * - Narobet's through mr-z (owner's decisions of 21 Nov 2026, docs/plans/narobet-events.md), while
  *   the switch `narobet_events` is on, up to its horizon (30 days by default). Only matches that
  *   carry API-Football's fixture and league ids (the results are looked up by them), never a club
  *   friendly (league 667), at most NAROBET_EVENTS_MAX_NEW_PER_READ new ones per read, re-priced
  *   only when mr-z re-read the match (or its markets are all suspended), and the factory's markets
  *   only within NAROBET_FACTORY_WITHIN_MS of the kickoff.
+ *
+ * - pissbett1's through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md phase 2), while the switch
+ *   `pissbett_events` is on, up to its horizon: every league of its snapshot that we do not list,
+ *   never a friendly (a league named so); results from API-Football by names and kickoff.
  *
  * Every league the board brings is shown, in competitions and with teams created for it, priced
  * from the board alone (with our margin), betting open while the board's prices are fresh.
@@ -107,7 +105,7 @@ export interface BoardEventsSummary {
   skipped: number;
 }
 
-/** A Narobet match of one read (tasks/narobet.ts), as BoardEntry is for Hulusport. */
+/** A Narobet match of one read (tasks/narobet.ts), as BoardEntry is for pissbett1. */
 export interface NarobetEntry {
   match: NarobetMatch;
   competitionId: string | null;
@@ -147,23 +145,7 @@ interface BoardSpec {
   maxAgeMs: (kickoff: Date, now: Date) => number;
   maxNewPerPass: number | null;
   factoryWithinMs: number | null;
-  /**
-   * The board's refs and league keys of before a change of its ids (Hulusport: the retired mr-x
-   * board's plain numbers), whose events and competitions a listing under the new ids takes over;
-   * null when the board's ids never changed.
-   */
-  legacyRef: ((ref: string) => boolean) | null;
 }
-
-const HULUSPORT: BoardSpec = {
-  board: 'hulusport',
-  feedProvider: BOARD_FEED_PROVIDER,
-  sourceId: HULUSPORT_SOURCE_ID,
-  maxAgeMs: () => BOARD_PRICES_MAX_AGE_MS,
-  maxNewPerPass: null,
-  factoryWithinMs: null,
-  legacyRef: isLegacyHulusportKey,
-};
 
 const NAROBET: BoardSpec = {
   board: 'narobet',
@@ -172,8 +154,19 @@ const NAROBET: BoardSpec = {
   maxAgeMs: narobetPricesMaxAgeMs,
   maxNewPerPass: NAROBET_EVENTS_MAX_NEW_PER_READ,
   factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
-  legacyRef: null,
 };
+
+const PISSBETT: BoardSpec = {
+  board: 'pissbett',
+  feedProvider: PISSBETT_BOARD,
+  sourceId: PISSBETT_BOARD,
+  maxAgeMs: pissbettPricesMaxAgeMs,
+  maxNewPerPass: NAROBET_EVENTS_MAX_NEW_PER_READ,
+  factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
+};
+
+/** A league of friendlies (club or national): never listed from pissbett1 (fail closed). */
+export const isFriendlyLeague = (name: string): boolean => /friendl/i.test(name);
 
 /** A board match as the generic pass sees it. */
 interface Listed {
@@ -241,37 +234,6 @@ function duplicateOf(
   return false;
 }
 
-/**
- * This board's own event of the match under a legacy ref (BoardSpec.legacyRef): the same board teams,
- * or names alike (sameMatchLikely, as the board may now write a club otherwise), within
- * MARKET_ODDS_LINK_WINDOW_MS. Null unless exactly one.
- */
-function legacyTwinOf(
-  spec: BoardSpec,
-  m: Listed,
-  home: Side,
-  away: Side,
-  near: readonly BoardEventNear[],
-): BoardEventNear | null {
-  const isLegacy = spec.legacyRef;
-  if (isLegacy === null) return null;
-  const found = near.filter(
-    (e) =>
-      e.feedProvider === spec.feedProvider &&
-      isLegacy(e.feedRef) &&
-      Math.abs(e.startTime.getTime() - m.kickoff.getTime()) <= MARKET_ODDS_LINK_WINDOW_MS &&
-      ((home.kind === 'board' &&
-        away.kind === 'board' &&
-        e.homeTeamId === home.id &&
-        e.awayTeamId === away.id) ||
-        sameMatchLikely(
-          { home: m.home, away: m.away, kickoff: m.kickoff },
-          { home: e.home, away: e.away, kickoff: e.startTime },
-        )),
-  );
-  return found.length === 1 ? found[0]! : null;
-}
-
 /** The generic pass: creates and re-prices the board events of one read. */
 async function syncBoard(
   ctx: ScraperContext,
@@ -330,7 +292,7 @@ async function syncBoard(
       summary.skipped += 1;
       continue;
     }
-    let existing = own.get(m.id);
+    const existing = own.get(m.id);
     if (existing !== undefined && !e.reprice && existing.openMarkets > 0) {
       summary.unchanged += 1;
       continue;
@@ -340,36 +302,6 @@ async function syncBoard(
     if (home.kind === 'ours' || away.kind === 'ours') {
       summary.skipped += 1;
       continue;
-    }
-    const twin = existing === undefined ? legacyTwinOf(spec, m, home, away, near) : null;
-    if (twin !== null) {
-      // The match under the board's old ref: it keeps its event, now under the new ref, and its
-      // teams take the names the board writes now.
-      const moved = await ctx.db.transaction(async (tx) => {
-        if (
-          !(await rekeyBoardEvent(tx, {
-            eventId: twin.eventId,
-            feedProvider: spec.feedProvider,
-            from: twin.feedRef,
-            to: m.id,
-          }))
-        ) {
-          return false;
-        }
-        // A no-op where the name is already the board's, or another of its teams has it.
-        await renameBoardTeam(tx, { board: spec.board, teamId: twin.homeTeamId, rawName: m.home });
-        await renameBoardTeam(tx, { board: spec.board, teamId: twin.awayTeamId, rawName: m.away });
-        return true;
-      });
-      if (moved) {
-        ctx.logger.info(
-          { eventId: twin.eventId, from: twin.feedRef, to: m.id },
-          `${spec.board} event moved to the board's new ref`,
-        );
-        twin.feedRef = m.id;
-        own.set(m.id, twin);
-        existing = twin;
-      }
     }
     if (existing === undefined) {
       if (spec.maxNewPerPass !== null && summary.created >= spec.maxNewPerPass) {
@@ -399,7 +331,6 @@ async function syncBoard(
         leagueKey: key,
         name: m.leagueName!,
         group: m.leagueGroup,
-        adoptLegacy: spec.legacyRef !== null,
       });
       // An event keeps its teams (upsertFixture changes only its kickoff and markets).
       const homeTeamId =
@@ -475,39 +406,6 @@ async function syncBoard(
   return summary;
 }
 
-/** Creates and re-prices the Hulusport events of one read (see the module notes). */
-export async function syncBoardEvents(
-  ctx: ScraperContext,
-  entries: readonly BoardEntry[],
-  now: Date,
-): Promise<BoardEventsSummary> {
-  if (!(await getHulusportPricing(ctx.db)).enabled) return { created: 0, updated: 0, skipped: 0 };
-  const listed = entries.map((e): ListedEntry => ({
-    match: {
-      id: e.match.id,
-      home: e.match.home,
-      away: e.match.away,
-      kickoff: e.match.kickoff,
-      pricesAt: e.match.pricesAt,
-      leagueKey: e.match.leagueKey,
-      leagueName: e.match.leagueName,
-      leagueGroup: e.match.leagueGroup,
-      markets: e.match.markets,
-    },
-    competitionId: e.competitionId,
-    homeTeamId: e.homeTeamId,
-    awayTeamId: e.awayTeamId,
-    eventId: e.eventId,
-    reprice: e.reprice ?? true,
-    excluded: e.excluded ?? false,
-  }));
-  const { created, updated, skipped } = await syncBoard(ctx, HULUSPORT, listed, now, {
-    horizonMs: null,
-    oursLeagueKeys: new Set(),
-  });
-  return { created, updated, skipped };
-}
-
 /** Creates and re-prices the Narobet events of one read of mr-z (see the module notes). */
 export async function syncNarobetEvents(
   ctx: ScraperContext,
@@ -561,6 +459,48 @@ export async function syncNarobetEvents(
   });
 }
 
+/** Creates and re-prices the pissbett1 events of one read of mr-p (see the module notes). */
+export async function syncPissbettEvents(
+  ctx: ScraperContext,
+  entries: readonly BoardEntry[],
+  now: Date,
+): Promise<NarobetEventsSummary> {
+  const switchState = await getPissbettEvents(ctx.db);
+  if (!switchState.enabled) {
+    return { created: 0, updated: 0, skipped: 0, unchanged: 0, deferred: 0 };
+  }
+  // A match listed twice in one read is listed by neither (fail closed).
+  const seen = new Map<string, number>();
+  for (const e of entries) seen.set(e.match.id, (seen.get(e.match.id) ?? 0) + 1);
+  const listed = entries.map((e): ListedEntry => ({
+    match: {
+      id: e.match.id,
+      home: e.match.home,
+      away: e.match.away,
+      kickoff: e.match.kickoff,
+      pricesAt: e.match.pricesAt,
+      leagueKey: e.match.leagueKey,
+      leagueName: e.match.leagueName,
+      leagueGroup: e.match.leagueGroup,
+      markets: e.match.markets,
+    },
+    competitionId: e.competitionId,
+    homeTeamId: e.homeTeamId,
+    awayTeamId: e.awayTeamId,
+    eventId: e.eventId,
+    reprice: e.reprice ?? true,
+    excluded:
+      (e.excluded ?? false) ||
+      e.match.expired ||
+      isFriendlyLeague(e.match.leagueName) ||
+      (seen.get(e.match.id) ?? 0) > 1,
+  }));
+  return syncBoard(ctx, PISSBETT, listed, now, {
+    horizonMs: switchState.horizonDays * 24 * 60 * 60_000,
+    oursLeagueKeys: new Set(),
+  });
+}
+
 /** Suspends a board's upcoming events whose prices are not fresh, or all while it is off. */
 async function sweepBoard(
   ctx: ScraperContext,
@@ -599,15 +539,12 @@ async function sweepBoard(
   return suspended;
 }
 
-/**
- * Suspends every upcoming Hulusport event whose board prices are not fresh, or all of them while
- * the switch is off. Runs after every read, also a failed one. Returns the events suspended.
- */
-export async function sweepBoardEvents(ctx: ScraperContext, now: Date): Promise<number> {
-  return sweepBoard(ctx, HULUSPORT, (await getHulusportPricing(ctx.db)).enabled, now);
-}
-
 /** The same for Narobet's events (switch `narobet_events`). */
 export async function sweepNarobetEvents(ctx: ScraperContext, now: Date): Promise<number> {
   return sweepBoard(ctx, NAROBET, (await getNarobetEvents(ctx.db)).enabled, now);
+}
+
+/** The same for pissbett1's events (switch `pissbett_events`). */
+export async function sweepPissbettEvents(ctx: ScraperContext, now: Date): Promise<number> {
+  return sweepBoard(ctx, PISSBETT, (await getPissbettEvents(ctx.db)).enabled, now);
 }

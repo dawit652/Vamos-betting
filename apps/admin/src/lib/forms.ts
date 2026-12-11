@@ -191,7 +191,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     // docs/plans/narobet-events.md, decision D4 (owner, 21 Nov 2026): ETB 20,000 per match.
     key: 'board_risk_limits',
-    title: 'Caps for mr-x-only and mr-z-only matches',
+    title: 'Caps for mr-z-only and mr-p-only matches',
     path: 'boardRiskLimits',
     fields: [
       {

@@ -17,10 +17,10 @@ import { actorLabel, auditScrape, clampLimit, type ScrapeActor } from './common'
  * The competitor boards read as price sources: Narobet (mr-z), pissbett1 (mr-p,
  * docs/plans/mr-p-board.md) and Hulusport (mr-x, being removed).
  */
-export type BoardName = 'hulusport' | 'narobet' | 'pissbett';
+export type BoardName = 'narobet' | 'pissbett';
 
 export interface BoardOddsInput {
-  /** The board's key for the match, e.g. 'hulusport:2281709' or 'narobet:<mr-z id>'. */
+  /** The board's key for the match, e.g. 'narobet:<mr-z id>' or 'pissbett:<mr-p id>'. */
   sourceKey: string;
   board: BoardName;
   competitionRaw: string;
@@ -138,7 +138,7 @@ export interface LatestBoardOdds {
  */
 export async function latestBoardOdds(
   exec: DbExecutor,
-  query: { eventId: string; now: Date; maxAgeMs: number; board?: BoardName },
+  query: { eventId: string; now: Date; maxAgeMs: number; board: BoardName },
 ): Promise<LatestBoardOdds | null> {
   const cutoff = new Date(query.now.getTime() - query.maxAgeMs);
   const rows = await exec
@@ -151,7 +151,7 @@ export async function latestBoardOdds(
     .where(
       and(
         // One board at a time: a match on both boards is not a conflict.
-        eq(scrapeBoardOdds.board, query.board ?? 'hulusport'),
+        eq(scrapeBoardOdds.board, query.board),
         eq(scrapeBoardOdds.eventId, query.eventId),
         gte(scrapeBoardOdds.pricesAt, cutoff),
         gte(scrapeBoardOdds.observedAt, cutoff),
@@ -247,14 +247,14 @@ export interface BoardOddsSummary {
   }>;
 }
 
-/** What the back office shows about a board (default Hulusport). */
+/** What the back office shows about a board. */
 export async function boardOddsSummary(
   exec: DbExecutor,
   options: {
     now: Date;
     maxAgeMs: number;
     limit: number;
-    board?: BoardName;
+    board: BoardName;
     /**
      * A graded freshness instead of one age (Narobet: by the time left to the kickoff): the first
      * step whose `aheadMs` the kickoff is within gives the age; beyond the last step, `maxAgeMs`.
@@ -263,7 +263,7 @@ export async function boardOddsSummary(
   },
 ): Promise<BoardOddsSummary> {
   const cutoff = new Date(options.now.getTime() - options.maxAgeMs);
-  const board = options.board ?? 'hulusport';
+  const board = options.board;
   const nowAt = sql`${options.now.toISOString()}::timestamptz`;
   const ms = (n: number) => sql`(${n} * interval '1 millisecond')`;
   // The oldest prices still fresh for this row's kickoff.
@@ -335,15 +335,13 @@ export async function boardOddsSummary(
 }
 
 // ---------------------------------------------------------------------------
-// The back office switches (settings keys `narobet_pricing`, `pissbett_pricing`, `hulusport_pricing`)
+// The back office switches (settings keys `narobet_pricing`, `pissbett_pricing`)
 
-export const HULUSPORT_PRICING_SETTING = 'hulusport_pricing';
 export const NAROBET_PRICING_SETTING = 'narobet_pricing';
 /** mr-p's prices (docs/plans/mr-p-board.md): no row is off, like the others. */
 export const PISSBETT_PRICING_SETTING = 'pissbett_pricing';
 
 const PRICING_SETTING: Readonly<Record<BoardName, string>> = {
-  hulusport: HULUSPORT_PRICING_SETTING,
   narobet: NAROBET_PRICING_SETTING,
   pissbett: PISSBETT_PRICING_SETTING,
 };
@@ -354,8 +352,6 @@ export interface BoardPricing {
   updatedAt: Date | null;
   updatedBy: string | null;
 }
-/** The Hulusport switch (the name it had before Narobet). */
-export type HulusportPricing = BoardPricing;
 
 /** A board's switch; no row, or anything but `{ "enabled": true }`, is off (fail closed). */
 export async function getBoardPricing(exec: DbExecutor, board: BoardName): Promise<BoardPricing> {
@@ -432,11 +428,14 @@ function horizonOf(value: unknown): number {
 }
 
 /** The switch; no row, or anything but `enabled: true`, is off (fail closed). */
-export async function getNarobetEvents(exec: DbExecutor): Promise<NarobetEventsSwitch> {
+export async function getNarobetEvents(
+  exec: DbExecutor,
+  key: EventsSettingKey = NAROBET_EVENTS_SETTING,
+): Promise<NarobetEventsSwitch> {
   const [row] = await exec
     .select({ value: settings.value, updatedAt: settings.updatedAt, updatedBy: settings.updatedBy })
     .from(settings)
-    .where(eq(settings.key, NAROBET_EVENTS_SETTING));
+    .where(eq(settings.key, key));
   if (row === undefined) {
     return {
       enabled: false,
@@ -463,6 +462,7 @@ export async function setNarobetEvents(
   tx: DbTransaction,
   change: { enabled?: boolean; horizonDays?: number },
   actor: ScrapeActor,
+  key: EventsSettingKey = NAROBET_EVENTS_SETTING,
 ): Promise<NarobetEventsSwitch> {
   if (change.horizonDays !== undefined && horizonOf(change.horizonDays) !== change.horizonDays) {
     throw new RangeError(`horizonDays must be an integer 1..${NAROBET_EVENTS_MAX_HORIZON_DAYS}`);
@@ -470,17 +470,13 @@ export async function setNarobetEvents(
   await tx
     .insert(settings)
     .values({
-      key: NAROBET_EVENTS_SETTING,
+      key,
       value: { enabled: false, horizonDays: NAROBET_EVENTS_DEFAULT_HORIZON_DAYS },
       updatedBy: actorLabel(actor),
     })
     .onConflictDoNothing();
-  await tx
-    .select({ key: settings.key })
-    .from(settings)
-    .where(eq(settings.key, NAROBET_EVENTS_SETTING))
-    .for('update');
-  const before = await getNarobetEvents(tx);
+  await tx.select({ key: settings.key }).from(settings).where(eq(settings.key, key)).for('update');
+  const before = await getNarobetEvents(tx, key);
   const after = {
     enabled: change.enabled ?? before.enabled,
     horizonDays: change.horizonDays ?? before.horizonDays,
@@ -489,24 +485,30 @@ export async function setNarobetEvents(
   await tx
     .update(settings)
     .set({ value: after, updatedAt: sql`now()`, updatedBy: actorLabel(actor) })
-    .where(eq(settings.key, NAROBET_EVENTS_SETTING));
+    .where(eq(settings.key, key));
   await auditScrape(tx, actor, {
-    action: `scrape.${NAROBET_EVENTS_SETTING}.updated`,
+    action: `scrape.${key}.updated`,
     targetType: 'setting',
-    targetId: NAROBET_EVENTS_SETTING,
+    targetId: key,
     metadata: {
       before: { enabled: before.enabled, horizonDays: before.horizonDays },
       after,
     },
   });
-  return getNarobetEvents(tx);
+  return getNarobetEvents(tx, key);
 }
 
-/** The Hulusport switch (unchanged callers). */
-export const getHulusportPricing = (exec: DbExecutor): Promise<BoardPricing> =>
-  getBoardPricing(exec, 'hulusport');
-export const setHulusportPricing = (
+/**
+ * mr-p-only matches (docs/plans/mr-p-board.md, phase 2): the same switch and horizon as Narobet's,
+ * under its own key (no row is off).
+ */
+export const PISSBETT_EVENTS_SETTING = 'pissbett_events';
+export type EventsSettingKey = typeof NAROBET_EVENTS_SETTING | typeof PISSBETT_EVENTS_SETTING;
+
+export const getPissbettEvents = (exec: DbExecutor): Promise<NarobetEventsSwitch> =>
+  getNarobetEvents(exec, PISSBETT_EVENTS_SETTING);
+export const setPissbettEvents = (
   tx: DbTransaction,
-  enabled: boolean,
+  change: { enabled?: boolean; horizonDays?: number },
   actor: ScrapeActor,
-): Promise<BoardPricing> => setBoardPricing(tx, 'hulusport', enabled, actor);
+): Promise<NarobetEventsSwitch> => setNarobetEvents(tx, change, actor, PISSBETT_EVENTS_SETTING);

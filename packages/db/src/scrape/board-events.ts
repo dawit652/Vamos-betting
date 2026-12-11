@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { countryCodeOfName } from '@vamos/core';
-import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { categories, competitions, events, teams } from '../schema/catalog';
 import {
@@ -14,20 +14,19 @@ import type { BoardName } from './board-odds';
 import { clampLimit } from './common';
 
 /**
- * Matches of a competitor board (Hulusport, docs/plans/hulusport-feed.md; Narobet, docs/plans/
- * narobet-events.md) that Nahubet does not list itself become events of their own: feed_provider
+ * Matches of a competitor board (Narobet, docs/plans/narobet-events.md; pissbett1, docs/plans/
+ * mr-p-board.md) that Nahubet does not list itself become events of their own: feed_provider
  * the board's name, in competitions and with teams the scraper creates for them
  * (scrape_board_competitions, scrape_board_teams). These are the catalogue writes; the decisions
  * are in apps/scraper (pipeline/board-events.ts).
  */
 
-export const BOARD_FEED_PROVIDER = 'hulusport';
 /**
- * Every feed provider of a competitor board's own matches: Hulusport's (mr-x) and Narobet's (mr-z,
- * docs/plans/narobet-events.md). Their matches take the board caps (`board_risk_limits`) when a bet
- * is placed.
+ * Every feed provider of a competitor board's own matches: Narobet's (mr-z1), pissbett1's (mr-p) and
+ * the past ones of Hulusport (mr-x, removed on 11 Dec 2026; its finished matches stay). Their
+ * matches take the board caps (`board_risk_limits`) when a bet is placed.
  */
-export const BOARD_FEED_PROVIDERS: readonly string[] = ['hulusport', 'narobet'];
+export const BOARD_FEED_PROVIDERS: readonly string[] = ['hulusport', 'narobet', 'pissbett'];
 const SPORT = 'football';
 /** Board competitions sort after Nahubet's own. */
 const BOARD_SORT_ORDER = 1000;
@@ -37,7 +36,6 @@ const BOARD_SORT_ORDER = 1000;
  * made it first.
  */
 const COMPETITION_SLUG_PREFIX: Readonly<Record<BoardName, string>> = {
-  hulusport: 'hl',
   narobet: 'nb',
   pissbett: 'pb',
 };
@@ -93,60 +91,11 @@ export async function loadBoardCatalog(exec: DbExecutor, board: BoardName): Prom
   };
 }
 
-/** A league key of the retired mr-x board: Hulusport's old league ids were plain numbers. */
-const LEGACY_LEAGUE_KEY = '^[0-9]+$';
-
-/**
- * The board competition a league had under a legacy key (LEGACY_LEAGUE_KEY), moved to `leagueKey`:
- * the one competition of this board with a legacy key, in the league's category, named as
- * ensureBoardCompetition would have named it (the name, else with its country, else with its
- * country and old key). Null when there is none or more than one.
- */
-async function adoptLegacyBoardCompetition(
-  tx: DbTransaction,
-  input: { board: BoardName; leagueKey: string; name: string; group: string | null },
-): Promise<string | null> {
-  const groupName = input.group ?? 'Other';
-  const label = sql`lower(${competitions.name}->>'en')`;
-  const found = await tx
-    .select({ key: scrapeBoardCompetitions.leagueKey, id: scrapeBoardCompetitions.competitionId })
-    .from(scrapeBoardCompetitions)
-    .innerJoin(competitions, eq(competitions.id, scrapeBoardCompetitions.competitionId))
-    .innerJoin(categories, eq(categories.id, competitions.categoryId))
-    .where(
-      and(
-        eq(scrapeBoardCompetitions.board, input.board),
-        sql`${scrapeBoardCompetitions.leagueKey} ~ ${LEGACY_LEAGUE_KEY}`,
-        eq(categories.slug, `hl-${boardSlug(groupName)}`),
-        or(
-          sql`${label} = lower(${input.name})`,
-          sql`${label} = lower(${`${input.name} (${groupName})`})`,
-          sql`${label} = lower(${`${input.name} (${groupName}, `} || ${scrapeBoardCompetitions.leagueKey} || ')')`,
-        ),
-      ),
-    )
-    .limit(2);
-  if (found.length !== 1) return null;
-  const [row] = found;
-  await tx
-    .update(scrapeBoardCompetitions)
-    .set({ leagueKey: input.leagueKey })
-    .where(
-      and(
-        eq(scrapeBoardCompetitions.board, input.board),
-        eq(scrapeBoardCompetitions.leagueKey, row!.key),
-      ),
-    );
-  return row!.id;
-}
-
 /**
  * The competition of a board league, created on first sight: in a category named after the league's
- * country or region (`group`; 'Other' when unknown), slug `<board prefix>-<league key>` (`hl-` for
- * Hulusport, `nb-` for Narobet), sorted after ours. With `adoptLegacy` (Hulusport since 8 Dec 2026,
- * whose league keys changed with its API), a league first seen under its new key takes over the
- * competition it had under the retired mr-x board's key (adoptLegacyBoardCompetition), so its
- * matches stay where players found them.
+ * country or region (`group`; 'Other' when unknown; categories keep the `hl-` prefix they got from
+ * the first board, Hulusport, removed on 11 Dec 2026), slug `<board prefix>-<league key>` (`nb-` for
+ * Narobet, `pb-` for pissbett1), sorted after ours.
  */
 export async function ensureBoardCompetition(
   tx: DbTransaction,
@@ -155,7 +104,6 @@ export async function ensureBoardCompetition(
     leagueKey: string;
     name: string;
     group: string | null;
-    adoptLegacy?: boolean;
   },
 ): Promise<string> {
   const [mapped] = await tx
@@ -168,10 +116,6 @@ export async function ensureBoardCompetition(
       ),
     );
   if (mapped !== undefined) return mapped.id;
-  if (input.adoptLegacy === true) {
-    const adopted = await adoptLegacyBoardCompetition(tx, input);
-    if (adopted !== null) return adopted;
-  }
   const groupName = input.group ?? 'Other';
   const categorySlug = `hl-${boardSlug(groupName)}`;
   await tx
@@ -289,54 +233,6 @@ export async function ensureBoardTeam(
   return teamId;
 }
 
-/**
- * Moves a board event to a new feed ref (Hulusport's refs changed with its API on 8 Dec 2026: the
- * match keeps its event, its bets and its page). Only from `from`, and only when no event of the
- * provider has `to` yet. True when it moved.
- */
-export async function rekeyBoardEvent(
-  tx: DbTransaction,
-  input: { eventId: string; feedProvider: string; from: string; to: string },
-): Promise<boolean> {
-  const moved = await tx
-    .update(events)
-    .set({ feedRef: input.to, updatedAt: sql`now()` })
-    .where(
-      and(
-        eq(events.id, input.eventId),
-        eq(events.feedProvider, input.feedProvider),
-        eq(events.feedRef, input.from),
-        sql`NOT EXISTS (SELECT 1 FROM events e2
-              WHERE e2.feed_provider = ${input.feedProvider} AND e2.feed_ref = ${input.to})`,
-      ),
-    )
-    .returning({ id: events.id });
-  return moved.length === 1;
-}
-
-/**
- * Gives a board team the name the board now writes it with (one name per team: the board's latest),
- * when the team is this board's and no team of the board has that name yet. True when renamed.
- */
-export async function renameBoardTeam(
-  tx: DbTransaction,
-  input: { board: BoardName; teamId: string; rawName: string },
-): Promise<boolean> {
-  const renamed = await tx
-    .update(scrapeBoardTeams)
-    .set({ rawName: input.rawName })
-    .where(
-      and(
-        eq(scrapeBoardTeams.board, input.board),
-        eq(scrapeBoardTeams.teamId, input.teamId),
-        sql`NOT EXISTS (SELECT 1 FROM scrape_board_teams t2
-              WHERE t2.board = ${input.board} AND t2.raw_name = ${input.rawName})`,
-      ),
-    )
-    .returning({ teamId: scrapeBoardTeams.teamId });
-  return renamed.length === 1;
-}
-
 export interface BoardEventRow {
   eventId: string;
   feedRef: string;
@@ -344,11 +240,11 @@ export interface BoardEventRow {
   bettingOpen: boolean;
 }
 
-/** Scheduled, unresulted board events (default Hulusport's) that start after `after`. */
+/** Scheduled, unresulted board events of one feed provider that start after `after`. */
 export async function listBoardEvents(
   exec: DbExecutor,
   after: Date,
-  feedProvider: string = BOARD_FEED_PROVIDER,
+  feedProvider: string,
 ): Promise<BoardEventRow[]> {
   return exec
     .select({
@@ -456,9 +352,9 @@ export interface BoardEventsSummary {
 /** What the back office shows about board events: how many, and which wait for a person's result. */
 export async function boardEventsSummary(
   exec: DbExecutor,
-  options: { now: Date; resultLagMs: number; limit: number; feedProvider?: string },
+  options: { now: Date; resultLagMs: number; limit: number; feedProvider: string },
 ): Promise<BoardEventsSummary> {
-  const provider = options.feedProvider ?? BOARD_FEED_PROVIDER;
+  const provider = options.feedProvider;
   const nowIso = options.now.toISOString();
   const [counts] = await exec
     .select({
@@ -509,7 +405,7 @@ export async function boardEventsSummary(
 
 export interface BoardEventPendingResult {
   eventId: string;
-  /** The board's own ref of the match (Hulusport's: `e<match id>`). */
+  /** The board's own ref of the match. */
   feedRef: string;
   home: string;
   away: string;
@@ -518,7 +414,8 @@ export interface BoardEventPendingResult {
 
 /**
  * Board events that should have a result by now: kickoff between `now - maxAgeMs` and
- * `now - lagMs`, not resulted, soonest first.
+ * `now - lagMs`, not resulted, soonest first: pissbett1's (mr-p), matched to API-Football by names
+ * and kickoff (Narobet's carry API-Football's ids and go apart).
  */
 export async function boardEventsWithoutResult(
   exec: DbExecutor,
@@ -537,7 +434,7 @@ export async function boardEventsWithoutResult(
     .from(events)
     .where(
       and(
-        eq(events.feedProvider, BOARD_FEED_PROVIDER),
+        eq(events.feedProvider, 'pissbett'),
         inArray(events.status, ['scheduled', 'live']),
         isNull(events.resultedAt),
         lt(events.startTime, new Date(options.now.getTime() - options.lagMs)),
@@ -559,7 +456,7 @@ const NOBODY_BET = sql`NOT EXISTS (SELECT 1 FROM bet_legs l WHERE l.event_id = "
   AND NOT EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id")`;
 
 /**
- * Board events (Hulusport-only and Narobet-only matches) still without a result `olderThanMs`
+ * Board events (board-only matches) still without a result `olderThanMs`
  * after kickoff that nobody bet on, oldest first (owner's decision of 23 Nov 2026, O-F1 of
  * docs/plans/feed-gaps-2026-11-23.md: they are cancelled; a match with a bet stays with a person).
  */

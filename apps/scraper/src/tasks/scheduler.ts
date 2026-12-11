@@ -218,7 +218,7 @@ export async function runDueSources(
 ): Promise<SchedulerSummary> {
   const now = ctx.clock();
   const random = options.random ?? (() => Math.random() * 0.1);
-  // A pushed source (mr-hulu) is written by its own task, never fetched here.
+  // A pushed source (the retired mr-hulu one) is never fetched here.
   const sources = (await listSources(ctx.db)).filter(
     (source) => source.enabled && !isPushedAdapter(source.adapter),
   );

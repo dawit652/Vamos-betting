@@ -39,7 +39,7 @@ describe('GET /admin/service-health', () => {
       // A scheduled read that stopped: down 30 minutes after its last success.
       { service: 'mrz', lastOkAt: minutes(45), updatedAt: now },
       // Switched off (owner, 23 Nov 2026): not watched, shown last, whatever their last state.
-      { service: 'mrx', lastOkAt: minutes(600), updatedAt: now },
+      { service: 'mrp', lastOkAt: minutes(600), updatedAt: now },
       {
         service: 'payments:chapa',
         failingSince: minutes(30),
@@ -64,8 +64,8 @@ describe('GET /admin/service-health', () => {
       since: null,
     });
     expect(byId['never-reported']?.status).toBe('unknown');
-    // Hulusport's switch is off, Chapa is not in PAYMENT_PROVIDERS, the source is not switched on.
-    for (const service of ['mrx', 'payments:chapa', 'source:theoddsapi']) {
+    // mr-p's switches are off, Chapa is not in PAYMENT_PROVIDERS, the source is not switched on.
+    for (const service of ['mrp', 'payments:chapa', 'source:theoddsapi']) {
       expect(byId[service], service).toMatchObject({ status: 'off', since: null });
     }
     expect(body.services.slice(0, 2).map((s) => s.status)).toEqual(['down', 'down']);

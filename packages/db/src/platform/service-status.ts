@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../ledger/types';
 import { serviceStatus } from '../schema/platform';
 import { scrapeRuns, scrapeSources } from '../schema/scrape';
-import { getBoardPricing, getNarobetEvents } from '../scrape/board-odds';
+import { getBoardPricing, getNarobetEvents, getPissbettEvents } from '../scrape/board-odds';
 
 /**
  * The health of the services Nahubet depends on (table service_status, docs/plans/
@@ -90,9 +90,8 @@ export async function listServiceStatus(exec: DbExecutor): Promise<ServiceStatus
  * alerted about, and its health is forgotten (resetServiceHealth), so switching it on again starts
  * clean instead of with an old outage:
  *
- * - `mrx` while the back office switch `hulusport_pricing` is off (the scraper then does not read
- *   Hulusport's API at all);
  * - `mrz` while both `narobet_pricing` and `narobet_events` are off (nor mr-z's board);
+ * - `mrp` while both `pissbett_pricing` and `pissbett_events` are off (nor mr-p's board);
  * - `source:<id>` while that feed source is switched off;
  * - `payments:<name>` while the provider is not in PAYMENT_PROVIDERS (`paymentProviders`).
  */
@@ -102,9 +101,6 @@ export async function servicesSwitchedOff(
   options: { paymentProviders: readonly string[] },
 ): Promise<Set<string>> {
   const off = new Set<string>();
-  if (services.includes('mrx') && !(await getBoardPricing(exec, 'hulusport')).enabled) {
-    off.add('mrx');
-  }
   if (
     services.includes('mrz') &&
     !(await getBoardPricing(exec, 'narobet')).enabled &&
@@ -112,7 +108,11 @@ export async function servicesSwitchedOff(
   ) {
     off.add('mrz');
   }
-  if (services.includes('mrp') && !(await getBoardPricing(exec, 'pissbett')).enabled) {
+  if (
+    services.includes('mrp') &&
+    !(await getBoardPricing(exec, 'pissbett')).enabled &&
+    !(await getPissbettEvents(exec)).enabled
+  ) {
     off.add('mrp');
   }
   const sourceIds = services

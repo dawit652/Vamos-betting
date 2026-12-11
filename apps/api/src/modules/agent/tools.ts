@@ -31,7 +31,10 @@ import {
   getApiFootballPricing,
   getCompetitionPolicy,
   getDashboard,
-  getHulusportPricing,
+  boardOddsSummary,
+  getBoardPricing,
+  getNarobetEvents,
+  getPissbettEvents,
   getReviewItem,
   getSource,
   listAgentBalances,
@@ -43,16 +46,32 @@ import {
   retailDashboard,
   setApiFootballPricing,
   setCompetitionPolicy,
-  setHulusportPricing,
+  setBoardPricing,
+  setNarobetEvents,
+  setPissbettEvents,
   setSourceEnabled,
   writeAudit,
   type AgentPrincipal,
   type DbExecutor,
   type DbTransaction,
   type LiveMessage,
+  listBoardLeagues,
+  listBoardMatches,
+  listBoardResults,
+  type BoardMatchEvent,
+  type BoardResultRow,
 } from '@vamos/db';
 import { adminUsers, cashierShops, competitions } from '@vamos/db/schema';
-import { MIN_LEAD_MS, normalizeName } from '@vamos/scraper';
+import {
+  MIN_LEAD_MS,
+  NAROBET_FRESHNESS_STEPS,
+  NAROBET_PRICES_MAX_AGE_FAR_MS,
+  narobetPricesMaxAgeMs,
+  normalizeName,
+  PISSBETT_FRESHNESS_STEPS,
+  PISSBETT_PRICES_MAX_AGE_FAR_MS,
+  pissbettPricesMaxAgeMs,
+} from '@vamos/scraper';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
@@ -489,7 +508,7 @@ const adminServiceHealth = tool({
   name: 'admin_service_health',
   title: 'Service health',
   description:
-    'Every service Nahubet calls (payments, SMS gateway, boards mr-x and mr-z, API-Football and others): up, down since when, off or unknown, with its last error.',
+    'Every service Nahubet calls (payments, SMS gateway, boards mr-z and mr-p, API-Football and others): up, down since when, off or unknown, with its last error.',
   scope: 'admin',
   input: z.object({}).strict(),
   run: async ({ deps }) => serviceHealthView(deps),
@@ -503,6 +522,251 @@ const adminFeedHealth = tool({
   scope: 'admin',
   input: z.object({}).strict(),
   run: async ({ deps }) => feedHealthView(deps),
+});
+
+/**
+ * The boards as the agent names them (owner, 11 Dec 2026: "the agent key should have the capability
+ * of reading mr-z1 and mr-p"): what the scraper last read from each, from the database. The API never
+ * calls a board proxy itself (CLAUDE.md, the rule for scraped feeds; nothing may make mr-z1 read
+ * Narobet more), so these are as fresh as the scraper's last read, and say when that was.
+ */
+const BoardInput = z.enum(['mr-z1', 'mr-p']).describe('The board: mr-z1 or mr-p');
+const BOARDS = {
+  'mr-z1': {
+    board: 'narobet',
+    service: 'mrz',
+    steps: NAROBET_FRESHNESS_STEPS,
+    farMs: NAROBET_PRICES_MAX_AGE_FAR_MS,
+    maxAgeMs: narobetPricesMaxAgeMs,
+    events: getNarobetEvents,
+  },
+  'mr-p': {
+    board: 'pissbett',
+    service: 'mrp',
+    steps: PISSBETT_FRESHNESS_STEPS,
+    farMs: PISSBETT_PRICES_MAX_AGE_FAR_MS,
+    maxAgeMs: pissbettPricesMaxAgeMs,
+    events: getPissbettEvents,
+  },
+} as const;
+
+/** A board's switches, how the scraper reaches it (Service health) and its counts. */
+async function boardState(deps: AppDeps, name: keyof typeof BOARDS, now: Date) {
+  const spec = BOARDS[name];
+  const [pricing, events, summary, health] = await Promise.all([
+    getBoardPricing(deps.db, spec.board),
+    spec.events(deps.db),
+    boardOddsSummary(deps.db, {
+      now,
+      maxAgeMs: spec.farMs,
+      steps: spec.steps,
+      limit: 1,
+      board: spec.board,
+    }),
+    serviceHealthView(deps),
+  ]);
+  const service = health.services.find((s) => s.service === spec.service);
+  return {
+    board: name,
+    pricesForOurMatches: pricing.enabled ? 'on' : 'off',
+    ownMatches: events.enabled ? `on, up to ${events.horizonDays} days ahead` : 'off',
+    service:
+      service === undefined
+        ? 'not reported yet'
+        : { status: service.status, since: service.since, lastError: service.lastError },
+    lastReadAt: summary.lastReadAt?.toISOString() ?? null,
+    newestPricesAt: summary.newestPricesAt?.toISOString() ?? null,
+    upcoming: summary.upcoming,
+    linkedToOurMatches: summary.linked,
+    linkedWithFreshPrices: summary.fresh,
+  };
+}
+
+const boardEventOut = (e: BoardMatchEvent | null) =>
+  e === null
+    ? null
+    : {
+        id: e.eventId,
+        gameId: e.gameId,
+        status: e.status,
+        bettingOpen: e.bettingOpen,
+        openMarkets: e.openMarkets,
+      };
+
+const adminBoardMatches = tool({
+  name: 'admin_board_matches',
+  title: 'A board: its matches and prices',
+  description:
+    "What the scraper last read from a board (mr-z1 or mr-p), as fresh as its last read (every few minutes; readAt and pricesAt say when): the board's switches, its state in Service health and its counts, then its upcoming matches, soonest first, each with the board's own prices (decimal odds, the board's margin included), whether they are fresh enough to use, and what the match is at Nahubet: ourMatch (one of our matches the board prices) or listedAs (a board-only match on the site, in a league we do not list), or neither (filter unlinked: an unknown team name, or a league we list without that match). Filter with q (league or team), day (Addis Ababa) and filter; markets main (1X2) or all. Pages with offset.",
+  scope: 'admin',
+  input: z
+    .object({
+      board: BoardInput,
+      filter: z.enum(['all', 'linked', 'listed', 'unlinked']).default('all'),
+      q: z.string().trim().min(2).max(60).optional().describe('Part of a league or team name'),
+      day: Day.optional(),
+      markets: z.enum(['main', 'all']).default('main'),
+      limit: z.number().int().min(1).max(100).default(30),
+      offset: z.number().int().min(0).max(100_000).default(0),
+    })
+    .strict(),
+  run: async ({ deps, now }, args) => {
+    const spec = BOARDS[args.board];
+    if (args.day !== undefined && !isBusinessDate(args.day)) {
+      throw new ToolError('`day` must be a real date.');
+    }
+    const window = args.day === undefined ? null : businessDayWindow(args.day);
+    const [state, page] = await Promise.all([
+      boardState(deps, args.board, now),
+      listBoardMatches(deps.db, {
+        board: spec.board,
+        now,
+        filter: args.filter,
+        ...(args.q === undefined ? {} : { q: args.q }),
+        ...(window === null ? {} : { from: window.start, to: window.end }),
+        limit: args.limit,
+        offset: args.offset,
+      }),
+    ]);
+    const next = args.offset + page.rows.length;
+    return {
+      ...state,
+      total: page.total,
+      nextOffset: next < page.total ? next : null,
+      matches: page.rows.map((row) => {
+        const maxAge = spec.maxAgeMs(row.kickoff, now);
+        const shown =
+          args.markets === 'all' ? row.markets : row.markets.filter((m) => m.type === '1x2');
+        return {
+          ref: row.ref,
+          league: row.competition,
+          home: row.home,
+          away: row.away,
+          kickoff: row.kickoff.toISOString(),
+          kickoffAddis: addisTime(row.kickoff),
+          fresh:
+            now.getTime() - row.pricesAt.getTime() <= maxAge &&
+            now.getTime() - row.observedAt.getTime() <= maxAge,
+          pricesAt: row.pricesAt.toISOString(),
+          readAt: row.observedAt.toISOString(),
+          teamsKnown: row.teamsResolved,
+          ourMatch: boardEventOut(row.linked),
+          listedAs: boardEventOut(row.listed),
+          markets: shown.map((m) => ({
+            type: m.type,
+            line: m.line,
+            odds: Object.fromEntries(m.prices.map((p) => [p.code, formatOdds(p.priceMilli)])),
+          })),
+          ...(args.markets === 'all' ? {} : { otherMarkets: row.markets.length - shown.length }),
+        };
+      }),
+    };
+  },
+});
+
+const adminBoardLeagues = tool({
+  name: 'admin_board_leagues',
+  title: 'A board: its leagues',
+  description:
+    "Every league of a board's upcoming matches (mr-z1 or mr-p), as the scraper last read it, the most matches first: how many matches, how many are linked to our own matches (the league is one of ours: the board then prices them), how many are listed on the site as board-only matches and how many of those are open for betting, and the next kickoff. A league with matches but none linked or listed is one Nahubet does not offer yet. Filter with q (part of the league's name).",
+  scope: 'admin',
+  input: z
+    .object({
+      board: BoardInput,
+      q: z.string().trim().min(2).max(60).optional(),
+      limit: z.number().int().min(1).max(500).default(100),
+    })
+    .strict(),
+  run: async ({ deps, now }, args) => {
+    const [state, leagues] = await Promise.all([
+      boardState(deps, args.board, now),
+      listBoardLeagues(deps.db, {
+        board: BOARDS[args.board].board,
+        now,
+        ...(args.q === undefined ? {} : { q: args.q }),
+        limit: args.limit,
+      }),
+    ]);
+    return {
+      ...state,
+      leaguesTotal: leagues.total,
+      leagues: leagues.rows.map((row) => ({
+        league: row.competition,
+        matches: row.matches,
+        linkedToOurMatches: row.linked,
+        listedOnSite: row.listed,
+        bettingOpen: row.bettingOpen,
+        nextKickoff: row.nextKickoff.toISOString(),
+      })),
+    };
+  },
+});
+
+const adminBoardResults = tool({
+  name: 'admin_board_results',
+  title: 'A board: results of its own matches',
+  description:
+    "The board-only matches of a board (mr-z1 or mr-p) that kicked off in the last `hours`, the latest first: our result once applied (90 minutes, half time), and API-Football's finished score as the results task saw it (a score settles once it has stood; appliedAt is then set). state: resulted, confirming (API-Football finished, its score not yet standing long enough), waiting (no finished score yet), or the match's status (cancelled, postponed). A match still waiting long after the whistle needs a person (Back office, Feed).",
+  scope: 'admin',
+  input: z
+    .object({
+      board: BoardInput,
+      hours: z.number().int().min(1).max(72).default(24),
+      limit: z.number().int().min(1).max(200).default(50),
+    })
+    .strict(),
+  run: async ({ deps, now }, args) => {
+    const rows = await listBoardResults(deps.db, {
+      board: BOARDS[args.board].board,
+      now,
+      withinMs: args.hours * 3_600_000,
+      limit: args.limit,
+    });
+    const stateOf = (row: BoardResultRow): string =>
+      row.resultedAt !== null
+        ? 'resulted'
+        : row.status !== 'scheduled' && row.status !== 'live'
+          ? row.status
+          : row.apiFootball !== null && row.apiFootball.appliedAt === null
+            ? 'confirming'
+            : 'waiting';
+    const out = rows.map((row) => ({
+      id: row.eventId,
+      gameId: row.gameId,
+      league: row.competition,
+      home: row.home,
+      away: row.away,
+      kickoff: row.kickoff.toISOString(),
+      kickoffAddis: addisTime(row.kickoff),
+      state: stateOf(row),
+      score: row.score,
+      resultedAt: row.resultedAt?.toISOString() ?? null,
+      apiFootball:
+        row.apiFootball === null
+          ? null
+          : {
+              fixtureId: row.apiFootball.fixtureId,
+              status: row.apiFootball.status,
+              score: { home: row.apiFootball.home, away: row.apiFootball.away },
+              halfTime:
+                row.apiFootball.htHome === null || row.apiFootball.htAway === null
+                  ? null
+                  : { home: row.apiFootball.htHome, away: row.apiFootball.htAway },
+              firstSeenAt: row.apiFootball.firstSeenAt.toISOString(),
+              appliedAt: row.apiFootball.appliedAt?.toISOString() ?? null,
+            },
+    }));
+    const count = (state: string) => out.filter((r) => r.state === state).length;
+    return {
+      board: args.board,
+      hours: args.hours,
+      matches: out.length,
+      resulted: count('resulted'),
+      confirming: count('confirming'),
+      waiting: count('waiting'),
+      results: out,
+    };
+  },
 });
 
 const adminKickoffEvidence = tool({
@@ -1120,9 +1384,10 @@ const adminBettingOpen = tool({
  * The switches a `settings_write` key may flip (owner, 3 Dec 2026), as a list of what is allowed:
  * a competition's enabled and auto open, a competition's price source (H5, owner, 5 Dec 2026:
  * `competition_market_pricing` on is `market`, off is `model`), a source on or off, API-Football's
- * and the mr-x board's (Hulusport's) prices on or off (`mrx_pricing`: the MCP names the boards mr-x
- * and mr-z). Never results (autoResults), the score basis, factory markets, Narobet's switches, or
- * any money, payment, limit, tax or bonus setting.
+ * prices on or off, and each board's two switches (owner, 11 Dec 2026: `mrz_pricing`, `mrz_events`,
+ * `mrp_pricing`, `mrp_events`; the MCP names the boards mr-z and mr-p; mr-x, Hulusport, was
+ * removed). Never results (autoResults), the score basis, factory markets, or any money, payment,
+ * limit, tax or bonus setting.
  */
 export const AGENT_SWITCHES = [
   'competition_enabled',
@@ -1130,7 +1395,10 @@ export const AGENT_SWITCHES = [
   'competition_market_pricing',
   'source_enabled',
   'apifootball_pricing',
-  'mrx_pricing',
+  'mrz_pricing',
+  'mrz_events',
+  'mrp_pricing',
+  'mrp_events',
 ] as const;
 type AgentSwitch = (typeof AGENT_SWITCHES)[number];
 
@@ -1146,7 +1414,10 @@ function switchPermission(name: AgentSwitch, on: boolean): StaffPermission {
     case 'source_enabled':
       return 'trading.status';
     case 'apifootball_pricing':
-    case 'mrx_pricing':
+    case 'mrz_pricing':
+    case 'mrz_events':
+    case 'mrp_pricing':
+    case 'mrp_events':
       return on ? 'settings.edit' : 'trading.status';
   }
 }
@@ -1195,10 +1466,25 @@ async function switchState(
         target: { id: null, name: 'API-Football prices' },
         on: (await getApiFootballPricing(exec)).enabled,
       };
-    case 'mrx_pricing':
+    case 'mrz_pricing':
       return {
-        target: { id: null, name: 'mr-x prices' },
-        on: (await getHulusportPricing(exec)).enabled,
+        target: { id: null, name: 'mr-z prices' },
+        on: (await getBoardPricing(exec, 'narobet')).enabled,
+      };
+    case 'mrz_events':
+      return {
+        target: { id: null, name: 'mr-z-only matches' },
+        on: (await getNarobetEvents(exec)).enabled,
+      };
+    case 'mrp_pricing':
+      return {
+        target: { id: null, name: 'mr-p prices' },
+        on: (await getBoardPricing(exec, 'pissbett')).enabled,
+      };
+    case 'mrp_events':
+      return {
+        target: { id: null, name: 'mr-p-only matches' },
+        on: (await getPissbettEvents(exec)).enabled,
       };
   }
 }
@@ -1226,8 +1512,17 @@ async function flipSwitch(
     case 'apifootball_pricing':
       await setApiFootballPricing(tx, on, actor);
       return;
-    case 'mrx_pricing':
-      await setHulusportPricing(tx, on, actor);
+    case 'mrz_pricing':
+      await setBoardPricing(tx, 'narobet', on, actor);
+      return;
+    case 'mrz_events':
+      await setNarobetEvents(tx, { enabled: on }, actor);
+      return;
+    case 'mrp_pricing':
+      await setBoardPricing(tx, 'pissbett', on, actor);
+      return;
+    case 'mrp_events':
+      await setPissbettEvents(tx, { enabled: on }, actor);
       return;
   }
 }
@@ -1235,7 +1530,7 @@ async function flipSwitch(
 const adminSwitchSet = tool({
   name: 'admin_switch_set',
   title: 'Flip a feed switch',
-  description: `Turns one feed switch on or off, as the admin who made this key, with the back office's permission for it (turning on needs settings.edit except a source; turning off is a trader's kill switch, trading.status). The switches: competition_enabled, competition_auto_open and competition_market_pricing (on: the competition's matches are priced from the bookmaker market, off: from our model; id: a competition id from admin_feed_competitions), source_enabled (id: a source id from admin_feed_health), apifootball_pricing and mrx_pricing (the mr-x board's prices; no id). Never results, prices themselves, money or other settings. Without confirm: true nothing is written: it says what is on now and what would change. Each change is audited with this key's name and counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  description: `Turns one feed switch on or off, as the admin who made this key, with the back office's permission for it (turning on needs settings.edit except a source; turning off is a trader's kill switch, trading.status). The switches: competition_enabled, competition_auto_open and competition_market_pricing (on: the competition's matches are priced from the bookmaker market, off: from our model; id: a competition id from admin_feed_competitions), source_enabled (id: a source id from admin_feed_health), apifootball_pricing (no id), mrz_pricing and mrp_pricing (a board's prices for our matches; no id), mrz_events and mrp_events (a board's own matches in leagues we do not list; no id). Never results, prices themselves, money or other settings. Without confirm: true nothing is written: it says what is on now and what would change. Each change is audited with this key's name and counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
   scope: 'settings_write',
   write: true,
   input: z
@@ -1594,6 +1889,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   adminOwnerReport,
   adminServiceHealth,
   adminFeedHealth,
+  adminBoardMatches,
+  adminBoardLeagues,
+  adminBoardResults,
   adminKickoffEvidence,
   adminLiabilities,
   adminMoneyWaiting,

@@ -137,48 +137,48 @@ describe('service health', () => {
     async () => {
       const ctx = ctxWith();
       const SYSTEM = { system: 'test' };
-      const hulusport = (enabled: boolean) =>
-        t.db.db.transaction((tx) => setBoardPricing(tx, 'hulusport', enabled, SYSTEM));
+      const mrp = (enabled: boolean) =>
+        t.db.db.transaction((tx) => setBoardPricing(tx, 'pissbett', enabled, SYSTEM));
       const t0 = new Date('2026-11-23T10:00:00Z');
       t.clock.set(t0);
-      await hulusport(true);
-      await recordServiceFailure(t.db.db, 'mrx', t0, 'mr-x has not read its board lately');
+      await mrp(true);
+      await recordServiceFailure(t.db.db, 'mrp', t0, 'mr-p has not read its board lately');
       // A payment provider this deployment does not use (PAYMENT_PROVIDERS) is never watched.
       await recordServiceFailure(t.db.db, 'payments:chapa', t0, 'HTTP 503');
       t.clock.advance(4 * MINUTE);
       const first = await runServiceHealth(ctx);
-      expect(first.down).toContain('mrx');
+      expect(first.down).toContain('mrp');
       expect(first.off).toContain('payments:chapa');
-      const down = await alertRows('service_down|mr-x');
+      const down = await alertRows('service_down|mr-p');
       expect(down).toHaveLength(1);
-      // Named only mr-x, never after the board it reads (owner, 30 Nov 2026).
+      // Named only mr-p, never after the board it reads (owner, 30 Nov 2026).
       expect((down[0]?.payload as { message: string }).message).toMatch(
-        /^mr-x is down for \d+ min: mr-x has not read its board lately\./,
+        /^mr-p is down for \d+ min: mr-p has not read its board lately\./,
       );
-      expect(JSON.stringify(down)).not.toMatch(/hulusport/i);
+      expect(JSON.stringify(down)).not.toMatch(/pissbett/i);
       expect(await alertRows('service_down|Chapa')).toHaveLength(0);
 
-      // The owner switches Hulusport off: no "down" and no "works again", and its health is forgotten.
-      await hulusport(false);
+      // The owner switches mr-p off: no "down" and no "works again", and its health is forgotten.
+      await mrp(false);
       t.clock.advance(15 * MINUTE);
       const off = await runServiceHealth(ctx);
-      expect(off.down).not.toContain('mrx');
+      expect(off.down).not.toContain('mrp');
       expect(off.recovered).toEqual([]);
-      expect(off.off).toContain('mrx');
-      expect(await alertRows('service_down|mr-x')).toHaveLength(1);
-      expect(await alertRows('service_recovered|mr-x')).toHaveLength(0);
+      expect(off.off).toContain('mrp');
+      expect(await alertRows('service_down|mr-p')).toHaveLength(1);
+      expect(await alertRows('service_recovered|mr-p')).toHaveLength(0);
       const [row] = await t.db.db
         .select()
         .from(schema.serviceStatus)
-        .where(eq(schema.serviceStatus.service, 'mrx'));
+        .where(eq(schema.serviceStatus.service, 'mrp'));
       expect(row).toMatchObject({ lastOkAt: null, failingSince: null, alertedDownSince: null });
 
-      // Switched on again: "not reported yet" until mr-x is read, so the old outage is not alerted.
-      await hulusport(true);
+      // Switched on again: "not reported yet" until mr-p is read, so the old outage is not alerted.
+      await mrp(true);
       t.clock.advance(MINUTE);
-      expect((await runServiceHealth(ctx)).down).not.toContain('mrx');
-      expect(await alertRows('service_down|mr-x')).toHaveLength(1);
-      await hulusport(false);
+      expect((await runServiceHealth(ctx)).down).not.toContain('mrp');
+      expect(await alertRows('service_down|mr-p')).toHaveLength(1);
+      await mrp(false);
     },
     TEST_TIMEOUT,
   );

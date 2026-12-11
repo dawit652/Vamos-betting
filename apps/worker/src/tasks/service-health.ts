@@ -34,7 +34,7 @@ export interface ServiceHealthSummary {
  * owner's Telegram every 15 minutes while it lasts (OWNER_ALERT_POLICY); when it works again,
  * `service_recovered` once. Each new outage is one `error` line with an `alarm` field.
  *
- * A service switched off (owner, 23 Nov 2026: mr-x with `hulusport_pricing` off, mr-z with both
+ * A service switched off (owner, 23 Nov 2026: mr-p with both its switches off, mr-z with both
  * Narobet switches off, a feed source switched off, a payment provider not in PAYMENT_PROVIDERS)
  * is skipped: no alert at all, its health forgotten, so the 15-minute "down" alert stops at once.
  */

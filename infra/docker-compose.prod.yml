@@ -132,13 +132,6 @@ x-app-env: &app-env
   SCRAPER_CAP_AT_BEST_PRICE: '${SCRAPER_CAP_AT_BEST_PRICE:-on}'
   SCRAPER_PRICE_EXPIRY_MINUTES: '${SCRAPER_PRICE_EXPIRY_MINUTES:-0}'
   SCRAPER_FACTORY_MARKETS: '${SCRAPER_FACTORY_MARKETS:-off}'
-  # mr-x prices: Hulusport's sport API, read with the mr-hulu client (docs/plans/hulusport-feed.md);
-  # off: not read. Read only while the back office switch hulusport_pricing is on.
-  SCRAPER_HULU_URL: '${SCRAPER_HULU_URL:-https://api.hulusport.com}'
-  SCRAPER_HULU_MATCHES_PER_MINUTE: '${SCRAPER_HULU_MATCHES_PER_MINUTE:-30}'
-  # Through mr-hulu1, the Hulusport proxy on the host (in place of mr-x): http://host.docker.internal:8082
-  # on the server; empty: straight to SCRAPER_HULU_URL. Its token goes to the scraper service only.
-  SCRAPER_HULU_PROXY_URL: '${SCRAPER_HULU_PROXY_URL:-}'
   # mr-z1, the Narobet proxy on the host (docs/plans/narobet-feed.md):
   # http://host.docker.internal:8081 on the server; empty: not read. Its token
   # (SCRAPER_NAROBET_TOKEN) goes to the scraper service only.
@@ -357,8 +350,6 @@ services:
       SCRAPER_SECRET_THEODDSAPI: '${SCRAPER_SECRET_THEODDSAPI:-}'
       # mr-z1's PROXY_TOKEN (docs/plans/narobet-feed.md), sent as X-Proxy-Token; empty: none sent.
       SCRAPER_NAROBET_TOKEN: '${SCRAPER_NAROBET_TOKEN:-}'
-      # mr-hulu1's PROXY_TOKEN (docs/plans/hulusport-feed.md); empty: none sent.
-      SCRAPER_HULU_PROXY_TOKEN: '${SCRAPER_HULU_PROXY_TOKEN:-}'
       # mr-p's PROXY_TOKEN (docs/plans/mr-p-board.md); empty: none sent.
       SCRAPER_PISSBETT_TOKEN: '${SCRAPER_PISSBETT_TOKEN:-}'
     volumes:

@@ -56,7 +56,7 @@ export async function pruneOldMarketOdds(
   return removed;
 }
 
-/** Deletes competitor board rows (Hulusport) no read has listed for MARKET_ODDS_RETENTION_MS. */
+/** Deletes competitor board rows (mr-z1, mr-p) no read has listed for MARKET_ODDS_RETENTION_MS. */
 export async function pruneOldBoardOdds(
   ctx: ScraperContext,
   retentionMs: number = MARKET_ODDS_RETENTION_MS,

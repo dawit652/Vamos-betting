@@ -34,7 +34,7 @@ const codeOf = async (slug: string) => {
 
 const ensure = (leagueKey: string, group: string | null) =>
   handle.db.transaction((tx) =>
-    ensureBoardCompetition(tx, { board: 'hulusport', leagueKey, name: `L ${leagueKey}`, group }),
+    ensureBoardCompetition(tx, { board: 'pissbett', leagueKey, name: `L ${leagueKey}`, group }),
   );
 
 describe('board categories and their country', () => {

@@ -1,5 +1,5 @@
 import { type MarketTypeCode, parseHandicap, parseLine, selectionsFor } from '@vamos/core';
-import { handicapSignsAgree, type BoardMarket, type BoardMatch } from './hulusport';
+import { handicapSignsAgree, type BoardMarket, type BoardMatch } from './board';
 import { decimalToMilli } from './odds-price';
 
 /**

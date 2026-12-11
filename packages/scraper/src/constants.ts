@@ -170,13 +170,6 @@ export const MARKET_CLOSE_LEAD_MS = 5 * MINUTE_MS;
 /** A price row is linked to the event of the same competition and teams that starts within this of its kickoff. */
 export const MARKET_ODDS_LINK_WINDOW_MS = 6 * HOUR_MS;
 /**
- * A competitor board's prices (Hulusport via mr-x, docs/plans/hulusport-feed.md) confirmed upstream
- * or read by us longer ago than this are not used: the event goes back to our own prices. mr-x
- * reads each match about every 7 minutes.
- */
-export const BOARD_PRICES_MAX_AGE_MS = 30 * MINUTE_MS;
-
-/**
  * How old Narobet's prices (through mr-z1, docs/plans/narobet-feed.md) may be for the pricing step, by
  * the time left to the kickoff: the reader (apps/scraper tasks/narobet.ts, detailEveryMs) reads a match's detail every 10 minutes in its last 3 hours,
  * every 30 minutes in its last 24 hours and every 6 hours before that; each limit leaves slack for

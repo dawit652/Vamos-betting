@@ -58,8 +58,8 @@ export function createAdapter(row: SourceRow): CreateAdapterResult {
       case 'apifootball':
         return build(ApiFootballConfigSchema, row, 'licensed_api', createApiFootballAdapter);
       case 'hulu':
-        // Filled by the Hulusport reader (core SCRAPE_PUSHED_ADAPTERS); there is nothing to fetch.
-        return { ok: false, errors: ['adapter: hulu sources are written by the Hulusport reader'] };
+        // Retired with Hulusport (owner, 11 Dec 2026; core SCRAPE_PUSHED_ADAPTERS): nothing to fetch.
+        return { ok: false, errors: ['adapter: hulu (mr-x) was removed on 11 Dec 2026'] };
       default:
         return { ok: false, errors: [`adapter: unknown adapter "${String(row.adapter)}"`] };
     }

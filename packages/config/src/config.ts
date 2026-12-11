@@ -366,39 +366,6 @@ const envSchema = z.object({
    */
   API_INTERNAL_URL: z.url().optional(),
   /**
-   * Hulusport's sport API, which the scraper reads itself with the vendored mr-hulu client
-   * (docs/plans/hulusport-feed.md; it replaced the mr-x service on 8 Dec 2026): its origin, default
-   * https://api.hulusport.com, or `off` to not run the reader at all. Whether it is read is the
-   * back office switch `hulusport_pricing` (off by default), not this setting.
-   */
-  SCRAPER_HULU_URL: z
-    .string()
-    .trim()
-    .refine((value) => value === 'off' || /^https?:\/\/[^/\s?#]+\/?$/.test(value), {
-      message:
-        'SCRAPER_HULU_URL must be an http(s) origin such as https://api.hulusport.com, or off',
-    })
-    .default('https://api.hulusport.com'),
-  /**
-   * Match documents read per minute (1 to 50, default 30, about 1,800 an hour). The client never
-   * starts more than one request a second, whatever this says.
-   */
-  SCRAPER_HULU_MATCHES_PER_MINUTE: z.coerce.number().int().min(1).max(50).default(30),
-  /**
-   * The owner's mr-hulu1 proxy (owner, 10 Dec 2026, in place of mr-x), e.g.
-   * `http://host.docker.internal:8082` on the server: every Hulusport request goes through its
-   * `/api/fetch`. Unset (the default): straight to SCRAPER_HULU_URL.
-   */
-  SCRAPER_HULU_PROXY_URL: secret.refine(
-    (value) => value === undefined || /^https?:\/\/[^/\s?#]+\/?$/.test(value),
-    {
-      message:
-        'SCRAPER_HULU_PROXY_URL must be an http(s) origin such as http://host.docker.internal:8082',
-    },
-  ),
-  /** mr-hulu1's PROXY_TOKEN, sent as X-Proxy-Token; unset: none sent. */
-  SCRAPER_HULU_PROXY_TOKEN: secret,
-  /**
    * The owner's mr-z1 proxy, which passes Narobet's JSON through (docs/plans/narobet-feed.md), e.g.
    * `http://host.docker.internal:8081` on the server. Unset (the default): not read. Whether its
    * prices are used is the back office switch `narobet_pricing`, not this setting.
@@ -676,15 +643,6 @@ export interface ScraperConfig {
   priceExpiryMinutes: number;
   /** SCRAPER_FACTORY_MARKETS=on: market-priced events also get the factory's markets (default off). */
   factoryMarkets: boolean;
-  /**
-   * Hulusport's sport API (SCRAPER_HULU_*); `url` null: the reader does not run. `proxy`: through
-   * mr-hulu1 (SCRAPER_HULU_PROXY_*), null: straight to `url`.
-   */
-  hulu: {
-    url: string | null;
-    matchesPerMinute: number;
-    proxy: { url: string; token: string | null } | null;
-  };
   /** Narobet's board through the mr-z1 proxy (SCRAPER_NAROBET_*); `url` null: not read. */
   narobet: {
     url: string | null;
@@ -1073,17 +1031,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       capAtBestPrice: e.SCRAPER_CAP_AT_BEST_PRICE === 'on',
       priceExpiryMinutes: e.SCRAPER_PRICE_EXPIRY_MINUTES,
       factoryMarkets: e.SCRAPER_FACTORY_MARKETS === 'on',
-      hulu: {
-        url: e.SCRAPER_HULU_URL === 'off' ? null : e.SCRAPER_HULU_URL.replace(/\/$/, ''),
-        matchesPerMinute: e.SCRAPER_HULU_MATCHES_PER_MINUTE,
-        proxy:
-          e.SCRAPER_HULU_PROXY_URL === undefined
-            ? null
-            : {
-                url: e.SCRAPER_HULU_PROXY_URL.replace(/\/$/, ''),
-                token: e.SCRAPER_HULU_PROXY_TOKEN ?? null,
-              },
-      },
       narobet: {
         url: e.SCRAPER_NAROBET_URL === undefined ? null : e.SCRAPER_NAROBET_URL.replace(/\/$/, ''),
         token: e.SCRAPER_NAROBET_TOKEN ?? null,

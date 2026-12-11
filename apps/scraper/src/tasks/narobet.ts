@@ -401,7 +401,10 @@ export async function narobetAttempt(deps: NarobetAttemptDeps): Promise<string |
     } catch (error) {
       const wait = NAROBET_RETRY_DELAYS_MS[attempt];
       if (wait === undefined) throw error;
-      deps.warn({ err: (error as Error).message, retryInMs: wait }, 'narobet read failed: retrying');
+      deps.warn(
+        { err: (error as Error).message, retryInMs: wait },
+        'narobet read failed: retrying',
+      );
       await deps.sleep(wait);
     }
   }
