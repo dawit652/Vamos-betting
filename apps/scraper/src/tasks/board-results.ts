@@ -18,7 +18,9 @@ import {
   apiFootballFixturesByIdsUrl,
   apiFootballFixturesUrl,
   DAY_MS,
+  decideBoardResult,
   decideNarobetResult,
+  HOUR_MS,
   MARKET_CLOSE_LEAD_MS,
   matchApiFootballFixture,
   MIN_MATCH_DURATION_MS,
@@ -26,34 +28,47 @@ import {
   narobetResult,
   parseApiFootballFixtures,
   parseNarobetDetail,
+  parsePissbettFinished,
+  PISSBETT_FINISHED_PAGE,
+  pissbettFinishedEndpoint,
+  pissbettResultFor,
   RESULTS_WINDOW_END_MS,
   SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
   type MrzResult,
+  type PissbettFinished,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import { publishAfterCommit } from '../lib/publish';
 import { auditScraper } from '../pipeline/common';
 import { narobetGet, ProxyError } from './narobet';
+import { mrpGet, type FetchLike } from './pissbett';
 
 /**
  * Automatic results for the board matches matched by names (mr-p's pissbett1-only matches, docs/
  * plans/mr-p-board.md; before 11 Dec 2026 also Hulusport's) from API-Football, the owner's results
- * subscription (key in SCRAPER_SECRET_API_FOOTBALL, read by the fetcher, never stored).
+ * subscription (key in SCRAPER_SECRET_API_FOOTBALL, read by the fetcher, never stored), and from
+ * pissbett1's own finished matches through mr-p (owner, 12 Dec 2026: "use mr-p as a result source";
+ * docs/scraper.md R16).
  *
  * Every BOARD_RESULTS_INTERVAL_MS: the board events whose kickoff is between BOARD_RESULT_LAG_MS and
  * BOARD_RESULT_WINDOW_MS ago and that have no result; one request per kickoff day lists that day's
  * fixtures; each event is matched to exactly one fixture (kickoff and both team names, home as home).
- * A finished fixture (FT, AET, PEN) gives the 90-minute score and the half-time score. It is applied
- * (resultEvent: the bets settle) only once API-Football has reported the same score for at least
- * BOARD_RESULT_CONFIRM_MS. One source settles these matches: that is the owner's choice, and the wait
- * is its guard against a score corrected minutes after the whistle.
+ * mr-p's finished-events are read for the same kickoffs and found by the event's own id.
+ * decideBoardResult weighs the two: API-Football's finished score (FT, AET, PEN: the 90-minute and
+ * half-time scores) settles after BOARD_RESULT_CONFIRM_MS, after BOARD_RESULT_AGREED_MS when
+ * pissbett1 confirmed the same score; a match API-Football does not have (or lists only as not
+ * started) settles on pissbett1's confirmed score after BOARD_RESULT_CONFIRM_MS. A score is applied
+ * (resultEvent: the bets settle) only once it has stood unchanged that long: the guard against a
+ * score corrected minutes after the whistle.
  *
- * Nothing else is decided here: no match found, a postponed, cancelled or abandoned match, or a score
- * the event cannot take (a half-time score missing for a half-time market) stays in the back office's
- * "waiting for a result" list for a person. Once BOARD_RESULT_WINDOW_MS has passed, such a match
- * that nobody bet on is cancelled (cancelStuckBoardEvents, owner's decision O-F1 of 23 Nov 2026).
+ * Nothing else is decided here: no result from either, a postponed, cancelled or abandoned match,
+ * the two disagreeing, a real kickoff before our betting closed, a score pissbett1 may have taken
+ * after extra time, or a score the event cannot take (a half-time score missing for a half-time
+ * market) stays in the back office's "waiting for a result" list for a person. Once
+ * BOARD_RESULT_WINDOW_MS has passed, such a match that nobody bet on is cancelled
+ * (cancelStuckBoardEvents, owner's decision O-F1 of 23 Nov 2026).
  */
 
 /**
@@ -70,6 +85,14 @@ export const BOARD_RESULT_LAG_MS = MIN_MATCH_DURATION_MS;
 export const BOARD_RESULT_WINDOW_MS = 3 * DAY_MS;
 /** A reported score must stand this long before it settles (R6a's wait; it was 15 minutes). */
 export const BOARD_RESULT_CONFIRM_MS = SINGLE_SOURCE_CONFIRM_MS;
+/** API-Football's score that pissbett1 confirmed: two sources wait R4's 5 minutes (R14, R16). */
+export const BOARD_RESULT_AGREED_MS = 5 * 60_000;
+/** mr-p is asked only about matches that kicked off at most this long ago. */
+export const MRP_RESULTS_MAX_AGE_MS = DAY_MS;
+/** The fixture id recorded for a score that only pissbett1 gave (scrape_board_results). */
+export const MRP_ONLY_FIXTURE_ID = 0;
+/** The status recorded for a score that only pissbett1 gave. */
+export const MRP_ONLY_STATUS = 'mr-p';
 
 /** Which pending matches a pass asks about: by default all of BOARD_RESULT_WINDOW_MS. */
 export interface BoardResultsPassOptions {
@@ -78,16 +101,95 @@ export interface BoardResultsPassOptions {
 }
 /** Kickoff days asked per pass (each is one request). */
 const MAX_DAYS_PER_PASS = 4;
+/** finished-events pages read through mr-p per pass at most (each is one call upstream). */
+const MAX_MRP_PAGES_PER_PASS = 6;
+/** Kickoffs further apart than this are asked in separate ranges (no pages of empty hours). */
+const MRP_RANGE_GAP_MS = 2 * HOUR_MS;
+/** A range reaches this far before its first and after its last kickoff (a moved match is found). */
+const MRP_RANGE_MARGIN_MS = HOUR_MS;
 
 export interface BoardResultsSummary {
   pending: number;
   /** Matched to an API-Football fixture. */
   matched: number;
-  /** A finished score seen, waiting to stand for BOARD_RESULT_CONFIRM_MS. */
+  /** With a result pissbett1 confirmed (mr-p). */
+  mrp: number;
+  /** A finished score seen, waiting to stand long enough. */
   confirming: number;
   applied: number;
+  /** Of them, on pissbett1's score alone (API-Football does not have the match). */
+  appliedFromMrp: number;
+  /** Left to a person: the two disagree, a kickoff before our betting closed, a doubtful score. */
+  held: number;
   /** Requests that did not give fixtures (key missing or refused, limit, network). */
   failedRequests: number;
+}
+
+/** A board match as the results pass sees it: pissbett1's id and our kickoff. */
+export interface MrpResultRef {
+  feedRef: string;
+  kickoff: Date;
+}
+
+/** Reads pissbett1's finished matches for these matches; null when mr-p was not read. */
+export type MrpResultsReader = (
+  refs: readonly MrpResultRef[],
+) => Promise<readonly PissbettFinished[] | null>;
+
+/** The kickoff ranges that cover `kickoffs` (ms, sorted), MRP_RANGE_GAP_MS apart at most. */
+export function mrpRanges(kickoffs: readonly number[]): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  for (const at of kickoffs) {
+    const last = ranges.at(-1);
+    if (last !== undefined && at - MRP_RANGE_MARGIN_MS - last.to <= MRP_RANGE_GAP_MS) {
+      last.to = Math.max(last.to, at + MRP_RANGE_MARGIN_MS);
+    } else {
+      ranges.push({ from: at - MRP_RANGE_MARGIN_MS, to: at + MRP_RANGE_MARGIN_MS });
+    }
+  }
+  return ranges;
+}
+
+/**
+ * pissbett1's finished matches around the kickoffs of `refs` (only those at most
+ * MRP_RESULTS_MAX_AGE_MS old), every page up to MAX_MRP_PAGES_PER_PASS; null when mr-p is not
+ * configured or did not answer (the pass then goes on with API-Football alone).
+ */
+export async function readMrpResults(
+  ctx: ScraperContext,
+  refs: readonly MrpResultRef[],
+  fetchImpl: FetchLike = fetch,
+): Promise<PissbettFinished[] | null> {
+  if (ctx.config.scraper.pissbett.url === null) return null;
+  const now = ctx.clock().getTime();
+  const kickoffs = [
+    ...new Set(
+      refs.map((r) => r.kickoff.getTime()).filter((at) => now - at <= MRP_RESULTS_MAX_AGE_MS),
+    ),
+  ].sort((a, b) => a - b);
+  const out: PissbettFinished[] = [];
+  let pages = 0;
+  try {
+    for (const range of mrpRanges(kickoffs)) {
+      for (let offset = 0; pages < MAX_MRP_PAGES_PER_PASS; offset += PISSBETT_FINISHED_PAGE) {
+        pages += 1;
+        const page = parsePissbettFinished(
+          await mrpGet(
+            ctx,
+            pissbettFinishedEndpoint(range.from / 1000, Math.min(range.to, now) / 1000, offset),
+            fetchImpl,
+          ),
+        );
+        if (page === null) throw new Error('mr-p: the answer is not a list of finished matches');
+        out.push(...page.events);
+        if (page.events.length === 0 || offset + PISSBETT_FINISHED_PAGE >= page.count) break;
+      }
+    }
+    return out;
+  } catch (error) {
+    ctx.logger.warn({ err: (error as Error).message }, 'mr-p results not read');
+    return null;
+  }
 }
 
 const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
@@ -95,13 +197,17 @@ const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 export async function runBoardResults(
   ctx: ScraperContext,
   options: BoardResultsPassOptions = {},
+  readMrp: MrpResultsReader = (refs) => readMrpResults(ctx, refs),
 ): Promise<BoardResultsSummary> {
   const now = ctx.clock();
   const summary: BoardResultsSummary = {
     pending: 0,
     matched: 0,
+    mrp: 0,
     confirming: 0,
     applied: 0,
+    appliedFromMrp: 0,
+    held: 0,
     failedRequests: 0,
   };
   const pending = await boardEventsWithoutResult(ctx.db, {
@@ -113,7 +219,8 @@ export async function runBoardResults(
   summary.pending = pending.length;
   if (pending.length === 0) return summary;
 
-  const fixturesByDay = new Map<string, ApiFootballFixture[]>();
+  /** Each day's fixtures; `complete`: the answer had no errors (a match missing is not listed). */
+  const fixturesByDay = new Map<string, { fixtures: ApiFootballFixture[]; complete: boolean }>();
   for (const day of [...new Set(pending.map((e) => dayOf(e.kickoff)))].slice(
     0,
     MAX_DAYS_PER_PASS,
@@ -146,62 +253,118 @@ export async function runBoardResults(
       );
       if (parsed === null || parsed.fixtures.length === 0) continue;
     }
-    fixturesByDay.set(day, parsed.fixtures);
+    fixturesByDay.set(day, { fixtures: parsed.fixtures, complete: parsed.errors.length === 0 });
   }
 
-  const finished: Array<{ event: (typeof pending)[number]; fixture: ApiFootballFixture }> = [];
+  const mrpFinished = await readMrp(pending);
   for (const event of pending) {
-    const fixtures = fixturesByDay.get(dayOf(event.kickoff));
-    if (fixtures === undefined) continue;
-    const fixture = matchApiFootballFixture(event, fixtures);
-    if (fixture === null) continue;
-    summary.matched += 1;
-    if (
-      !(API_FOOTBALL_FINISHED as readonly string[]).includes(fixture.status) ||
-      fixture.fullTime === null
-    ) {
+    const day = fixturesByDay.get(dayOf(event.kickoff));
+    const found = day === undefined ? null : matchApiFootballFixture(event, day.fixtures);
+    if (found !== null) summary.matched += 1;
+    // A day not read, or read with errors, cannot say API-Football lacks the match.
+    const fixture = found ?? (day?.complete === true ? null : 'unknown');
+    const mrp = mrpFinished === null ? 'unknown' : pissbettResultFor(event.feedRef, mrpFinished);
+    if (mrp !== 'unknown' && mrp !== null) summary.mrp += 1;
+    const decision = decideBoardResult({
+      startTime: event.kickoff,
+      closeLeadMs: MARKET_CLOSE_LEAD_MS,
+      fixture,
+      mrp,
+      singleMs: BOARD_RESULT_CONFIRM_MS,
+      twoMs: BOARD_RESULT_AGREED_MS,
+    });
+    if (decision.kind === 'wait') continue;
+    if (decision.kind !== 'apply') {
+      summary.held += 1;
+      ctx.logger.warn(
+        {
+          eventId: event.eventId,
+          fixtureId: found?.id,
+          mrpId: event.feedRef,
+          reason: decision.kind,
+          why: decision.kind === 'doubtful' ? decision.why : undefined,
+        },
+        'board result left to a person',
+      );
       continue;
     }
-    finished.push({ event, fixture });
-  }
-
-  for (const { event, fixture } of finished) {
-    const done = await settleBoardResult(ctx, event.eventId, fixture, now, {});
+    const seen: ResultSighting =
+      decision.source === 'mr-p'
+        ? {
+            source: 'mr-p',
+            fixtureId: MRP_ONLY_FIXTURE_ID,
+            status: MRP_ONLY_STATUS,
+            score: decision.score,
+            halfTime: decision.halfTime,
+          }
+        : apiFootballSighting(found!);
+    const done = await settleBoardResult(
+      ctx,
+      event.eventId,
+      seen,
+      now,
+      { mrp: decision.mrp, mrpId: event.feedRef },
+      decision.confirmMs,
+    );
     if (done === 'confirming') summary.confirming += 1;
-    if (done === 'applied') summary.applied += 1;
+    if (done === 'applied') {
+      summary.applied += 1;
+      if (decision.source === 'mr-p') summary.appliedFromMrp += 1;
+    }
   }
-  ctx.logger.info({ ...summary }, 'board results from api-football');
+  ctx.logger.info(
+    { ...summary, mrpRead: mrpFinished !== null },
+    'board results from api-football and mr-p',
+  );
   return summary;
 }
 
+/** A final score as the results tasks record it (scrape_board_results) before it settles. */
+interface ResultSighting {
+  source: 'api-football' | 'mr-p';
+  /** API-Football's fixture id; MRP_ONLY_FIXTURE_ID for pissbett1's score alone. */
+  fixtureId: number;
+  status: string;
+  score: { home: number; away: number };
+  halfTime: { home: number; away: number } | null;
+}
+
+const apiFootballSighting = (fixture: ApiFootballFixture): ResultSighting => ({
+  source: 'api-football',
+  fixtureId: fixture.id,
+  status: fixture.status,
+  score: fixture.fullTime!,
+  halfTime: fixture.halfTime,
+});
+
 /**
- * Records a finished score and applies it once it has stood for BOARD_RESULT_CONFIRM_MS (the bets
- * settle), audited as `scrape.board.result_applied`. A score the event cannot take (no half-time
- * score for a half-time market) is left to a person.
+ * Records a finished score and applies it once it has stood for `confirmMs` (the bets settle),
+ * audited as `scrape.board.result_applied`. A score the event cannot take (no half-time score for a
+ * half-time market) is left to a person.
  */
 async function settleBoardResult(
   ctx: ScraperContext,
   eventId: string,
-  fixture: ApiFootballFixture,
+  seen: ResultSighting,
   now: Date,
   audit: Record<string, unknown>,
   confirmMs: number = BOARD_RESULT_CONFIRM_MS,
 ): Promise<'confirming' | 'applied' | 'refused'> {
-  const score = fixture.fullTime!;
-  const half = fixture.halfTime;
+  const score = seen.score;
+  const half = seen.halfTime;
   try {
     const outcome = await ctx.db.transaction(async (tx) => {
-      const seen = await recordBoardResultSighting(tx, {
+      const sighting = await recordBoardResultSighting(tx, {
         eventId,
-        fixtureId: fixture.id,
-        status: fixture.status,
+        fixtureId: seen.fixtureId,
+        status: seen.status,
         home: score.home,
         away: score.away,
         htHome: half?.home ?? null,
         htAway: half?.away ?? null,
         seenAt: now,
       });
-      if (now.getTime() - seen.firstSeenAt.getTime() < confirmMs) return null;
+      if (now.getTime() - sighting.firstSeenAt.getTime() < confirmMs) return null;
       const result = await resultEvent(tx, eventId, {
         status: 'finished',
         score: {
@@ -217,12 +380,13 @@ async function settleBoardResult(
         targetType: 'event',
         targetId: eventId,
         metadata: {
-          source: 'api-football',
-          fixtureId: fixture.id,
-          status: fixture.status,
+          source: seen.source,
+          ...(seen.source === 'api-football'
+            ? { fixtureId: seen.fixtureId, status: seen.status }
+            : {}),
           score,
           halfTime: half,
-          firstSeenAt: seen.firstSeenAt.toISOString(),
+          firstSeenAt: sighting.firstSeenAt.toISOString(),
           outcome: result.outcome,
           ...audit,
         },
@@ -236,8 +400,8 @@ async function settleBoardResult(
     // A score the event cannot take (no half-time score for a half-time market): a person decides.
     if (!(error instanceof RangeError)) throw error;
     ctx.logger.warn(
-      { eventId, fixtureId: fixture.id, err: error.message },
-      'api-football result not applied',
+      { eventId, source: seen.source, fixtureId: seen.fixtureId, err: error.message },
+      'board result not applied',
     );
     return 'refused';
   }
@@ -388,7 +552,7 @@ export async function runNarobetResults(
       );
       continue;
     }
-    const done = await settleBoardResult(ctx, event.eventId, fixture, now, {
+    const done = await settleBoardResult(ctx, event.eventId, apiFootballSighting(fixture), now, {
       board: 'narobet',
       mrz: mrz === null ? 'not read' : mrz.has(event.fixtureId) ? 'agrees' : 'absent',
     });

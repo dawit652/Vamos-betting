@@ -648,6 +648,31 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   does nothing). The reader makes the source row on its first run, switched off (migration 0092 only adds
   the adapter): a person presses Enable in Back office → Feed; the reader itself runs only while the mr-x switch (`hulusport_pricing`) is on.
 
+- **R16 pissbett1's finished matches as a result source for mr-p-only matches** (owner, 12 Dec 2026:
+  "why some of the results are not settled while they started at the same time … use mr-p as a
+  result source"). API-Football does not cover many of pissbett1's small leagues (women, U19/U20,
+  regional third divisions), so those matches waited for a person. The results pass
+  (`runBoardResults`) now also reads pissbett1's `finished-events` through mr-p for the kickoffs of
+  the waiting mr-p-only matches (ranges of kickoffs, 100 a page, at most 6 pages a pass, only matches
+  of the last 24 hours) and finds each by its own id (the event's `feed_ref`). A result counts only
+  when pissbett1 confirmed it (`finalize` 1, not ongoing), or when an unconfirmed entry has a
+  confirmed second copy (pissbett1 lists some matches twice, one team renamed: same kickoff, league,
+  a team in common, same score and half time). `decideBoardResult` (packages/scraper):
+  - API-Football finished (FT, AET, PEN): its score, as before, after 10 minutes; after 5 when the
+    match ended in 90 minutes and pissbett1 confirmed the same score; another score from pissbett1:
+    a person. After extra time or penalties the two are not compared.
+  - API-Football live, or its day list not read: wait. API-Football calling it postponed,
+    cancelled or abandoned while pissbett1 has a score: a person.
+  - **API-Football without the match** (or only as not started): pissbett1's confirmed score alone
+    settles once it has stood 10 minutes (`SINGLE_SOURCE_CONFIRM_MS`), unless pissbett1's kickoff
+    was more than 5 minutes before our betting closed (late bets: a person), the goal minutes it
+    lists do not add up, a goal came after the 90th minute (extra time), or a cup match does not list
+    every goal's minute (its score may include extra time): a person.
+    The audit entry `scrape.board.result_applied` says `source` (`api-football` or `mr-p`) and
+    `mrp` (`agrees`, `absent`, `not compared`, `alone`); a score from pissbett1 alone is recorded
+    in `scrape_board_results` with fixture id 0 and status `mr-p`. mr-p not configured or not
+    answering: API-Football alone, as before. Narobet-only matches are unchanged.
+
 #### Trust and the result ladder in shadow
 
 Plan 4.4 of `docs/plans/hulusport-parity-plan.md` lets a result settle on fewer than two agreeing

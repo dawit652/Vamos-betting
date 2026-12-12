@@ -10,6 +10,7 @@ import {
 import {
   foldMrpPage,
   MARKET_ODDS_LINK_WINDOW_MS,
+  mrpFetchPath,
   mrpMessagesPath,
   newMrpState,
   parseMrpPage,
@@ -213,6 +214,36 @@ export async function mrpProblem(
 ): Promise<string | null> {
   const { url: base, token } = ctx.config.scraper.pissbett;
   return base === null ? null : proxyProblem('mr-p', base, token, fetchImpl);
+}
+
+/** pissbett1's JSON for an API `endpoint`, through mr-p's `/api/fetch` (an error answer throws). */
+export async function mrpGet(
+  ctx: Pick<ScraperContext, 'config'>,
+  endpoint: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<string> {
+  const { url: base, token } = ctx.config.scraper.pissbett;
+  if (base === null) throw new Error('SCRAPER_PISSBETT_URL is not set');
+  const response = await fetchImpl(`${base}${mrpFetchPath(endpoint)}`, {
+    headers: { accept: 'application/json', ...(token === null ? {} : { 'x-proxy-token': token }) },
+    redirect: 'error',
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const body = await response.text();
+  if (body.length > MAX_BODY_BYTES) throw new Error(`mr-p: ${body.length} bytes is too large`);
+  if (!response.ok) {
+    let why = '';
+    try {
+      const doc = JSON.parse(body) as unknown;
+      if (doc && typeof doc === 'object' && 'error' in doc && typeof doc.error === 'string') {
+        why = `: ${plain(doc.error)}`;
+      }
+    } catch {
+      // not JSON: the status alone
+    }
+    throw new Error(`mr-p: HTTP ${response.status}${why}`);
+  }
+  return body;
 }
 
 /**

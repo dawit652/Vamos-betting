@@ -1,8 +1,10 @@
 import { latestBoardOdds, setBoardPricing, setPissbettEvents, upsertBoardOdds } from '@vamos/db';
+import { apiFootballFixturesUrl } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sweepPissbettEvents } from '../src/pipeline/board-events';
 import { betterBoard, priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
+import { readMrpResults, runBoardResults } from '../src/tasks/board-results';
 import { pissbettReadWanted, readPissbettBoard } from '../src/tasks/pissbett';
 import {
   ARSENAL_CHELSEA_JSON,
@@ -37,8 +39,8 @@ afterEach(async () => {
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
   (await h.pool.query<T>(sql, params)).rows;
 
-async function createdEvent(): Promise<string> {
-  h = await createHarness({ pissbettUrl: MRP });
+async function createdEvent(secrets?: Record<string, string>): Promise<string> {
+  h = await createHarness({ pissbettUrl: MRP, ...(secrets === undefined ? {} : { secrets }) });
   h.serve(URL_A, ofDoc([ARSENAL_CHELSEA_OF]));
   h.serve(URL_B, jsonDoc([ARSENAL_CHELSEA_JSON]));
   await h.run('src-a');
@@ -324,6 +326,146 @@ describe('pissbett1 odds through mr-p', () => {
       });
       expect(priced.board?.name).toBe('pissbett');
       expect(priced.board!.markets).toBeGreaterThan(1);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe('mr-p-only results (R16)', () => {
+  const KEY = 'test-api-football-key';
+  const day = KICKOFF.toISOString().slice(0, 10);
+  const unix = KICKOFF.getTime() / 1000;
+
+  /** pissbett1's finished match (finished-events' shape), confirmed unless said otherwise. */
+  const finished = (id: number, ft: [number, number], ht: [number, number], over = {}) => ({
+    id,
+    name: null,
+    team1: { id: 3, logo: null, name: 'Nobody United' },
+    team2: { id: 4, logo: null, name: 'Nowhere Town' },
+    unix,
+    sport: { id: 50, name: 'Football' },
+    country: { id: 99, name: 'Kenya' },
+    league: { id: 53, name: 'Super League' },
+    data: { score: { FT: ft, HT: ht }, ongoing: false, finalize: 1 },
+    ...over,
+  });
+
+  /** A fake mr-p: /api/fetch?endpoint= answers finished-events by kickoff range, page by page. */
+  function serveFinished(list: Array<ReturnType<typeof finished>>) {
+    const seen: string[] = [];
+    const fetchImpl = async (url: string) => {
+      seen.push(url);
+      const q = new URL(new URL(url).searchParams.get('endpoint') ?? '', 'http://pb.test')
+        .searchParams;
+      const n = (k: string) => Number(q.get(k));
+      const inRange = list.filter((e) => e.unix >= n('from') && e.unix <= n('to'));
+      const offset = n('offset');
+      return new Response(
+        JSON.stringify({
+          events: inRange.slice(offset, offset + n('limit')),
+          count: inRange.length,
+        }),
+        { headers: { 'content-type': 'application/json' } },
+      );
+    };
+    return { fetchImpl, seen };
+  }
+
+  /** Our match plus the mr-p-only match 8002 (Nobody United v Nowhere Town), two hours on. */
+  async function listedMrpOnly() {
+    await createdEvent({ SCRAPER_SECRET_API_FOOTBALL: KEY });
+    await h.ctx.db.transaction((tx) => setPissbettEvents(tx, { enabled: true }, actor));
+    const { fetchImpl } = serveMrp(new Date(h.now().getTime() - 2 * MINUTE));
+    expect((await readPissbettBoard(h.ctx, fetchImpl)).boardEvents?.created).toBe(1);
+    h.at(new Date(KICKOFF.getTime() + 2 * 3_600_000 + MINUTE));
+  }
+
+  const apiFootballDay = (response: unknown[]) =>
+    h.serve(apiFootballFixturesUrl(day), JSON.stringify({ errors: [], response }));
+  const afFixture = (home: number, away: number) => ({
+    fixture: { id: 4401, date: KICKOFF.toISOString(), status: { short: 'FT' } },
+    league: { name: 'Super League', country: 'Kenya' },
+    teams: { home: { name: 'Nobody United' }, away: { name: 'Nowhere Town' } },
+    goals: { home, away },
+    score: { halftime: { home: 1, away: 0 }, fulltime: { home, away } },
+  });
+  const mrpOnly = () =>
+    rows<{ status: string; score_home: number | null; score_away: number | null }>(
+      `SELECT status, score_home, score_away FROM events WHERE feed_provider = 'pissbett'`,
+    );
+
+  it(
+    "a match API-Football does not have settles on pissbett1's confirmed score after 10 minutes",
+    async () => {
+      await listedMrpOnly();
+      apiFootballDay([]);
+      const mrp = serveFinished([finished(8002, [2, 0], [1, 0])]);
+      const read = (refs: Parameters<typeof readMrpResults>[1]) =>
+        readMrpResults(h.ctx, refs, mrp.fetchImpl);
+
+      expect(await runBoardResults(h.ctx, {}, read)).toMatchObject({
+        pending: 1,
+        matched: 0,
+        mrp: 1,
+        confirming: 1,
+        applied: 0,
+      });
+      expect(mrp.seen[0]).toContain(`${MRP}/api/fetch?endpoint=`);
+      h.advance(9 * MINUTE);
+      expect((await runBoardResults(h.ctx, {}, read)).applied).toBe(0);
+      h.advance(2 * MINUTE);
+      expect(await runBoardResults(h.ctx, {}, read)).toMatchObject({
+        applied: 1,
+        appliedFromMrp: 1,
+      });
+      expect(await mrpOnly()).toEqual([{ status: 'finished', score_home: 2, score_away: 0 }]);
+      const [audit] = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.result_applied'`,
+      );
+      expect(audit?.metadata).toMatchObject({ source: 'mr-p', mrp: 'alone', mrpId: '8002' });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'waits for an unconfirmed score; a person for an early kickoff or a disagreement; agreement settles in 5 minutes',
+    async () => {
+      await listedMrpOnly();
+      const pass = (list: Array<ReturnType<typeof finished>>) =>
+        runBoardResults(h.ctx, {}, (refs) =>
+          readMrpResults(h.ctx, refs, serveFinished(list).fetchImpl),
+        );
+      apiFootballDay([]);
+      // Not confirmed by pissbett1, and no confirmed copy: nothing.
+      expect(
+        await pass([
+          finished(8002, [2, 0], [1, 0], {
+            data: { score: { FT: [2, 0], HT: [1, 0] }, ongoing: false, finalize: 0 },
+          }),
+        ]),
+      ).toMatchObject({ mrp: 0, confirming: 0, held: 0 });
+      // It kicked off an hour before the time we showed: a person.
+      expect(await pass([finished(8002, [2, 0], [1, 0], { unix: unix - 3600 })])).toMatchObject({
+        mrp: 1,
+        held: 1,
+        confirming: 0,
+      });
+      // API-Football has it: 1-1 against pissbett1's 2-0 is for a person.
+      apiFootballDay([afFixture(1, 1)]);
+      expect(await pass([finished(8002, [2, 0], [1, 0])])).toMatchObject({
+        matched: 1,
+        held: 1,
+        confirming: 0,
+      });
+      // The same score: two sources, 5 minutes.
+      apiFootballDay([afFixture(2, 0)]);
+      expect(await pass([finished(8002, [2, 0], [1, 0])])).toMatchObject({ confirming: 1 });
+      h.advance(6 * MINUTE);
+      expect(await pass([finished(8002, [2, 0], [1, 0])])).toMatchObject({
+        applied: 1,
+        appliedFromMrp: 0,
+      });
+      expect(await mrpOnly()).toEqual([{ status: 'finished', score_home: 2, score_away: 0 }]);
     },
     TEST_TIMEOUT,
   );

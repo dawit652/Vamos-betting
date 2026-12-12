@@ -894,7 +894,7 @@ export const scrapeBoardResults = pgTable(
     eventId: uuid('event_id')
       .primaryKey()
       .references(() => events.id, { onDelete: 'cascade' }),
-    /** API-Football's fixture id. */
+    /** API-Football's fixture id; 0 for a score only pissbett1 gave (docs/scraper.md R16). */
     fixtureId: integer('fixture_id').notNull(),
     /** API-Football's status (FT, AET, PEN). */
     status: text('status').notNull(),

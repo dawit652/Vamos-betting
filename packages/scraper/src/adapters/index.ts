@@ -78,6 +78,16 @@ export {
 } from './pissbett';
 export type { MrpPage, MrpState } from './pissbett';
 export {
+  decideBoardResult,
+  mrpFetchPath,
+  parsePissbettFinished,
+  PISSBETT_FINISHED_PAGE,
+  pissbettFinishedEndpoint,
+  pissbettResultDoubt,
+  pissbettResultFor,
+} from './pissbett-results';
+export type { BoardResultDecision, PissbettFinished } from './pissbett-results';
+export {
   API_FOOTBALL_FINISHED,
   API_FOOTBALL_HOST,
   API_FOOTBALL_KEY_HEADER,

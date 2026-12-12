@@ -105,8 +105,9 @@ mr-hulu1`).
    in BOARD_FEED_PROVIDERS), suspended when stale; results from API-Football by names and kickoff (the
    Hulusport-only pass now takes `pissbett` events too). Owner, 11 Dec: of two boards quoting one of
    our matches, **the better one wins** (betterBoard: more of our markets, then fresher), no longer
-   the first in a fixed order. **Left:** finished-events as the second results source (R14), and a
-   board-only match both boards list stays with the board that listed it first.
+   the first in a fixed order. **Left:** a board-only match both boards list stays with the board that listed
+   it first. finished-events as a results source: built 12 Dec 2026 (branch
+   `claude/mr-p-results`, docs/scraper.md R16): it settles matches API-Football does not have.
 3. **Hulusport removed** (owner, 11 Dec 2026: "mr-x (mr-hulu1) will stop working from now on delete
    it"; built the same day on `claude/mr-p-phase2`, in the same migration 0094): the vendored client,
    adapters, reader, R14 results check, R15 match source (the `hulu` adapter value stays, its source

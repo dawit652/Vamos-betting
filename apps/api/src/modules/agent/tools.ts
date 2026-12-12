@@ -706,7 +706,7 @@ const adminBoardResults = tool({
   name: 'admin_board_results',
   title: 'A board: results of its own matches',
   description:
-    "The board-only matches of a board (mr-z1 or mr-p) that kicked off in the last `hours`, the latest first: our result once applied (90 minutes, half time), and API-Football's finished score as the results task saw it (a score settles once it has stood; appliedAt is then set). state: resulted, confirming (API-Football finished, its score not yet standing long enough), waiting (no finished score yet), or the match's status (cancelled, postponed). A match still waiting long after the whistle needs a person (Back office, Feed).",
+    "The board-only matches of a board (mr-z1 or mr-p) that kicked off in the last `hours`, the latest first: our result once applied (90 minutes, half time), and the finished score the results task saw (apiFootball; its source is api-football, or mr-p when only pissbett1 has the match; a score settles once it has stood; appliedAt is then set). state: resulted, confirming (a finished score not yet standing long enough), waiting (no finished score yet), or the match's status (cancelled, postponed). A match still waiting long after the whistle needs a person (Back office, Feed).",
   scope: 'admin',
   input: z
     .object({
@@ -745,6 +745,7 @@ const adminBoardResults = tool({
         row.apiFootball === null
           ? null
           : {
+              source: row.apiFootball.fixtureId === 0 ? 'mr-p' : 'api-football',
               fixtureId: row.apiFootball.fixtureId,
               status: row.apiFootball.status,
               score: { home: row.apiFootball.home, away: row.apiFootball.away },
