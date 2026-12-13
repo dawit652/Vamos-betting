@@ -5,7 +5,8 @@ Branch `claude/mr-r-board` (on the server's `claude/mr-p-results`), pushed, not 
 and 2 of docs/plans/mr-r-board.md (mr-r reader, prices, mr-r-only matches, panel, agent tools, mr-z
 removed, takeover when a board is off or down). Phase 3 too (mr-r's own results, mr-p and mr-r compared on shared matches, results without
 API-Football). The owner has the three deploy commands. **Next:** team logos for new teams from
-API-Football, mr-p or mr-r, stored for good; our own leagues without API-Football (owner to decide).
+API-Football, mr-p or mr-r, stored for good; our own leagues without API-Football: owner said yes to board results settling our matches and to
+listing board matches in our leagues (plan, "Next" 2).
 See the plan's "Next". Everything about mr-z below is history.
 
 **HANDOVER, 10 Dec: mr-z1 replaces mr-z (owner: "remove mr-z and integrate mr-z1 in place of

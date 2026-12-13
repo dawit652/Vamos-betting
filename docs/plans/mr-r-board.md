@@ -87,9 +87,16 @@ finishedAt, corrections, seq }`, polled with `?since=<next>`. Checked on 52 real
    keeps 64 px PNGs in `team_logos` for teams with an API-Football id. Wanted: logos of new teams
    (board teams too) from API-Football while it lasts, and from mr-p (finished-events' `team1.logo`,
    the board's team data) or mr-r. Run a full pass before the subscription ends.
-2. **Without API-Football, our own leagues** need another source: their fixtures (apifootball-bydate),
-   prices (apifootball-odds-*) and results (R5a/R6a) come from it. Owner to decide: board results for
-   our matches too (mr-p and mr-r agreeing), and board matches listed in our leagues.
+2. **Our own leagues without API-Football: decided by the owner (13 Dec 2026, "yes to both, use
+   board results for our leagues too")**, to build next (the money path: tests first):
+   - **Board results settle our own matches too**, by the same rules: mr-p and mr-r reporting the
+     same 90-minute score settle after 5 minutes, one board alone after 10, different scores go to a
+     person (and with API-Football still answering, it is weighed as now). The board scores of our
+     match: its linked rows (`scrape_board_odds.event_id`) give each board's ref; mr-p's
+     finished-events by id, mr-r's results by id.
+   - **Board matches in our leagues are listed** (until now "never in our league or with our
+     team"): a board match in one of our leagues that we do not list ourselves becomes our match in
+     our competition, with our teams (names resolved as now), priced by the boards.
 3. One league both boards list can still show twice (each board's own competition).
 
 ## Deploy (by the owner; never by a session)
