@@ -1,5 +1,6 @@
 import {
   eventInJackpot,
+  enqueueOwnerAlert,
   getEventExposure,
   listCompetitionPolicies,
   listCurrentObservations,
@@ -11,6 +12,7 @@ import {
   nobodyBetOn,
   nothingAtStakeLocked,
   openReviewItem,
+  overdueBoardEventsWithBets,
   closeReviewItemsBySubject,
   resultEvent,
   type DbTransaction,
@@ -361,10 +363,78 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
           },
           now,
         });
-        if (created) summary.opened += 1;
+        if (created) {
+          summary.opened += 1;
+          // Owner, 13 Dec 2026: an hour past due, the owner's Telegram hears of it once.
+          await enqueueOwnerAlert(
+            tx,
+            ctx.config.ownerAlerts,
+            {
+              alarm: 'result_overdue',
+              eventId: event.eventId,
+              gameId: String(event.gameId),
+              match: `${home} v ${away}`,
+              hoursSinceKickoff: Math.floor((now.getTime() - event.startTime.getTime()) / HOUR_MS),
+              openBets: exposure.openBets,
+            },
+            now,
+          );
+        }
       });
     } catch (error) {
       ctx.logger.error({ err: error, eventId: event.eventId }, 'overdue result item failed');
+    }
+  }
+
+  // The boards' own matches (mr-p, mr-r, mr-z's left) with bets: the same item and alert (owner,
+  // 13 Dec 2026), so a person or the agent key (admin_result_set) settles them.
+  const boardOverdue = await overdueBoardEventsWithBets(ctx.db, {
+    now,
+    olderThanMs: OVERDUE_AFTER_KICKOFF_MS,
+    maxAgeMs: RESULT_LOOK_BACK_MS,
+    limit: 200,
+  });
+  for (const event of boardOverdue) {
+    const subjectKey = `${event.feedProvider}|${event.feedRef}`;
+    if (asked.has(event.eventId) || snoozed.has(subjectKey)) continue;
+    try {
+      await ctx.db.transaction(async (tx) => {
+        const exposure = await getEventExposure(tx, event.eventId);
+        const hoursSinceKickoff = Math.floor((now.getTime() - event.kickoff.getTime()) / HOUR_MS);
+        const { created } = await openReviewItem(tx, {
+          kind: 'result_overdue',
+          subjectKey,
+          severity: 'warning',
+          title: `No result yet: ${event.home} v ${event.away}`,
+          payload: {
+            eventId: event.eventId,
+            gameId: String(event.gameId),
+            home: event.home,
+            away: event.away,
+            kickoff: event.kickoff.toISOString(),
+            hoursSinceKickoff,
+            exposure: { openBets: exposure.openBets, totalStake: BigInt(exposure.totalStake) },
+          },
+          now,
+        });
+        if (!created) return;
+        summary.opened += 1;
+        await enqueueOwnerAlert(
+          tx,
+          ctx.config.ownerAlerts,
+          {
+            alarm: 'result_overdue',
+            eventId: event.eventId,
+            gameId: String(event.gameId),
+            match: `${event.home} v ${event.away}`,
+            hoursSinceKickoff,
+            openBets: exposure.openBets,
+          },
+          now,
+        );
+      });
+    } catch (error) {
+      ctx.logger.error({ err: error, eventId: event.eventId }, 'overdue board result item failed');
     }
   }
 
@@ -388,7 +458,9 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
         .from(eventsTable)
         .where(eq(eventsTable.id, eventId));
       const reason =
-        row === undefined || row.status !== 'scheduled' || row.resultedAt !== null
+        row === undefined ||
+        (row.status !== 'scheduled' && row.status !== 'live') ||
+        row.resultedAt !== null
           ? 'the event has a result'
           : row.startTime.getTime() + OVERDUE_AFTER_KICKOFF_MS > now.getTime()
             ? 'the kickoff moved later'

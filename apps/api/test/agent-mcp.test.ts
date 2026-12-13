@@ -898,3 +898,97 @@ describe('the feed review queue: read with admin, decide with feed_write (owner,
     expect(refused.content[0]!.text).toMatch(/may not take this decision/);
   });
 });
+
+describe('admin_result_set: an agent key enters a final score (owner, 13 Dec 2026)', () => {
+  it('dry run first, then the score settles the match; only with results_write, never before the match is over, never twice', async () => {
+    const db = ctx.deps.db;
+    const [league] = await db
+      .select({ id: events.competitionId })
+      .from(events)
+      .where(eq(events.gameId, gameId));
+    const home = await insertTeam(db, 'football', 'LIV', { en: 'Liverpool' });
+    const away = await insertTeam(db, 'football', 'EVE', { en: 'Everton' });
+    const over = await insertEvent(db, {
+      sportId: 'football',
+      competitionId: league!.id,
+      homeTeamId: home,
+      awayTeamId: away,
+      startTime: new Date(NOW.getTime() - 3 * 3_600_000),
+    });
+    await insertMarket(db, over.id, '1x2', null, [
+      ['1', 2000],
+      ['X', 3300],
+      ['2', 3600],
+    ]);
+    const resultsKey = (
+      await createAgentKey(db, {
+        name: 'Results agent',
+        scopes: ['site', 'admin', 'results_write'],
+        days: 30,
+        adminId,
+        now: NOW,
+      })
+    ).key;
+    const item = {
+      eventId: over.id,
+      home: 2,
+      away: 1,
+      htHome: 1,
+      htAway: 0,
+      evidence: "BBC Sport and both clubs' sites: 2-1, 1-0 at half time",
+    };
+    const status = async () =>
+      (
+        await db
+          .select({ status: events.status, home: events.scoreHome, away: events.scoreAway })
+          .from(events)
+          .where(eq(events.id, over.id))
+      )[0];
+
+    // A key without results_write does not even see the tool.
+    const hidden = await mcp(fullKey, {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'admin_result_set', arguments: { items: [item], confirm: true } },
+    });
+    expect(hidden.json<Rpc<CallResult>>().result?.isError ?? true).toBe(true);
+
+    // Dry run: nothing written.
+    const dry = await call(resultsKey, 'admin_result_set', { items: [item] });
+    expect(dry.structuredContent).toMatchObject({ dryRun: true, wouldPass: 1 });
+    expect(await status()).toEqual({ status: 'scheduled', home: null, away: null });
+
+    // Confirmed: the match is resulted (its bets settle), audited with the key and its evidence.
+    const done = await call(resultsKey, 'admin_result_set', { items: [item], confirm: true });
+    expect(done.structuredContent).toMatchObject({ dryRun: false, done: 1 });
+    expect(await status()).toEqual({ status: 'finished', home: 2, away: 1 });
+    const audits = await db
+      .select({ metadata: auditLog.metadata })
+      .from(auditLog)
+      .where(and(eq(auditLog.targetType, 'event'), eq(auditLog.targetId, over.id)));
+    expect(JSON.stringify(audits)).toContain('Results agent');
+
+    // Never twice: an existing result is a person's to correct.
+    const again = await call(resultsKey, 'admin_result_set', {
+      items: [{ ...item, home: 3 }],
+      confirm: true,
+    });
+    expect(again.structuredContent).toMatchObject({ results: [{ already: 'finished' }] });
+    expect(await status()).toEqual({ status: 'finished', home: 2, away: 1 });
+
+    // A match not over yet (kickoff at 12:00, now 06:00): refused; half time above full time too.
+    const [early] = await db
+      .select({ id: events.id })
+      .from(events)
+      .where(eq(events.gameId, gameId));
+    const notOver = await call(resultsKey, 'admin_result_set', {
+      items: [{ ...item, eventId: early!.id }],
+    });
+    expect(notOver.structuredContent).toMatchObject({ dryRun: true, wouldRefuse: 1 });
+    const badHalf = await call(resultsKey, 'admin_result_set', {
+      items: [{ ...item, htHome: 3 }],
+    });
+    expect(badHalf.structuredContent).toMatchObject({ wouldRefuse: 1 });
+  });
+});

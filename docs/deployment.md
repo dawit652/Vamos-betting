@@ -851,6 +851,12 @@ never gets them), and put it in Claude Code as in steps 2 and 3. Then:
   unconfirmed: the statements, every source's sighting and each source's freshness.
 - **Results** (`results_write`): apply the score a result item carries (the scraper checks it again
   before settling) and dismiss result, score basis, overdue, correction and cancellation items.
+  `admin_result_set` (owner, 13 Dec 2026: "the ai agent or like claude code can write results through
+  agent key") enters a match's final score (half time optional) as Trading's "Enter result" does: the
+  admin's `trading.result`, only from 105 minutes after kickoff, never over a result already entered (it says so instead), evidence
+  required (the official source of the score). It settles the match's bets like a person's entry;
+  the audit names the key. Use it for a `result_overdue` item (the owner's Telegram tells of it an
+  hour after the final whistle) once the score is checked on an official site.
 - **Feed switches** (`settings_write`): `admin_switch_set` turns a competition's **enabled**, **auto
   open** or **market pricing** (`competition_market_pricing`, owner 5 Dec 2026, H5: on prices its
   matches from the bookmaker market, off from our model), a source, API-Football's prices, or a

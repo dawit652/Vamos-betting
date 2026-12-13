@@ -143,6 +143,8 @@ export {
   type NarobetEventPendingResult,
   boardEventsWithoutResult,
   ourEventsOnBoards,
+  overdueBoardEventsWithBets,
+  type OverdueBoardEvent,
   type OurEventOnBoard,
   cancelStuckBoardEvent,
   retireUnlistedScrapedEvent,

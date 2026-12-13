@@ -601,6 +601,52 @@ export interface StuckBoardEvent {
 const NOBODY_BET = sql`NOT EXISTS (SELECT 1 FROM bet_legs l WHERE l.event_id = "events"."id")
   AND NOT EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id")`;
 
+export interface OverdueBoardEvent {
+  eventId: string;
+  feedProvider: string;
+  feedRef: string;
+  gameId: number;
+  home: string;
+  away: string;
+  kickoff: Date;
+}
+
+/**
+ * Board-only matches (mr-p's, mr-r's, mr-z's left) with a bet or a jackpot game and still no result
+ * `olderThanMs` after kickoff (and at most `maxAgeMs`), oldest first (owner, 13 Dec 2026: "for more
+ * than 1 hours unsettle results should be alerted through telegram bot").
+ */
+export async function overdueBoardEventsWithBets(
+  exec: DbExecutor,
+  options: { now: Date; olderThanMs: number; maxAgeMs: number; limit: number },
+): Promise<OverdueBoardEvent[]> {
+  const home = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.homeTeamId})`;
+  const away = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.awayTeamId})`;
+  return exec
+    .select({
+      eventId: events.id,
+      feedProvider: events.feedProvider,
+      feedRef: events.feedRef,
+      gameId: events.gameId,
+      home,
+      away,
+      kickoff: events.startTime,
+    })
+    .from(events)
+    .where(
+      and(
+        inArray(events.feedProvider, ['pissbett', 'meribets', 'narobet']),
+        inArray(events.status, ['scheduled', 'live']),
+        isNull(events.resultedAt),
+        lte(events.startTime, new Date(options.now.getTime() - options.olderThanMs)),
+        gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
+        sql`NOT (${NOBODY_BET})`,
+      ),
+    )
+    .orderBy(asc(events.startTime))
+    .limit(clampLimit(options.limit, 200, 1000));
+}
+
 /**
  * Board events (board-only matches) still without a result `olderThanMs`
  * after kickoff that nobody bet on, oldest first (owner's decision of 23 Nov 2026, O-F1 of

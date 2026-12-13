@@ -31,6 +31,18 @@ export type OwnerAlertInput =
     }
   /** A source answers but has shown nothing new while listed matches ended. */
   | { alarm: 'source_stale'; sourceId: string; sourceName: string; daysUnchanged: number }
+  /**
+   * A match with bets still has no result an hour after it should have settled (owner, 13 Dec 2026:
+   * "for more than 1 hours unsettle results should be alerted through telegram bot").
+   */
+  | {
+      alarm: 'result_overdue';
+      eventId: string;
+      gameId: string;
+      match: string;
+      hoursSinceKickoff: number;
+      openBets: number;
+    }
   /** The credit guard is in economy or minimal (a metered odds API). */
   | { alarm: 'budget_low'; creditKey: string }
   /**
@@ -198,6 +210,15 @@ function build(input: OwnerAlertInput): OwnerAlert {
       return {
         key: `source_stale|${subjectOf(input.sourceId)}`,
         message: `${name} has shown nothing new for ${days} ${plural(days, 'day', 'days')}. It is marked stale; no result is settled from one source alone.`,
+      };
+    }
+    case 'result_overdue': {
+      const match = nameOf(input.match, 'A match');
+      const hours = wholeNumber(input.hoursSinceKickoff, 1);
+      const bets = wholeNumber(input.openBets, 0);
+      return {
+        key: `result_overdue|${subjectOf(input.eventId)}`,
+        message: `No result yet: ${match} (game ${clip(plain(input.gameId), 12)}), ${hours} ${plural(hours, 'hour', 'hours')} after kickoff, ${bets} open ${plural(bets, 'bet', 'bets')}. Waiting in Feed → Review (agent key or by hand).`,
       };
     }
     case 'alias_suspicious': {
@@ -423,6 +444,8 @@ export const OWNER_ALERT_POLICY: Readonly<Record<OwnerAlertInput['alarm'], Owner
   ladder_shadow_failed: { send: true, repeatMs: 0 },
   source_broken: { send: true, repeatMs: 0 },
   source_stale: { send: true, repeatMs: 0 },
+  // Once per match, when its overdue item opens (owner, 13 Dec 2026).
+  result_overdue: { send: true, repeatMs: 0 },
   budget_low: { send: true, repeatMs: 0 },
   // L3: once a day at most, Telegram only.
   alias_suspicious: { send: true, repeatMs: 24 * HOUR_MS, telegramOnly: true },

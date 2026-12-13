@@ -106,7 +106,7 @@ Node 22 and pnpm 10. Run these from the repository root.
   key): `feed_write` (names, teams, merge duplicate teams, dismiss items that move no money), `trading_write` (open betting
   only with the bulk open's checks plus K2, approve price moves, take or confirm kickoffs, set team
   ratings by hand), `results_write` (apply
-  results), `settings_write` (allowlisted feed switches, a competition's price source included). Each write acts as the key's admin with that
+  results, or enter a checked final score with `admin_result_set`), `settings_write` (allowlisted feed switches, a competition's price source included). Each write acts as the key's admin with that
   admin's role now, goes through the back office's server checks, is a dry run unless `confirm: true`,
   is audited with the key's name (evidence for prices, kickoffs, results), at most 300 an hour; never
   money, payouts, staff, keys, player data or money settings. A new tool never returns a player's

@@ -55,6 +55,23 @@ const overdueItems = async (status?: string): Promise<OverdueRow[]> =>
     )
   ).rows;
 
+/** The harness's context with an owner Telegram chat, so owner alerts are written. */
+const withTelegram = () => ({
+  ...h.ctx,
+  config: {
+    ...h.ctx.config,
+    ownerAlerts: { ...h.ctx.config.ownerAlerts, phones: [], telegramChatIds: [1001] },
+  },
+});
+
+/** The owner alerts written so far, oldest first. */
+const ownerAlerts = async (): Promise<string[]> =>
+  (
+    await h.pool.query<{ payload: { message: string } }>(
+      `SELECT payload FROM outbox_events WHERE type = 'owner.alert' ORDER BY id`,
+    )
+  ).rows.map((row) => row.payload.message);
+
 /** Both sources list the fixture before kickoff and the event is created; returns its ids. */
 async function createdEvent(options: { autoResults?: boolean } = {}) {
   h = await createHarness(options);
@@ -248,6 +265,81 @@ describe('result_overdue (F-04)', () => {
 
       expect(await flagOverdueResults(h.ctx)).toEqual({ opened: 0, closed: 0 });
       expect(await overdueItems('open')).toHaveLength(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "tells the owner's Telegram once, when the item opens (owner, 13 Dec 2026)",
+    async () => {
+      await createdEvent();
+      const ctx = withTelegram();
+      h.at(OVERDUE_AT);
+      expect((await flagOverdueResults(ctx)).opened).toBe(1);
+      h.advance(60 * MINUTE);
+      await flagOverdueResults(ctx);
+      const alerts = await ownerAlerts();
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toMatch(
+        /^No result yet: Arsenal v Chelsea \(game \d+\), 3 hours after kickoff, 1 open bet\. /,
+      );
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "raises the boards' own matches with bets too, keeps the item while live and closes it on a result",
+    async () => {
+      const { eventId } = await createdEvent();
+      // An mr-p match of a league we do not list: not ours, so only the board loop sees it.
+      await h.pool.query(
+        `UPDATE events SET feed_provider = 'pissbett', feed_ref = '31883664' WHERE id = $1`,
+        [eventId],
+      );
+      const ctx = withTelegram();
+      h.at(new Date(OVERDUE_AT.getTime() - MINUTE));
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 0, closed: 0 });
+
+      h.at(OVERDUE_AT);
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 1, closed: 0 });
+      const [item] = await overdueItems('open');
+      expect(item).toMatchObject({
+        subject_key: 'pissbett|31883664',
+        title: 'No result yet: Arsenal v Chelsea',
+      });
+      expect(parseReviewPayload('result_overdue', item!.payload)).not.toBeNull();
+      expect(item!.payload).toMatchObject({ eventId, hoursSinceKickoff: 3 });
+      expect(await ownerAlerts()).toHaveLength(1);
+
+      // Still live on the board: the item stays, and nobody is told twice.
+      await h.pool.query(`UPDATE events SET status = 'live' WHERE id = $1`, [eventId]);
+      h.advance(30 * MINUTE);
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 0, closed: 0 });
+      expect(await ownerAlerts()).toHaveLength(1);
+
+      await h.pool.query(
+        `UPDATE events SET status = 'finished', resulted_at = now() WHERE id = $1`,
+        [eventId],
+      );
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 0, closed: 1 });
+      expect(await overdueItems('open')).toHaveLength(0);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'leaves a board match nobody bet on alone (D1)',
+    async () => {
+      h = await createHarness();
+      h.serve(URL_A, ofDoc([ARSENAL_CHELSEA_OF]));
+      h.serve(URL_B, jsonDoc([ARSENAL_CHELSEA_JSON]));
+      await h.run('src-a');
+      await h.run('src-b');
+      await promoteFixtures(h.ctx);
+      await h.pool.query(`UPDATE events SET feed_provider = 'meribets', feed_ref = 'r-1'`);
+      h.at(new Date(OVERDUE_AT.getTime() + HOUR));
+      expect(await flagOverdueResults(withTelegram())).toEqual({ opened: 0, closed: 0 });
+      expect(await ownerAlerts()).toHaveLength(0);
     },
     TEST_TIMEOUT,
   );

@@ -62,6 +62,22 @@ const SAMPLES: readonly OwnerAlertInput[] = [
   { alarm: 'apifootball_renewal_due', endDate: '2026-12-06', daysLeft: 5, ended: false },
   { alarm: 'apifootball_renewal_due', endDate: '2027-01-06', daysLeft: 1, ended: false },
   { alarm: 'apifootball_renewal_due', endDate: '2027-02-06', daysLeft: -2, ended: true },
+  {
+    alarm: 'result_overdue',
+    eventId: 'e-1',
+    gameId: '48213',
+    match: 'Parma SRL v Fiorentina SRL',
+    hoursSinceKickoff: 3,
+    openBets: 2,
+  },
+  {
+    alarm: 'result_overdue',
+    eventId: 'e-2',
+    gameId: '123456',
+    match: 'Mamelodi Sundowns (W) v Copper Belts (W) and a much longer name',
+    hoursSinceKickoff: 48,
+    openBets: 120,
+  },
 ];
 
 /** Words of a request or an obligation, wherever they stand. */

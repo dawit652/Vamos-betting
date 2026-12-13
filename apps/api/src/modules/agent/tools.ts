@@ -24,6 +24,7 @@ import {
   isAgentWriteScope,
   isBusinessDate,
   type AgentScope,
+  type ResolutionInput,
 } from '@vamos/core';
 import {
   DomainError,
@@ -50,6 +51,7 @@ import {
   setMeribetsEvents,
   setPissbettEvents,
   setSourceEnabled,
+  staffResultEvent,
   writeAudit,
   type AgentPrincipal,
   type DbExecutor,
@@ -61,9 +63,10 @@ import {
   type BoardMatchEvent,
   type BoardResultRow,
 } from '@vamos/db';
-import { adminUsers, cashierShops, competitions } from '@vamos/db/schema';
+import { adminUsers, cashierShops, competitions, events } from '@vamos/db/schema';
 import {
   MIN_LEAD_MS,
+  MIN_MATCH_DURATION_MS,
   MERIBETS_FRESHNESS_STEPS,
   MERIBETS_PRICES_MAX_AGE_FAR_MS,
   meribetsPricesMaxAgeMs,
@@ -77,6 +80,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import type { AppDeps } from '../../deps';
 import { inTx, publishLiveWith } from '../admin/common';
+import { assertScrapedMatchOver } from '../admin/scraped-result';
 import {
   feedHealthView,
   mergeTeamsInTx,
@@ -1864,6 +1868,132 @@ const adminTeamsMerge = tool({
   },
 });
 
+const adminResultSet = tool({
+  name: 'admin_result_set',
+  title: 'Enter final scores',
+  description: `Enters the final score of finished matches that still have no result (owner, 13 Dec 2026: "the AI agent or like Claude Code can write results through agent key"), what a person's "Result" in Back office → Trading does, as the admin who made this key (trading.result): the 90-minute score, and the half-time score (needed when the match has half-time markets). Check reliable sources first (the competition's or clubs' official sites, major sports media, livescore sites, the boards' own results: admin_board_results) and name them in evidence; never guess. Only a match that kicked off at least 105 minutes ago and has no result yet: a result is never corrected, cancelled or voided here (a person does that). The bets settle at once. Up to 50; without confirm: true nothing is written. Audited with this key's name and evidence; each match counts as one of ${AGENT_WRITES_PER_HOUR} writes an hour.`,
+  scope: 'results_write',
+  write: true,
+  input: z
+    .object({
+      items: z
+        .array(
+          z
+            .object({
+              eventId: z.uuid(),
+              home: z.number().int().min(0).max(99),
+              away: z.number().int().min(0).max(99),
+              htHome: z.number().int().min(0).max(99).optional(),
+              htAway: z.number().int().min(0).max(99).optional(),
+              evidence: Evidence,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(50),
+      confirm: z.boolean().default(false),
+    })
+    .strict(),
+  run: async ({ deps, now, principal, log }, args) => {
+    distinct(
+      args.items.map((i) => i.eventId),
+      'match',
+    );
+    if ((await actingAdminRole(deps, principal, now, ['trading.result'])) === null) {
+      throw new ToolError(
+        'The admin who made this key may not enter results now (needs trading.result; or disabled or locked).',
+      );
+    }
+    if (args.confirm && !takeAgentWrite(principal.keyId, now.getTime(), args.items.length)) {
+      throw new ToolError(`At most ${AGENT_WRITES_PER_HOUR} writes an hour: try again later.`);
+    }
+    const messages: LiveMessage[] = [];
+    const results: Array<Record<string, unknown>> = [];
+    for (const item of args.items) {
+      results.push(
+        await perItem({ eventId: item.eventId }, () =>
+          inTx(deps, async (tx) => {
+            if ((item.htHome === undefined) !== (item.htAway === undefined)) {
+              throw new DomainError(
+                422,
+                'half_time_incomplete',
+                'Give both half-time goals, or neither.',
+              );
+            }
+            if (
+              item.htHome !== undefined &&
+              (item.htHome > item.home || item.htAway! > item.away)
+            ) {
+              throw new DomainError(
+                422,
+                'half_time_above_full_time',
+                'A half-time score cannot have more goals than the final one.',
+              );
+            }
+            const [event] = await tx
+              .select({
+                status: events.status,
+                startTime: events.startTime,
+                resultedAt: events.resultedAt,
+              })
+              .from(events)
+              .where(eq(events.id, item.eventId))
+              .for('update');
+            if (event === undefined)
+              throw new DomainError(404, 'event_not_found', 'No such match.');
+            if (event.resultedAt !== null || !['scheduled', 'live'].includes(event.status)) {
+              return { already: event.status };
+            }
+            if (now.getTime() - event.startTime.getTime() < MIN_MATCH_DURATION_MS) {
+              throw new DomainError(
+                409,
+                'match_not_over',
+                'The match cannot be over yet: a result is entered at least 105 minutes after kickoff.',
+              );
+            }
+            const result: ResolutionInput = {
+              status: 'finished',
+              score: {
+                home: item.home,
+                away: item.away,
+                htHome: item.htHome ?? null,
+                htAway: item.htAway ?? null,
+              },
+            };
+            // A scraped match is not resulted by hand before the scraper itself could (R1, S-5).
+            await assertScrapedMatchOver(tx, item.eventId, result, now);
+            if (!args.confirm) return { wouldEnter: result.score };
+            const outcome = await staffResultEvent(tx, {
+              eventId: item.eventId,
+              result,
+              reason: `agent key "${principal.name}": ${item.evidence}`,
+              actor: { adminId: principal.createdBy, ip: null },
+              now,
+            });
+            messages.push(...outcome.messages);
+            return {
+              entered: result.score,
+              marketsSettled: outcome.marketsSettled,
+              marketsVoided: outcome.marketsVoided,
+            };
+          }),
+        ),
+      );
+    }
+    if (args.confirm && messages.length > 0) await publishLiveWith(deps, log ?? console, messages);
+    const passed = results.filter((r) => r.ok === true).length;
+    return args.confirm
+      ? { dryRun: false, done: passed, refused: results.length - passed, results }
+      : {
+          dryRun: true,
+          wouldPass: passed,
+          wouldRefuse: results.length - passed,
+          results,
+          note: 'Nothing was written: send confirm: true.',
+        };
+  },
+});
+
 /** Thrown inside a transaction to roll a dry run back with its answer. */
 class RollBack extends Error {
   constructor(readonly answer: Record<string, unknown>) {
@@ -1907,6 +2037,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   adminSwitchSet,
   adminFeedTeams,
   adminTeamsMerge,
+  adminResultSet,
 ];
 
 /** The tools a key with these scopes may list and call (a writing scope only together with `admin`). */

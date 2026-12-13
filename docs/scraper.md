@@ -602,7 +602,13 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   a score they have seen, so without this a match no source has a score for was silent forever. A person
   looks the score up on an official site and enters it in Trading. Dismissing the item silences it for
   24 hours. It closes by itself when the event has a result, its kickoff moved later or another result item
-  opens. It applies, cancels and voids nothing.
+  opens. It applies, cancels and voids nothing. Owner, 13 Dec 2026 ("for more than 1 hours unsettle
+  results should be alerted through telegram bot and should be corrected either by through agent key or
+  by entering by hand"): 3 hours after kickoff is about an hour after the final whistle; when the item
+  opens the owner's Telegram is told once (alarm `result_overdue`: the match, its game number, the hours
+  since kickoff and the open bets), and the boards' own matches (mr-p, mr-r, mr-z's left) with a bet
+  get the same item (subject `<feed provider>|<board id>`) and alert, live ones included. The score
+  is entered in Trading or with the agent key (`admin_result_set`, `results_write`).
 - **R13 Nobody bet, nobody asked** (owner's decision D1, 4 Dec 2026). About a match nobody bet on
   (`nobodyBetOn`: no bet leg of any status, online or shop ticket, and no jackpot game) no result
   question goes to a person: the result pass opens no `result_ready`, `result_unverified`,
@@ -653,11 +659,15 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   result source"). API-Football does not cover many of pissbett1's small leagues (women, U19/U20,
   regional third divisions), so those matches waited for a person. The results pass
   (`runBoardResults`) now also reads pissbett1's `finished-events` through mr-p for the kickoffs of
-  the waiting mr-p-only matches (ranges of kickoffs, 100 a page, at most 6 pages a pass, only matches
+  the waiting mr-p-only matches (ranges of kickoffs, 100 a page, at most 20 pages a pass, only matches
   of the last 24 hours) and finds each by its own id (the event's `feed_ref`). A result counts only
-  when pissbett1 confirmed it (`finalize` 1, not ongoing), or when an unconfirmed entry has a
-  confirmed second copy (pissbett1 lists some matches twice, one team renamed: same kickoff, league,
-  a team in common, same score and half time). `decideBoardResult` (packages/scraper):
+  when pissbett1 confirmed it (`finalize` 1, not ongoing), or when another entry of the same match
+  is confirmed (pissbett1 lists some matches twice: a team renamed, another league, or home and away
+  swapped; same kickoff within 5 minutes and both teams the same, or one team the same in the same
+  league; a swapped copy's score is turned round). Confirmed copies that disagree: no score. Owner,
+  13 Dec 2026 ("the system should handle it 100% by itself"): pissbett1 leaves some finished matches
+  unconfirmed for hours, so an unconfirmed score of its own entry also counts, more slowly (below).
+  `decideBoardResult` (packages/scraper):
   - API-Football finished (FT, AET, PEN): its score, as before, after 10 minutes; after 5 when the
     match ended in 90 minutes and pissbett1 confirmed the same score; another score from pissbett1:
     a person. After extra time or penalties the two are not compared.
@@ -668,6 +678,11 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     was more than 5 minutes before our betting closed (late bets: a person), the goal minutes it
     lists do not add up, a goal came after the 90th minute (extra time), or a cup match does not list
     every goal's minute (its score may include extra time): a person.
+  - **Only an unconfirmed score** (no confirmed entry or copy): API-Football finished with the same
+    score settles after 5 minutes (R4); another score from API-Football, another copy with another
+    score, goal minutes that do not add up or a late kickoff: a person; alone and uncontested, it
+    settles once it has stood 2 hours unchanged (`BOARD_RESULT_UNCONFIRMED_MS`). `mrp` says
+    `unconfirmed`.
     The audit entry `scrape.board.result_applied` says `source` (`api-football` or `mr-p`) and
     `mrp` (`agrees`, `absent`, `not compared`, `alone`); a score from pissbett1 alone is recorded
     in `scrape_board_results` with fixture id 0 and status `mr-p`. mr-p not configured or not
