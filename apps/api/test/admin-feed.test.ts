@@ -43,6 +43,7 @@ import {
   type ScrapeReviewKind,
 } from '@vamos/core';
 import {
+  ensurePushedSource,
   finishRun,
   getBoardPricing,
   loadAliasInputs,
@@ -148,6 +149,20 @@ beforeAll(async () => {
       if (id !== 'src-off') await setSourceEnabled(tx, id, true, { system: 'test' });
     });
   }
+  // A pushed source (written by a task of its own: the boards' scores of our matches, R17).
+  await db.transaction((tx) =>
+    ensurePushedSource(
+      tx,
+      {
+        id: 'src-pushed',
+        name: 'Source src-pushed',
+        adapter: 'board',
+        upstream: 'up-src-pushed',
+        config: {},
+      },
+      { system: 'test' },
+    ),
+  );
   await okRuns('src-ok', 3, 10 * MINUTE);
   await okRuns('src-new', 1, 10 * MINUTE);
   await okRuns('src-old', 3, 5 * HOUR);
@@ -692,6 +707,9 @@ describe('GET /admin/feed/health', () => {
       'src-off': 'disabled',
       'src-ok': 'ok',
       'src-old': 'stale',
+      // A pushed source that never ran is learning, never stale: it writes only when it has
+      // something (the boards' scores of our matches, R17).
+      'src-pushed': 'learning',
     });
     const ok = body.sources.find((source) => source.id === 'src-ok')!;
     expect(ok).toMatchObject({

@@ -673,6 +673,34 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     in `scrape_board_results` with fixture id 0 and status `mr-p`. mr-p not configured or not
     answering: API-Football alone, as before. Narobet-only matches are unchanged.
 
+- **R17 the boards' final scores settle our own matches too** (owner, 13 Dec 2026: "yes to both, use
+  board results for our leagues too", as API-Football's subscription ends; "result settlement should
+  be 100% accurate and less than 20 minutes"). Each board row linked to one of our events
+  (`scrape_board_odds.event_id`, the same two teams in the same order: a board listing them the other
+  way round is not asked) gives the board's own id of the match. The board results pass
+  (`runBoardResults`, every 2 minutes) asks for those matches' final scores by that id (pissbett1's
+  finished-events through mr-p, in the same read as for its own matches; meribets' results through
+  mr-r) and writes each **confirmed** score as a result observation of the board's source
+  (`board-mrp-results`, upstream `pissbett`; `board-mrr-results`, upstream `meribets`; adapter
+  `board` (migration 0096), never fetched by the scheduler; the pass makes each one itself, switched
+  on, the first time that board is configured, and never touches it again: Back office → Feed
+  switches either off for good). The observation carries our competition and teams and the board's own
+  kickoff. Then the ordinary result rules of our matches decide (`decideResult`, every minute):
+  - two upstreams agreeing (mr-p and mr-r, or a board and API-Football while it answers): R4, 5
+    minutes unchanged;
+  - one board alone: R6a, 10 minutes unchanged (both boards are on `SINGLE_SOURCE_RESULT_UPSTREAMS`);
+  - different scores (or half times where the event needs them), a void status, or a board's
+    kickoff more than `KICKOFF_TOLERANCE_MS` from our start: a person (R3, R7, R1);
+  - extra time (R5a): mr-r's score is its two halves, so it reads each match's basis
+    (`PER_MATCH_BASIS_UPSTREAMS`); pissbett1's FT may include extra time, so in a competition with
+    extra time on it never decides alone and only counts for dissent;
+  - pissbett1's basis comes from its goal minutes: a goal after the 90th minute is
+    `includes_extra_time`, minutes that do not add up `unknown` (R10: a person).
+    So a match settles about 8 minutes after both boards confirm the score, about 13 minutes after
+    one does. Code: `ourEventsOnBoards` (packages/db), `recordOurBoardResults`
+    (`apps/scraper/src/tasks/board-our-results.ts`). The Feed page never calls such a pushed source
+    stale for time alone (it writes only when a board has a score of ours); its failures still show.
+
 #### Trust and the result ladder in shadow
 
 Plan 4.4 of `docs/plans/hulusport-parity-plan.md` lets a result settle on fewer than two agreeing

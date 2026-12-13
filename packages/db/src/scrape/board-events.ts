@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { countryCodeOfName } from '@vamos/core';
+import { countryCodeOfName, SCRAPED_FEED_PROVIDER } from '@vamos/core';
 import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { categories, competitions, events, teams } from '../schema/catalog';
 import {
   scrapeBoardCompetitions,
+  scrapeBoardOdds,
   scrapeBoardResults,
   scrapeBoardTeams,
   scrapeSources,
@@ -497,6 +498,97 @@ export async function boardEventsWithoutResult(
     )
     .orderBy(asc(events.startTime))
     .limit(clampLimit(options.limit, 200, 1000));
+}
+
+/** One of our own matches as a board lists it (a scrape_board_odds row linked to the event). */
+export interface OurEventOnBoard {
+  eventId: string;
+  kickoff: Date;
+  competitionId: string;
+  /** Our competition's English name. */
+  competition: string;
+  homeTeamId: string;
+  awayTeamId: string;
+  board: BoardName;
+  /** The board's own ref of the match (its source key without the board's prefix). */
+  ref: string;
+  homeRaw: string;
+  awayRaw: string;
+}
+
+/**
+ * Our own matches (feed provider `scraped`) that should have a result by now (kickoff between
+ * `now - maxAgeMs` and `now - lagMs`, not resulted), each with every board row linked to it with
+ * the same two teams in the same order (a board listing them the other way round is left out: its
+ * score would be the wrong way round). Soonest first. Owner, 13 Dec 2026: board results settle our
+ * own leagues' matches too (docs/scraper.md R17).
+ */
+export async function ourEventsOnBoards(
+  exec: DbExecutor,
+  options: {
+    now: Date;
+    lagMs: number;
+    maxAgeMs: number;
+    boards: readonly BoardName[];
+    limit: number;
+  },
+): Promise<OurEventOnBoard[]> {
+  if (options.boards.length === 0) return [];
+  const rows = await exec
+    .select({
+      eventId: events.id,
+      kickoff: events.startTime,
+      competitionId: events.competitionId,
+      competition: sql<string>`${competitions.name}->>'en'`,
+      homeTeamId: events.homeTeamId,
+      awayTeamId: events.awayTeamId,
+      board: scrapeBoardOdds.board,
+      sourceKey: scrapeBoardOdds.sourceKey,
+      homeRaw: scrapeBoardOdds.homeRaw,
+      awayRaw: scrapeBoardOdds.awayRaw,
+    })
+    .from(events)
+    .innerJoin(scrapeBoardOdds, eq(scrapeBoardOdds.eventId, events.id))
+    .innerJoin(competitions, eq(competitions.id, events.competitionId))
+    .where(
+      and(
+        eq(events.feedProvider, SCRAPED_FEED_PROVIDER),
+        inArray(events.status, ['scheduled', 'live']),
+        isNull(events.resultedAt),
+        lt(events.startTime, new Date(options.now.getTime() - options.lagMs)),
+        gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
+        inArray(scrapeBoardOdds.board, [...options.boards]),
+        eq(scrapeBoardOdds.homeTeamId, events.homeTeamId),
+        eq(scrapeBoardOdds.awayTeamId, events.awayTeamId),
+      ),
+    )
+    .orderBy(asc(events.startTime), asc(scrapeBoardOdds.sourceKey))
+    .limit(clampLimit(options.limit, 500, 2000));
+  return rows.flatMap((r) => {
+    const prefix = `${r.board}:`;
+    if (
+      r.competitionId === null ||
+      r.homeTeamId === null ||
+      r.awayTeamId === null ||
+      !r.sourceKey.startsWith(prefix)
+    ) {
+      return [];
+    }
+    return [
+      {
+        eventId: r.eventId,
+        kickoff: r.kickoff,
+        competitionId: r.competitionId,
+        competition: r.competition,
+        homeTeamId: r.homeTeamId,
+        awayTeamId: r.awayTeamId,
+        board: r.board as BoardName,
+        ref: r.sourceKey.slice(prefix.length),
+        homeRaw: r.homeRaw,
+        awayRaw: r.awayRaw,
+      },
+    ];
+  });
 }
 
 export interface StuckBoardEvent {

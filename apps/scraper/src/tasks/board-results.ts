@@ -3,6 +3,7 @@ import {
   cancelStuckBoardEvent,
   markBoardResultApplied,
   narobetEventsWithoutResult,
+  ourEventsOnBoards,
   recordBoardResultSighting,
   reportServiceFailure,
   reportServiceOk,
@@ -42,6 +43,11 @@ import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import { publishAfterCommit } from '../lib/publish';
 import { auditScraper } from '../pipeline/common';
+import {
+  enabledResultBoards,
+  recordOurBoardResults,
+  type OurBoardResultsSummary,
+} from './board-our-results';
 import { mrrGet } from './meribets';
 import { mrpGet, type FetchLike } from './pissbett';
 
@@ -134,6 +140,8 @@ export interface BoardResultsSummary {
   held: number;
   /** Requests that did not give fixtures (key missing or refused, limit, network). */
   failedRequests: number;
+  /** Our own matches the boards list: their confirmed scores written as observations (R17). */
+  ours?: OurBoardResultsSummary;
 }
 
 /** A board match as the results pass sees it: pissbett1's id and our kickoff. */
@@ -279,7 +287,16 @@ export async function runBoardResults(
     limit: 500,
   });
   summary.pending = pending.length;
-  if (pending.length === 0) return summary;
+  // Our own matches the boards list, for the boards whose result source is on (R17).
+  const resultBoards = await enabledResultBoards(ctx);
+  const ours = await ourEventsOnBoards(ctx.db, {
+    now,
+    lagMs: BOARD_RESULT_LAG_MS,
+    maxAgeMs: options.maxAgeMs ?? BOARD_RESULT_WINDOW_MS,
+    boards: resultBoards,
+    limit: 1000,
+  });
+  if (pending.length === 0 && ours.length === 0) return summary;
 
   /** Each day's fixtures; `complete`: the answer had no errors (a match missing is not listed). */
   const fixturesByDay = new Map<string, { fixtures: ApiFootballFixture[]; complete: boolean }>();
@@ -323,7 +340,14 @@ export async function runBoardResults(
 
   // Each board's own scores, for its own matches only (asked only when it has some pending).
   // Both boards are asked about every pending match: a match both list is compared (owner, 13 Dec).
-  const mrpFinished = ctx.config.scraper.pissbett.url === null ? null : await readMrp(pending);
+  // mr-p is asked about the kickoffs of its own matches and of ours it lists (one read for both).
+  const mrpRefs: MrpResultRef[] = [
+    ...pending,
+    ...ours.flatMap((o) =>
+      o.board === 'pissbett' ? [{ feedRef: o.ref, kickoff: o.kickoff }] : [],
+    ),
+  ];
+  const mrpFinished = ctx.config.scraper.pissbett.url === null ? null : await readMrp(mrpRefs);
   const mrrFinished = await readMrr();
   /** The other board's confirmed score of this match, found by names and kickoff. */
   const otherOf = (
@@ -415,6 +439,16 @@ export async function runBoardResults(
       if (decision.source === 'mr-p') summary.appliedFromMrp += 1;
       if (decision.source === 'mr-r') summary.appliedFromMrr += 1;
     }
+  }
+  // Our own matches: the boards' confirmed scores become observations; decideResult settles them.
+  if (ours.length > 0) {
+    summary.ours = await recordOurBoardResults(
+      ctx,
+      ours,
+      { pissbett: mrpFinished, meribets: mrrFinished },
+      resultBoards,
+      now,
+    );
   }
   ctx.logger.info(
     { ...summary, mrpRead: mrpFinished !== null },

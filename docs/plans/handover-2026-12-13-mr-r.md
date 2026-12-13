@@ -33,7 +33,9 @@ Written at 91% of the first account's 5-hour limit. Plan and owner's decisions:
 
 ## Next, in this order (the money path: tests first, main session on Opus)
 
-1. **Board results settle our own leagues' matches** (owner: yes, 13 Dec). Our results are decided by
+1. **DONE 13 Dec (second account): docs/scraper.md R17, migration 0096, `board-our-results.ts`,
+   tests in `apps/scraper/test/board-our-results.test.ts` and `result.test.ts` (R17).**
+   **Board results settle our own leagues' matches** (owner: yes, 13 Dec). Our results are decided by
    `decideResult` (`packages/scraper/src/gates/result.ts:217`), called in
    `apps/scraper/src/pipeline/promote-results.ts:189`; R6a (one upstream deciding alone) is near
    `result.ts:431`, R5a (score basis in cups) near `:371`. Feed mr-p's and mr-r's final scores of our

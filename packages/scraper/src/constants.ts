@@ -74,17 +74,28 @@ export const OVERDUE_AFTER_KICKOFF_MS = 3 * HOUR_MS;
  * minutes: with the 2-minute result polling (RESULTS_HOT_INTERVAL_MS) a match settles in about 15.
  */
 export const SINGLE_SOURCE_CONFIRM_MS = 10 * MINUTE_MS;
-/** The upstreams that may decide a result alone (R6a), normalised (upstreamKey): API-Football. */
-export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set(['api-sports']);
+/**
+ * The upstreams that may decide a result alone (R6a), normalised (upstreamKey): API-Football, and
+ * since 13 Dec 2026 (owner: "use board results for our leagues too"; R17) the boards' final scores
+ * of our matches: pissbett1 (mr-p) and meribets (mr-r).
+ */
+export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set([
+  'api-sports',
+  'pissbett',
+  'meribets',
+]);
 /**
  * R5a (owner, 3 Dec 2026): upstreams that read the basis of each match, not one setting for every
- * match: API-Football (status FT, or AET / PEN with score.fulltime: apifootball.ts) and
- * football-data.org (score.duration). In a competition with "Extra time" on, finished scores from
- * these alone may still be applied without a person (normalised, upstreamKey).
+ * match: API-Football (status FT, or AET / PEN with score.fulltime: apifootball.ts),
+ * football-data.org (score.duration) and meribets (mr-r: its score is its two halves, so extra time
+ * never counts; R17). In a competition with "Extra time" on, finished scores from these alone may
+ * still be applied without a person (normalised, upstreamKey). Not pissbett1: its FT may include
+ * extra time.
  */
 export const PER_MATCH_BASIS_UPSTREAMS: ReadonlySet<string> = new Set([
   'api-sports',
   'football-data.org',
+  'meribets',
 ]);
 
 /**

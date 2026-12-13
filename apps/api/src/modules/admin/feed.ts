@@ -67,6 +67,7 @@ import {
   familyMarginClass,
   MARKET_FAMILIES,
   hasBoardPrices,
+  isPushedAdapter,
   MARKET_PRICING_KEY_PREFIX,
   anyMarketKey,
   type SportCode,
@@ -212,12 +213,18 @@ function opt<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V 
 // ---------------------------------------------------------------------------
 // Source health.
 
-/** The state of a source for the health page (docs/scraper.md section 8). */
-function sourceState(health: SourceHealth, okRuns: number): FeedSourceState {
+/**
+ * The state of a source for the health page (docs/scraper.md section 8). A pushed source (written by
+ * a task of its own, never polled: the boards' scores of our matches, R17) runs only when it has
+ * something to write, so time alone never makes it stale; its failures still show.
+ */
+function sourceState(health: SourceHealth, okRuns: number, pushed: boolean): FeedSourceState {
   if (!health.enabled) return 'disabled';
   if (health.lastStatus === 'broken') return 'broken';
   if (health.lastStatus === 'blocked') return 'blocked';
-  if (health.sinceLastOkMs === null || health.sinceLastOkMs > STALE_AFTER_MS) return 'stale';
+  if (!pushed && (health.sinceLastOkMs === null || health.sinceLastOkMs > STALE_AFTER_MS)) {
+    return 'stale';
+  }
   if (okRuns < LEARNING_RUNS) return 'learning';
   return 'ok';
 }
@@ -257,7 +264,7 @@ async function sourceViews(
       lastOkAt: h.lastOkAt?.toISOString() ?? null,
       consecutiveFailures: h.consecutiveFailures,
       openReviewItems: h.openReviewItems,
-      state: sourceState(h, okRuns),
+      state: sourceState(h, okRuns, isPushedAdapter(source.adapter)),
     });
   }
   return views;

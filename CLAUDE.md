@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 11 Dec 17:00Z the server
-   runs `claude/mr-p-phase2` (`135e7460`, worktree `../vamos-mr-z1`). Pushed, not deployed: Nahubet
-   `claude/mr-p-more-leagues` (mr-p reader: today + upcoming lists, league-name wipe fixed) and mr-p
-   `claude/more-leagues` (`da387d8`); deploy Nahubet first, then mr-p (docs/plans/mr-p-board.md Phase 3).
-   Owner: set `SCRAPER_NAROBET_DETAILS_PER_READ=120` (40 a read leaves most mr-z1 prices stale), stop
-   mr-hulu1/mr-x. Key "Nahu all" works. Casino lobby uncommitted on `claude/casino-on-live`; next 0095.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 13 Dec the server runs
+   `claude/mr-p-results` (`85bbd9fb`). Branch `claude/mr-r-board` (worktree `../vamos-mr-p-results`):
+   mr-r board (0095) + job 1 of docs/plans/handover-2026-12-13-mr-r.md done: board results settle our
+   own leagues (R17, migration 0096). Next: job 2 (board matches in our leagues listed), job 3 (team
+   logos before API-Football ends, 13 Dec). Open: did the owner deploy? Persijap U20 waits for a person.
+   Casino lobby uncommitted on `claude/casino-on-live`; next migration 0097.
 
 ## Overview
 
@@ -99,6 +99,7 @@ Node 22 and pnpm 10. Run these from the repository root.
 - **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured. Results (owner, 3 Dec 2026: settled within 20 minutes of the final whistle; docs/scraper.md R5a, R6a): API-Football is read every 3 minutes after a match; two agreeing sources settle after 5 minutes unchanged; API-Football alone after 10 minutes unchanged with nothing against it (after extra time or penalties on its 90-minute score); in cups only per-match scores vote; any other lone source waits 45 minutes, then a person; no score 3 hours after kickoff asks a person. Owner's D1 (4 Dec 2026): a match nobody bet on (no bet, no jackpot game) never asks a person about its result (docs/scraper.md R13).
 - **Hulusport (mr-x, mr-hulu1) removed** (owner, 11 Dec 2026: "mr-x (mr-hulu1) will stop working from now on delete it"): its reader, switch, panel, results check, O1h rule and settings are gone (migration 0094); its finished matches, competitions and teams stay. Boards now: mr-z1 (Narobet) and mr-p (pissbett1); of two boards quoting one of our matches the better one wins (more of our markets, then fresher).
 - **mr-p results** (owner, 12 Dec 2026: "use mr-p as a result source"; docs/scraper.md R16): an mr-p-only match API-Football does not have settles on pissbett1's confirmed finished score (finished-events through mr-p) after 10 minutes unchanged; a kickoff before our betting closed, goal minutes that do not add up, extra time, or a disagreement with API-Football goes to a person.
+- **Board results for our own leagues** (owner, 13 Dec 2026: "use board results for our leagues too"; "100% accurate and less than 20 minutes"; docs/scraper.md R17): mr-p's and mr-r's confirmed scores of our matches (linked board rows) are observations of the sources `board-mrp-results` / `board-mrr-results` (adapter `board`, migration 0096; the results task makes each switched on when missing; Back office → Feed switches them off for good); `decideResult` settles: both agreeing 5 min, one board alone 10 min, any disagreement or kickoff difference a person; with extra time only mr-r (its halves) decides.
 - **Narobet-only matches** (owner's decisions, 21 Nov 2026; `docs/plans/narobet-events.md`): while the back office switch `narobet_events` is on (off by default), mr-z's matches in leagues we do not list become events of their own (feed_provider `narobet`), up to 30 days ahead (changeable), never in our league or with our team, never club friendlies; results from API-Football by fixture id, cross-checked with mr-z. Every board's own match (Narobet's, pissbett1's) pays out at most `board_risk_limits` (ETB 20,000 per match by default, Settings). Nahubet never contacts Narobet, and nothing may make mr-z read Narobet more (owner: Narobet must not be affected).
 - **AI agent MCP** (owner, 1 to 4 Dec 2026: "Claude Code approve odds and other fixes"; docs/deployment.md,
   "AI agent access"): `/agent/mcp` reads; writing needs opt-in scopes (with `admin`, never on an older

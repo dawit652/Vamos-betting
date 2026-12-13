@@ -9,6 +9,7 @@ import {
   MINUTE_MS,
   PER_MATCH_BASIS_UPSTREAMS,
   SINGLE_SOURCE_CONFIRM_MS,
+  SINGLE_SOURCE_RESULT_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -586,6 +587,92 @@ describe('R6a one source that may decide alone (owner, 2 Dec 2026)', () => {
   });
 });
 
+describe("R17 the boards' scores of our matches (owner, 13 Dec 2026)", () => {
+  // mr-p's and mr-r's confirmed final scores, first seen (and unchanged since) at END.
+  const mrp = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'board-mrp-results', upstream: 'pissbett', ...over });
+  const mrr = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'board-mrr-results', upstream: 'meribets', ...over });
+  const standsAt = END + SINGLE_SOURCE_CONFIRM_MS;
+
+  it('one board alone settles after 10 minutes, like API-Football (R6a)', () => {
+    for (const [board, upstream] of [
+      [mrp(), 'pissbett'],
+      [mrr(), 'meribets'],
+    ] as const) {
+      expect(decide([board], { now: standsAt - 1 })).toEqual({
+        action: 'wait',
+        until: new Date(standsAt),
+        reason: 'single_source',
+      });
+      expect(decide([board], { now: standsAt })).toMatchObject({
+        action: 'apply',
+        score: score(2, 1),
+        upstreams: [upstream],
+        confirmMs: SINGLE_SOURCE_CONFIRM_MS,
+      });
+    }
+  });
+
+  it('the two boards agreeing settle after the R4 wait (5 minutes), with API-Football too', () => {
+    const at = END + DEFAULT_RESULT_CONFIRM_MS;
+    expect(decide([mrp(), mrr()], { now: at - 1 }).action).toBe('wait');
+    expect(decide([mrp(), mrr()], { now: at })).toMatchObject({
+      action: 'apply',
+      upstreams: ['meribets', 'pissbett'],
+      sources: ['board-mrp-results', 'board-mrr-results'],
+    });
+    const apiFootball = resultObs({ source: 'apifootball-bydate', upstream: 'api-sports' });
+    expect(decide([apiFootball, mrp()], { now: at })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports', 'pissbett'],
+    });
+  });
+
+  it('different scores, or a half time that differs where it is needed, go to a person', () => {
+    expect(kinds(decide([mrp(), mrr({ score: score(1, 1) })], { now: standsAt }))).toContain(
+      'result_conflict',
+    );
+    const needs = { event: { needsHalfTimeScore: true }, now: standsAt };
+    const halves = [mrp({ score: score(2, 1, [1, 0]) }), mrr({ score: score(2, 1, [0, 0]) })];
+    expect(kinds(decide(halves, needs))).toContain('result_conflict');
+  });
+
+  it('with extra time on only mr-r votes (its two halves); mr-p alone is for a person (R5a)', () => {
+    const policy = { extraTime: true };
+    expect(decide([mrr()], { now: standsAt, policy })).toMatchObject({
+      action: 'apply',
+      upstreams: ['meribets'],
+    });
+    expect(decide([mrp()], { now: standsAt, policy })).toMatchObject({
+      action: 'wait',
+      until: new Date(END + UNVERIFIED_AFTER_MS),
+    });
+    expect(kinds(decide([mrp()], { now: END + UNVERIFIED_AFTER_MS, policy }))).toEqual([
+      'result_unverified',
+    ]);
+    // mr-p agreeing beside mr-r does not vote; a score that includes extra time stops it (R3).
+    expect(decide([mrr(), mrp()], { now: standsAt, policy })).toMatchObject({
+      action: 'apply',
+      upstreams: ['meribets'],
+    });
+    expect(
+      kinds(decide([mrr(), mrp({ score: score(3, 1) })], { now: standsAt, policy })),
+    ).toContain('result_conflict');
+  });
+
+  it("mr-p's score after extra time, or of unknown basis, goes to a person (R10)", () => {
+    for (const basis of ['includes_extra_time', 'unknown'] as const) {
+      expect(kinds(decide([mrp({ basis })], { now: standsAt }))).toContain('score_basis_unknown');
+    }
+  });
+
+  it("a board whose kickoff is not the event's start holds it (R1)", () => {
+    const late = mrp({ kickoff: KICKOFF - 60 * MINUTE_MS });
+    expect(decide([late], { now: standsAt }).action).toBe('hold');
+  });
+});
+
 describe('R7 no automatic cancel/void', () => {
   it.each(['cancelled', 'abandoned', 'postponed'] as const)(
     '%s opens cancellation_proposed at once, even before kickoff',
@@ -897,7 +984,12 @@ const SOURCES: readonly (readonly [string, string])[] = [
   // R6a: may decide alone.
   ['s6', 'api-sports'],
   ['s7', ' API-Sports'],
+  // R17: the boards' scores of our matches may decide alone too; mr-r's basis is read per match.
+  ['s8', 'pissbett'],
+  ['s10', 'meribets'],
 ];
+const decidesAlone = (upstream: string): boolean =>
+  SINGLE_SOURCE_RESULT_UPSTREAMS.has(upstream.trim().toLowerCase());
 const FULL_TIMES = [
   [2, 1],
   [1, 1],
@@ -1004,12 +1096,10 @@ function agreeingSources(
   const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
   const mine = observations.filter(belongs);
   const finished = mine.filter((o) => o.obs.status === 'finished');
-  // An API-Football observation has stood long enough only once R6a's wait has passed too: before
-  // that it still delays a lone API-Football score (R6a waits for every observation of the match).
+  // An observation of an upstream that may decide alone has stood long enough only once R6a's wait
+  // has passed too: before that it still delays a lone score (R6a waits for every observation).
   const stand = (o: ResolvedObservation<ResultObservation>): number =>
-    o.upstream.trim().toLowerCase() === 'api-sports'
-      ? Math.max(confirm, SINGLE_SOURCE_CONFIRM_MS)
-      : confirm;
+    decidesAlone(o.upstream) ? Math.max(confirm, SINGLE_SOURCE_CONFIRM_MS) : confirm;
   const clean = (o: ResolvedObservation<ResultObservation>): boolean => {
     const sc = o.obs.score;
     return (
@@ -1122,12 +1212,13 @@ describe('properties', () => {
           : mine;
         if (s.extraTime) expect(voters.length).toBeGreaterThan(0);
         // R2: the full time has two upstreams among the voters; a needed half time comes from at
-        // least one of them (checked below against every score that gives one). R6a: or
-        // API-Football alone, its scores unchanged for R6a's wait, every other observation for R4's.
+        // least one of them (checked below against every score that gives one). R6a: or one
+        // upstream that may decide alone (API-Football, a board: R17), its scores unchanged for
+        // R6a's wait, every other observation for R4's.
         const upstreams = new Set(voters.map(key));
         const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
         if (upstreams.size === 1) {
-          expect([...upstreams]).toEqual(['api-sports']);
+          expect(decidesAlone([...upstreams][0]!)).toBe(true);
           const stand = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirm);
           for (const o of mine) {
             expect(

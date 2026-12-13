@@ -60,6 +60,12 @@ export function createAdapter(row: SourceRow): CreateAdapterResult {
       case 'hulu':
         // Retired with Hulusport (owner, 11 Dec 2026; core SCRAPE_PUSHED_ADAPTERS): nothing to fetch.
         return { ok: false, errors: ['adapter: hulu (mr-x) was removed on 11 Dec 2026'] };
+      case 'board':
+        // Written by the board results task (core SCRAPE_PUSHED_ADAPTERS, R17): nothing to fetch.
+        return {
+          ok: false,
+          errors: ['adapter: board sources are written by the board results task'],
+        };
       default:
         return { ok: false, errors: [`adapter: unknown adapter "${String(row.adapter)}"`] };
     }

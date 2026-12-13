@@ -18,15 +18,18 @@ export const SCRAPE_ADAPTERS = [
   'apifootball',
   // mr-hulu (R15), retired with Hulusport on 11 Dec 2026: kept for its source row, never fetched.
   'hulu',
+  // The boards' final scores of our own matches (mr-p, mr-r; R17): written by the board results task.
+  'board',
 ] as const;
 export type ScrapeAdapterName = (typeof SCRAPE_ADAPTERS)[number];
 
 /**
  * Adapters whose sources are filled by a task of their own instead of being fetched by the
  * scheduler (owner, 8 Dec 2026: mr-hulu as a match source; docs/scraper.md R15; retired on 11 Dec
- * 2026). The scheduler never runs them and a manual run does nothing.
+ * 2026; owner, 13 Dec 2026: the boards' scores of our matches, R17). The scheduler never runs them
+ * and a manual run does nothing.
  */
-export const SCRAPE_PUSHED_ADAPTERS: readonly ScrapeAdapterName[] = ['hulu'];
+export const SCRAPE_PUSHED_ADAPTERS: readonly ScrapeAdapterName[] = ['hulu', 'board'];
 
 export function isPushedAdapter(adapter: string): boolean {
   return (SCRAPE_PUSHED_ADAPTERS as readonly string[]).includes(adapter);

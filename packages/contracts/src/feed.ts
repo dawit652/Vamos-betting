@@ -73,6 +73,8 @@ export const FEED_ADAPTERS = [
   'apifootball',
   // mr-hulu (R15), retired with Hulusport on 11 Dec 2026: its source row stays, switched off.
   'hulu',
+  // The boards' final scores of our own matches (mr-p, mr-r; R17): written by the board results task.
+  'board',
 ] as const;
 export const FEED_DATA_CLASSES = ['fixtures', 'results'] as const;
 export const FEED_FIXTURE_STATUSES = ['scheduled', 'postponed', 'cancelled'] as const;

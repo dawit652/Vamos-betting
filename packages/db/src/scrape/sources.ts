@@ -31,6 +31,44 @@ function toSource(row: typeof scrapeSources.$inferSelect): ScrapeSource {
 }
 
 /**
+ * Creates a pushed source (written by a task of its own, core SCRAPE_PUSHED_ADAPTERS) switched ON,
+ * only when it is missing: the owner's decision of 13 Dec 2026 for the boards' scores of our
+ * matches (docs/scraper.md R17). A row that is there is left exactly as it is, so a source a person
+ * switched off stays off. Returns the source as it now is.
+ */
+export async function ensurePushedSource(
+  tx: DbTransaction,
+  input: UpsertSourceInput,
+  actor: ScrapeActor,
+): Promise<ScrapeSource> {
+  if (!SCRAPE_ADAPTERS.includes(input.adapter)) {
+    throw domainUnprocessable('scrape_bad_adapter', `unknown adapter "${String(input.adapter)}"`);
+  }
+  const [created] = await tx
+    .insert(scrapeSources)
+    .values({ ...input, enabled: true, updatedBy: actorLabel(actor) })
+    .onConflictDoNothing({ target: scrapeSources.id })
+    .returning();
+  if (created !== undefined) {
+    await auditScrape(tx, actor, {
+      action: 'scrape.source.upserted',
+      targetType: 'scrape_source',
+      targetId: input.id,
+      metadata: {
+        name: input.name,
+        adapter: input.adapter,
+        upstream: input.upstream,
+        enabled: true,
+      },
+    });
+    return toSource(created);
+  }
+  const existing = await getSource(tx, input.id);
+  if (existing === null) throw domainNotFound('scrape source');
+  return existing;
+}
+
+/**
  * Creates a source (DISABLED) or updates its name, adapter, upstream and
  * config. It never changes `enabled`: switching a source on is a person's
  * decision (setSourceEnabled), so a deploy that re-registers the configured

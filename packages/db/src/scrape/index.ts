@@ -12,6 +12,7 @@ export {
   type ScrapeActor,
 } from './common';
 export {
+  ensurePushedSource,
   getSource,
   listSources,
   setSourceEnabled,
@@ -141,6 +142,8 @@ export {
   type BoardEventNear,
   type NarobetEventPendingResult,
   boardEventsWithoutResult,
+  ourEventsOnBoards,
+  type OurEventOnBoard,
   cancelStuckBoardEvent,
   retireUnlistedScrapedEvent,
   stuckBoardEventsWithoutBets,
