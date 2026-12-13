@@ -320,7 +320,10 @@ async function syncBoard(
     if (
       e.excluded ||
       key === null ||
-      ours.has(key) ||
+      // A league of ours gets no new board events (F8 lists its matches as ours); one this board
+      // already lists keeps its prices (the league became ours since - say "ASIA - AFC Champions
+      // League" by its name, 14 Dec 2026), never left to go stale next to an event of ours.
+      (ours.has(key) && !own.has(m.id)) ||
       m.leagueName === null ||
       !fresh ||
       m.kickoff.getTime() <= now.getTime() + MIN_LEAD_MS ||

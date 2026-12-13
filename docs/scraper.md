@@ -360,6 +360,45 @@ Every rule has an id; tests cite the id in their names. Constants are in
   `kickoff:not_stable`), `kickoff_question`, `reprice_held`, `person_decided`, `uncalibrated`
   (neither O1 nor O1m), `price_checks` (O2), `policy`, `not_waiting`, `changed`, `no_evidence`.
   `scripts/review-study.sh` (section M) shows the last lines.
+- **F8 The boards list our leagues' matches** (owner, 13 Dec 2026: "board matches in our leagues are
+  listed", as API-Football's subscription ends; job 2 of `docs/plans/handover-2026-12-13-mr-r.md`).
+  With API-Football off our own fixture list stops growing, while mr-p and mr-r keep listing our
+  leagues' next rounds and cup ties, which were listed by nobody ("never in our league or with our
+  team" kept them off the boards' own matches). Each board read now writes its matches of our
+  leagues as fixture observations of that board's source - `board-mrp-fixtures` (upstream
+  `pissbett`) and `board-mrr-fixtures` (upstream `meribets`), adapter `board`, `mode: events`, never
+  fetched by the scheduler, made switched on by the first write and never touched again (Back office
+  → Feed switches either off for good) - at most every 10 minutes, each write a run of the source,
+  with OUR competition and teams:
+  - a match linked to one of our events (`scrape_board_odds.event_id`, B1 included): the event's
+    competition and teams. F3 attaches it to the event and K2 counts it: the boards are two more
+    kickoff voices next to any other source (C1 with both boards agreeing);
+  - a match we do not have whose two names resolve to two of our teams (N2, B1's links are not
+    guessed here): the competition its league name resolves to (never one a board made for its own
+    matches), else the one competition of that board league's matches linked to our events in the
+    same read (the board's "England - EFL Cup" is ours when the EFL Cup matches we list link there).
+    A league of an international group ("Europe", "World", "Asia"...) resolves by its bare name too
+    (owner, 14 Dec 2026: "it should also read conference, europa and champions league"): "Europe -
+    UEFA Champions League" is our UEFA Champions League (N2, never relaxed) when that competition's
+    policy is enabled - with API-Football gone no match of ours links it, so nothing else would. A
+    country's league never resolves by its bare name ("Premier League" is several countries'), and a
+    competition we keep switched off (the women's Champions League) stays the boards' own.
+    Fixture promotion then decides as for any source: F2 creates it (policy enabled, kickoff in the
+    horizon), F7 with betting closed, F7b opens it once its kickoff is confirmed and O1h's board
+    prices back it; results by R17. A later source of ours listing the match meets it through F3.
+
+  Never: a friendly, a match listed twice in one read, a league whose linked matches point at two of
+  our competitions or whose name resolves to another one, a name that does not resolve (no team is
+  created, no item opened), a match whose board prices are not fresh (a frozen board states nothing),
+  a started match, a match a board already lists as its own event (by its ref, the same teams, or
+  `sameMatchLikely`: one match, one event). A board's own event of a league that became ours since
+  (by its name, or a match of it linking) keeps its prices: `syncBoard` adds no new board events in a
+  league of ours, and keeps the ones it has. A board match in a league we do not list stays the
+  board's own (as before). The
+  sources list upcoming matches only, so they are known (6.1b) once they watched a match end, about
+  two days after the first write. Code: `ourBoardFixtures` and `recordBoardFixtures`
+  (`apps/scraper/src/tasks/board-fixtures.ts`), called by the mr-p and mr-r readers (`ourFixtures` in
+  their read log).
 
 ### 6.1b Two kickoff sources everywhere (plan task 1.4)
 
@@ -380,7 +419,8 @@ with no trader's tick (A-5), also more than `KICKOFF_CONFIRM_LEAD_MS` ahead:
   `KICKOFF_TOLERANCE_MS`, K1 closes at once on a lone earlier time, disagreement never confirms).
 - **Freshness of a list that never shows an ended match.** C1 needs both sources _fresh_, which needed a
   listed row that ended long ago; /events (like /odds) only lists matches not yet started. **Only a free
-  events source** (`theoddsapi` with `mode: 'events'`) is now also _known_ when its latest `ok` run started at
+  events source** (`theoddsapi` with `mode: 'events'`), and the boards' fixture sources of F8 (`board` with
+  `mode: 'events'`, 13 Dec 2026), is now also _known_ when its latest `ok` run started at
   least `MIN_MATCH_DURATION_MS + SOURCE_STALE_AFTER_MS` after the kickoff of a fixture it had seen, and no
   longer lists it. Every other source stays strict: one that merely drops an ended match is neither known nor
   stale (test `rows a source no longer lists make it neither known nor stale`). A new events source counts

@@ -1,4 +1,10 @@
-import { latestBoardOdds, setBoardPricing, setPissbettEvents, upsertBoardOdds } from '@vamos/db';
+import {
+  latestBoardOdds,
+  setBoardPricing,
+  setCompetitionPolicy,
+  setPissbettEvents,
+  upsertBoardOdds,
+} from '@vamos/db';
 import { apiFootballFixturesUrl } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sweepPissbettEvents } from '../src/pipeline/board-events';
@@ -67,15 +73,28 @@ const market = (code: string, prices: Record<string, number>, handicap = '') => 
 
 /**
  * mr-p's messages: the menu, then a snapshot of two top events (ours, and an unknown one). `names`
- * renames pissbett1's teams by id (1 Arsenal, 2 Chelsea).
+ * renames pissbett1's teams by id (1 Arsenal, 2 Chelsea, 5 Liverpool); `more` adds matches as
+ * [id, team1, team2, kickoff, league] (52 England's Premier League, the default; 54 the Champions
+ * League, in "Europe").
  */
-function serveMrp(sentAt: Date, names: Record<number, string> = {}) {
+function serveMrp(
+  sentAt: Date,
+  names: Record<number, string> = {},
+  more: ReadonlyArray<[number, number, number, Date, number?]> = [],
+) {
   const seen: string[] = [];
-  const event = (id: number, team1: number, team2: number, league = 52, country = 47) => ({
+  const event = (
+    id: number,
+    team1: number,
+    team2: number,
+    league = 52,
+    country = 47,
+    kickoff = KICKOFF,
+  ) => ({
     id,
     isLive: 0,
     blocked: 0,
-    startDate: KICKOFF.getTime() / 1000,
+    startDate: kickoff.getTime() / 1000,
     sport: { id: 50 },
     country: { id: country },
     league: { id: league },
@@ -99,10 +118,12 @@ function serveMrp(sentAt: Date, names: Record<number, string> = {}) {
         countries: [
           { id: 47, name: 'England' },
           { id: 99, name: 'Kenya' },
+          { id: 150, name: 'Europe' },
         ],
         leagues: [
           { id: 52, name: 'Premier League', country: { id: 47 }, sport: { id: 50 } },
           { id: 53, name: 'Super League', country: { id: 99 }, sport: { id: 50 } },
+          { id: 54, name: 'UEFA Champions League', country: { id: 150 }, sport: { id: 50 } },
         ],
       },
     },
@@ -118,8 +139,15 @@ function serveMrp(sentAt: Date, names: Record<number, string> = {}) {
           { id: 2, name: names[2] ?? 'Chelsea' },
           { id: 3, name: 'Nobody United' },
           { id: 4, name: 'Nowhere Town' },
+          { id: 5, name: names[5] ?? 'Liverpool' },
         ],
-        events: [event(8001, 1, 2), event(8002, 3, 4, 53, 99)],
+        events: [
+          event(8001, 1, 2),
+          event(8002, 3, 4, 53, 99),
+          ...more.map(([id, team1, team2, kickoff, league = 52]) =>
+            event(id, team1, team2, league, league === 54 ? 150 : 47, kickoff),
+          ),
+        ],
       },
     },
   ];
@@ -212,6 +240,172 @@ describe('pissbett1 odds through mr-p', () => {
       expect(
         await rows(`SELECT event_id FROM scrape_board_odds WHERE source_key = 'pissbett:8001'`),
       ).toEqual([{ event_id: null }]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'lists a board match of our league that we do not have as our match (F8), closed; ours stays one event',
+    async () => {
+      const eventId = await createdEvent();
+      const later = new Date(KICKOFF.getTime() + 7 * 24 * 60 * MINUTE);
+      const sentAt = new Date(h.now().getTime() - 2 * MINUTE);
+      const summary = await readPissbettBoard(
+        h.ctx,
+        serveMrp(sentAt, {}, [[8003, 5, 1, later]]).fetchImpl,
+      );
+      // Arsenal v Chelsea (ours, linked) and Liverpool v Arsenal (not ours yet); 8002 is no league of ours.
+      expect(summary.ourFixtures).toEqual({ linked: 1, unlinked: 1, changed: 2 });
+      expect(
+        await rows(
+          `SELECT id, adapter, upstream, enabled, config FROM scrape_sources WHERE id = 'board-mrp-fixtures'`,
+        ),
+      ).toEqual([
+        {
+          id: 'board-mrp-fixtures',
+          adapter: 'board',
+          upstream: 'pissbett',
+          enabled: true,
+          config: { mode: 'events' },
+        },
+      ]);
+      const [ours] = await rows<{ competition_id: string }>(
+        `SELECT competition_id FROM events WHERE id = $1`,
+        [eventId],
+      );
+      const [obs] = await rows<{
+        competition_id: string;
+        home_team_id: string;
+        away_team_id: string;
+      }>(
+        `SELECT competition_id, home_team_id, away_team_id FROM scrape_observations
+          WHERE source_id = 'board-mrp-fixtures' AND source_key = 'pissbett:8003'`,
+      );
+      // Our competition: the one of the league's match we list (Arsenal v Chelsea).
+      expect(obs?.competition_id).toBe(ours?.competition_id);
+
+      expect((await promoteFixtures(h.ctx)).created).toBe(1);
+      const created = await rows(
+        `SELECT competition_id, home_team_id, away_team_id, start_time, betting_open FROM events
+          WHERE feed_provider = 'scraped' AND id <> $1`,
+        [eventId],
+      );
+      expect(created).toEqual([
+        {
+          competition_id: obs!.competition_id,
+          home_team_id: obs!.home_team_id,
+          away_team_id: obs!.away_team_id,
+          start_time: later,
+          betting_open: false,
+        },
+      ]);
+
+      // At most every 10 minutes; and nothing while its source is switched off.
+      expect((await readPissbettBoard(h.ctx, serveMrp(sentAt).fetchImpl)).ourFixtures).toBe(
+        undefined,
+      );
+      h.advance(11 * MINUTE);
+      await h.pool.query(
+        `UPDATE scrape_sources SET enabled = false WHERE id = 'board-mrp-fixtures'`,
+      );
+      const off = await readPissbettBoard(
+        h.ctx,
+        serveMrp(new Date(h.now().getTime() - MINUTE)).fetchImpl,
+        newPissbettReaderState(),
+      );
+      expect(off.ourFixtures).toBe(undefined);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'lists a Champions League match no match of ours links, by the bare name of the competition (F8), only while it is enabled',
+    async () => {
+      await createdEvent();
+      const [ucl] = await rows<{ id: string }>(
+        `SELECT id FROM competitions WHERE slug = 'uefa-champions-league'`,
+      );
+      const later = new Date(KICKOFF.getTime() + 10 * 24 * 60 * MINUTE);
+      const ucl8004 = () =>
+        rows(
+          `SELECT competition_id FROM scrape_observations
+            WHERE source_id = 'board-mrp-fixtures' AND source_key = 'pissbett:8004'`,
+        );
+
+      // Not enabled with us: the competition is not taken by its name, the match states nothing.
+      const off = await readPissbettBoard(
+        h.ctx,
+        serveMrp(new Date(h.now().getTime() - 2 * MINUTE), {}, [[8004, 5, 2, later, 54]]).fetchImpl,
+      );
+      expect(off.ourFixtures).toMatchObject({ linked: 1, unlinked: 0 });
+      expect(await ucl8004()).toEqual([]);
+
+      // Enabled: "Europe - UEFA Champions League" is our Champions League by its bare name.
+      await h.ctx.db.transaction((tx) =>
+        setCompetitionPolicy(tx, ucl!.id, { enabled: true }, actor),
+      );
+      h.advance(11 * MINUTE);
+      const on = await readPissbettBoard(
+        h.ctx,
+        serveMrp(new Date(h.now().getTime() - MINUTE), {}, [[8004, 5, 2, later, 54]]).fetchImpl,
+        newPissbettReaderState(),
+      );
+      expect(on.ourFixtures).toMatchObject({ linked: 1, unlinked: 1 });
+      expect(await ucl8004()).toEqual([{ competition_id: ucl!.id }]);
+      expect((await promoteFixtures(h.ctx)).created).toBe(1);
+      expect(
+        await h.count(
+          `SELECT count(*) AS n FROM events WHERE feed_provider = 'scraped' AND competition_id = $1`,
+          [ucl!.id],
+        ),
+      ).toBe(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "a board's own match of a league that becomes ours keeps its prices and never becomes ours as well",
+    async () => {
+      await createdEvent();
+      await h.ctx.db.transaction((tx) => setPissbettEvents(tx, { enabled: true }, actor));
+      const [ucl] = await rows<{ id: string }>(
+        `SELECT id FROM competitions WHERE slug = 'uefa-champions-league'`,
+      );
+      const later = new Date(KICKOFF.getTime() + 10 * 24 * 60 * MINUTE);
+      // Two clubs we do not know, in the Champions League while we keep it switched off: mr-p's own.
+      const first = await readPissbettBoard(
+        h.ctx,
+        serveMrp(new Date(h.now().getTime() - 2 * MINUTE), {}, [[8006, 3, 4, later, 54]]).fetchImpl,
+      );
+      expect(first.boardEvents).toMatchObject({ created: 2 }); // and Kenya's 8002, as before
+      const boardEvent = await rows<{ id: string }>(
+        `SELECT id FROM events WHERE feed_provider = 'pissbett' AND feed_ref = '8006'`,
+      );
+      expect(boardEvent).toHaveLength(1);
+
+      // The competition is switched on: the league is ours by its name now.
+      await h.ctx.db.transaction((tx) =>
+        setCompetitionPolicy(tx, ucl!.id, { enabled: true }, actor),
+      );
+      h.advance(11 * MINUTE);
+      const second = await readPissbettBoard(
+        h.ctx,
+        serveMrp(new Date(h.now().getTime() - MINUTE), {}, [[8006, 3, 4, later, 54]]).fetchImpl,
+        newPissbettReaderState(),
+      );
+      // mr-p keeps pricing its own match (it is not skipped as a league of ours)...
+      expect(second.boardEvents).toMatchObject({ updated: 2, skipped: 0 });
+      // ...and it does not become a match of ours as well: one match, one event.
+      expect(
+        await rows(`SELECT id FROM scrape_observations WHERE source_key = 'pissbett:8006'`),
+      ).toEqual([]);
+      expect((await promoteFixtures(h.ctx)).created).toBe(0);
+      expect(
+        await h.count(
+          `SELECT count(*) AS n FROM events WHERE feed_provider = 'scraped' AND competition_id = $1`,
+          [ucl!.id],
+        ),
+      ).toBe(0);
     },
     TEST_TIMEOUT,
   );

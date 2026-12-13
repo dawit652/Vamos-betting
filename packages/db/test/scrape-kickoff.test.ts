@@ -599,6 +599,57 @@ describe('sourceFresh and the per-source facts', () => {
     expect(await factsOf('s-events-new')).toMatchObject({ known: false, fresh: false });
   });
 
+  it("a board's fixture source of our leagues (board, mode events) is known the same way; its results source is not", async () => {
+    // mr-p's and mr-r's matches of our leagues (F8): upcoming matches only, like /events.
+    const base = {
+      competitionId: ctx.competitionId,
+      homeTeamId: ctx.team('Chelsea'),
+      awayTeamId: ctx.team('Liverpool'),
+    };
+    const t1 = new Date(NOW.getTime() - 20 * DAY);
+    const t2 = new Date(NOW.getTime() - H);
+    for (const [id, config] of [
+      ['board-fixtures-test', { mode: 'events' }],
+      ['board-results-test', {}],
+    ] as const) {
+      await addSource(db(), id, { upstream: `up-${id}` });
+      await db()
+        .update(scrapeSources)
+        .set({ adapter: 'board', config })
+        .where(eq(scrapeSources.id, id));
+      const r1 = await addRun(db(), id, 'ok', t1);
+      await db().transaction((tx) =>
+        upsertObservation(
+          tx,
+          fixtureObs({
+            ...base,
+            sourceId: id,
+            runId: r1.id,
+            sourceKey: 'gone',
+            kickoff: kickoffEndedAgo(4 * DAY),
+            observedAt: t1,
+          }),
+        ),
+      );
+      const r2 = await addRun(db(), id, 'ok', t2);
+      await db().transaction((tx) =>
+        upsertObservation(
+          tx,
+          fixtureObs({
+            ...base,
+            sourceId: id,
+            runId: r2.id,
+            sourceKey: 'future',
+            kickoff: new Date(NOW.getTime() + 5 * DAY),
+            observedAt: t2,
+          }),
+        ),
+      );
+    }
+    expect(await factsOf('board-fixtures-test')).toMatchObject({ known: true, stale: false });
+    expect(await factsOf('board-results-test')).toMatchObject({ known: false, fresh: false });
+  });
+
   it('a source whose latest finished run failed is not healthy, so not fresh; a skipped run does not count', async () => {
     await seedSource(
       's-unhealthy',

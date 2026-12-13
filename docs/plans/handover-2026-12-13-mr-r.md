@@ -41,7 +41,11 @@ Written at 91% of the first account's 5-hour limit. Plan and owner's decisions:
    `result.ts:431`, R5a (score basis in cups) near `:371`. Feed mr-p's and mr-r's final scores of our
    matches in as two upstreams (their match ids: `scrape_board_odds` rows with `event_id` = our event),
    each allowed to decide alone after 10 minutes, the two agreeing after 5.
-2. **Board matches in our leagues are listed** (owner: yes): `syncBoard` in
+2. **DONE 13 Dec (branch `claude/board-our-leagues`): docs/scraper.md F8 (and B1, one-team links,
+   merged before it). The boards are fixture sources of our leagues (`board-mrp-fixtures`,
+   `board-mrr-fixtures`); fixture promotion makes the events. A match of a league we do not list with
+   a team of ours (AEK in Greece's league) still lists nowhere: the owner's call.**
+   **Board matches in our leagues are listed** (owner: yes): `syncBoard` in
    `apps/scraper/src/pipeline/board-events.ts` skips leagues in `ours` (`:292`) and matches with a team
    of ours (`:339`); make such a match a scraped event of ours (our competition and teams) when no
    source of ours lists it.

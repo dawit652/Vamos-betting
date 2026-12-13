@@ -12,6 +12,7 @@ import {
   MARKET_ODDS_LINK_WINDOW_MS,
   MERIBETS_BOARD,
   meribetsMatches,
+  meribetsPricesMaxAgeMs,
   mrrTopPath,
   newMrrTopState,
   parseMrrTopPage,
@@ -27,8 +28,13 @@ import {
   type BoardEntry,
   type BoardPassSummary,
 } from '../pipeline/board-events';
-import { linkByOneTeam } from '../pipeline/board-link';
+import {
+  enabledCompetitionIds,
+  internationalCompetition,
+  linkByOneTeam,
+} from '../pipeline/board-link';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
+import { recordBoardFixtures, type BoardFixturesSummary } from './board-fixtures';
 
 /**
  * Reads meribets' board through the owner's mr-r proxy (owner, 13 Dec 2026: mr-r in place of mr-z;
@@ -41,7 +47,9 @@ import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run
  * changed (its cursor is kept in memory: a restart reads the whole feed again).
  *
  * While the switch `meribets_events` is on, its matches in leagues we do not list become events of
- * their own (board-events.ts), re-priced only when mr-r renewed their prices.
+ * their own (board-events.ts), re-priced only when mr-r renewed their prices. Its matches in our
+ * leagues are fixtures of the source `board-mrr-fixtures` (board-fixtures.ts, docs/scraper.md F8):
+ * ours when we do not have them.
  *
  * Team names resolve as every source's do (rule N2: aliases, catalogue names, the name without its
  * legal form). A match whose one name does not resolve links by its other team when exactly one of
@@ -97,6 +105,8 @@ export interface MeribetsReadSummary {
   stale: boolean;
   /** mr-r-only matches (switch `meribets_events`); absent when the feed had none to list. */
   boardEvents?: BoardPassSummary;
+  /** Its matches of our leagues written as fixtures (F8); absent when none were written this read. */
+  ourFixtures?: BoardFixturesSummary;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -175,6 +185,7 @@ export async function readMeribetsBoard(
   const { matches, unnamed } = meribetsMatches(state.top, now);
   summary.unnamed = unnamed;
   const index = await aliasIndexCache(ctx).get('football');
+  const enabledCompetitions = await enabledCompetitionIds(ctx);
   const rows: BoardOddsInput[] = [];
   const entries: BoardEntry[] = [];
   const read = new Map<string, string>();
@@ -222,7 +233,10 @@ export async function readMeribetsBoard(
     read.set(match.id, readAs);
     entries.push({
       match,
-      competitionId: ids.competitionId,
+      // "Europe - UEFA Champions League" is our Champions League by its bare name (international only).
+      competitionId:
+        ids.competitionId ??
+        internationalCompetition(index, MERIBETS_BOARD, match, enabledCompetitions),
       homeTeamId,
       awayTeamId,
       eventId,
@@ -246,6 +260,19 @@ export async function readMeribetsBoard(
   }
   await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
   summary.boardEvents = await syncMeribetsEvents(ctx, entries, now);
+  try {
+    const fixtures = await recordBoardFixtures(
+      ctx,
+      'meribets',
+      entries,
+      now,
+      meribetsPricesMaxAgeMs,
+    );
+    if (fixtures !== null) summary.ourFixtures = fixtures;
+  } catch (error) {
+    // The prices are stored: the fixtures are tried again with a later read.
+    ctx.logger.warn({ err: (error as Error).message }, 'mr-r fixtures of our leagues not written');
+  }
   state.read = read;
   ctx.logger.info({ ...summary }, 'meribets board read');
   return summary;

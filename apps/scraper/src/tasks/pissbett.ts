@@ -16,6 +16,7 @@ import {
   parseMrpPage,
   PISSBETT_BOARD,
   pissbettMatches,
+  pissbettPricesMaxAgeMs,
   type MrpState,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
@@ -28,8 +29,13 @@ import {
   type BoardEntry,
   type BoardPassSummary,
 } from '../pipeline/board-events';
-import { linkByOneTeam } from '../pipeline/board-link';
+import {
+  enabledCompetitionIds,
+  internationalCompetition,
+  linkByOneTeam,
+} from '../pipeline/board-link';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
+import { recordBoardFixtures, type BoardFixturesSummary } from './board-fixtures';
 
 /**
  * Reads pissbett1's board through the owner's mr-p proxy (owner, 10 Dec 2026: mr-p in place of mr-x;
@@ -41,7 +47,8 @@ import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run
  * its WebSocket; reading it makes mr-p ask pissbett1 nothing.
  *
  * While the switch `pissbett_events` is on, its matches in leagues we do not list become events of
- * their own (board-events.ts, phase 2 of the plan).
+ * their own (board-events.ts, phase 2 of the plan). Its matches in our leagues are fixtures of the
+ * source `board-mrp-fixtures` (board-fixtures.ts, docs/scraper.md F8): ours when we do not have them.
  *
  * Team names resolve as every source's do (rule N2: aliases, catalogue names, the name without its
  * legal form). A match whose one name does not resolve links by its other team when exactly one of
@@ -89,6 +96,8 @@ export interface PissbettReadSummary {
   snapshotAt: string | null;
   /** mr-p-only matches (switch `pissbett_events`); absent when the snapshot had none to list. */
   boardEvents?: BoardPassSummary;
+  /** Its matches of our leagues written as fixtures (F8); absent when none were written this read. */
+  ourFixtures?: BoardFixturesSummary;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -150,6 +159,7 @@ export async function readPissbettBoard(
   const { matches, unnamed } = pissbettMatches(state.mrp, now);
   summary.unnamed = unnamed;
   const index = await aliasIndexCache(ctx).get('football');
+  const enabledCompetitions = await enabledCompetitionIds(ctx);
   const rows: BoardOddsInput[] = [];
   const entries: BoardEntry[] = [];
   for (const match of matches) {
@@ -192,7 +202,11 @@ export async function readPissbettBoard(
       }
     }
     if (eventId !== null) summary.linked += 1;
-    entries.push({ match, competitionId: ids.competitionId, homeTeamId, awayTeamId, eventId });
+    // "Europe - UEFA Champions League" is our Champions League by its bare name (international only).
+    const competitionId =
+      ids.competitionId ??
+      internationalCompetition(index, PISSBETT_BOARD, match, enabledCompetitions);
+    entries.push({ match, competitionId, homeTeamId, awayTeamId, eventId });
     rows.push({
       sourceKey: `${PISSBETT_BOARD}:${match.id}`,
       board: 'pissbett',
@@ -211,6 +225,19 @@ export async function readPissbettBoard(
   }
   await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
   summary.boardEvents = await syncPissbettEvents(ctx, entries, now);
+  try {
+    const fixtures = await recordBoardFixtures(
+      ctx,
+      'pissbett',
+      entries,
+      now,
+      pissbettPricesMaxAgeMs,
+    );
+    if (fixtures !== null) summary.ourFixtures = fixtures;
+  } catch (error) {
+    // The prices are stored: the fixtures are tried again with a later read.
+    ctx.logger.warn({ err: (error as Error).message }, 'mr-p fixtures of our leagues not written');
+  }
   ctx.logger.info({ ...summary }, 'pissbett board read');
   return summary;
 }

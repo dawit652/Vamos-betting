@@ -132,12 +132,12 @@ function factsCte(now: Date, t: KickoffThresholds): SQL {
         (EXISTS (SELECT 1 FROM listed o
                  WHERE o.source_id = s.id
                    AND o.kickoff + ${ms(endAndAllowance)} <= ${at}::timestamptz)
-         -- A source that lists only matches not yet started (The Odds API's free /events list,
-         -- mode 'events') never lists an ended one. ONLY such a source is known once its latest
-         -- ok run, started after a match it had seen ended (plus the allowance), no longer lists
-         -- it: the source moves on. Every other source stays strict (a source that merely drops
-         -- an ended match is neither known nor stale).
-         OR (s.adapter = 'theoddsapi' AND s.config ->> 'mode' = 'events'
+         -- A source that lists only matches not yet started (The Odds API's free /events list, and
+         -- the boards' fixture sources of our leagues - both mode 'events') never lists an ended one.
+         -- ONLY such a source is known once its latest ok run, started after a match it had seen
+         -- ended (plus the allowance), no longer lists it: the source moves on. Every other source
+         -- stays strict (a source that merely drops an ended match is neither known nor stale).
+         OR (s.adapter IN ('theoddsapi', 'board') AND s.config ->> 'mode' = 'events'
              AND EXISTS (SELECT 1 FROM scrape_observations o
                     WHERE o.source_id = s.id AND o.kind = 'fixture'
                       AND l.started_at IS NOT NULL
