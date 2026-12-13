@@ -210,6 +210,28 @@ export function pissbettPricesMaxAgeMs(kickoff: Date, now: Date): number {
   return PISSBETT_PRICES_MAX_AGE_FAR_MS;
 }
 /**
+ * How old meribets' prices (through mr-r, docs/plans/mr-r-board.md) may be for the pricing step, by
+ * the time left to the kickoff. mr-r renews them in the background (within an hour of kickoff every
+ * 2 minutes, within 6 hours every 5, a day every 15, three days every 30, then hourly) and is read
+ * every 2 minutes; each limit is about twice mr-r's own interval, room for a late renewal.
+ */
+export const MERIBETS_FRESHNESS_STEPS: ReadonlyArray<{ aheadMs: number; maxAgeMs: number }> = [
+  { aheadMs: 60 * MINUTE_MS, maxAgeMs: 8 * MINUTE_MS },
+  { aheadMs: 6 * 60 * MINUTE_MS, maxAgeMs: 15 * MINUTE_MS },
+  { aheadMs: 24 * 60 * MINUTE_MS, maxAgeMs: 40 * MINUTE_MS },
+  { aheadMs: 72 * 60 * MINUTE_MS, maxAgeMs: 75 * MINUTE_MS },
+];
+/** Beyond the last of MERIBETS_FRESHNESS_STEPS. */
+export const MERIBETS_PRICES_MAX_AGE_FAR_MS = 150 * MINUTE_MS;
+
+export function meribetsPricesMaxAgeMs(kickoff: Date, now: Date): number {
+  const ahead = kickoff.getTime() - now.getTime();
+  for (const step of MERIBETS_FRESHNESS_STEPS) {
+    if (ahead <= step.aheadMs) return step.maxAgeMs;
+  }
+  return MERIBETS_PRICES_MAX_AGE_FAR_MS;
+}
+/**
  * Narobet-only matches (docs/plans/narobet-events.md): at most this many new events per read of
  * mr-z, so the first fill of 30 days spreads over a few hours instead of landing at once.
  */

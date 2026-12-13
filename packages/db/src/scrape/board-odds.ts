@@ -15,9 +15,9 @@ import { actorLabel, auditScrape, clampLimit, type ScrapeActor } from './common'
 
 /**
  * The competitor boards read as price sources: Narobet (mr-z), pissbett1 (mr-p,
- * docs/plans/mr-p-board.md) and Hulusport (mr-x, being removed).
+ * docs/plans/mr-p-board.md) and meribets (mr-r, docs/plans/mr-r-board.md).
  */
-export type BoardName = 'narobet' | 'pissbett';
+export type BoardName = 'narobet' | 'pissbett' | 'meribets';
 
 export interface BoardOddsInput {
   /** The board's key for the match, e.g. 'narobet:<mr-z id>' or 'pissbett:<mr-p id>'. */
@@ -340,10 +340,13 @@ export async function boardOddsSummary(
 export const NAROBET_PRICING_SETTING = 'narobet_pricing';
 /** mr-p's prices (docs/plans/mr-p-board.md): no row is off, like the others. */
 export const PISSBETT_PRICING_SETTING = 'pissbett_pricing';
+/** mr-r's prices (docs/plans/mr-r-board.md): no row is off, like the others. */
+export const MERIBETS_PRICING_SETTING = 'meribets_pricing';
 
 const PRICING_SETTING: Readonly<Record<BoardName, string>> = {
   narobet: NAROBET_PRICING_SETTING,
   pissbett: PISSBETT_PRICING_SETTING,
+  meribets: MERIBETS_PRICING_SETTING,
 };
 
 export interface BoardPricing {
@@ -503,7 +506,10 @@ export async function setNarobetEvents(
  * under its own key (no row is off).
  */
 export const PISSBETT_EVENTS_SETTING = 'pissbett_events';
-export type EventsSettingKey = typeof NAROBET_EVENTS_SETTING | typeof PISSBETT_EVENTS_SETTING;
+/** mr-r-only matches (docs/plans/mr-r-board.md): the same switch and horizon, its own key. */
+export const MERIBETS_EVENTS_SETTING = 'meribets_events';
+export type EventsSettingKey =
+  typeof NAROBET_EVENTS_SETTING | typeof PISSBETT_EVENTS_SETTING | typeof MERIBETS_EVENTS_SETTING;
 
 export const getPissbettEvents = (exec: DbExecutor): Promise<NarobetEventsSwitch> =>
   getNarobetEvents(exec, PISSBETT_EVENTS_SETTING);
@@ -512,3 +518,11 @@ export const setPissbettEvents = (
   change: { enabled?: boolean; horizonDays?: number },
   actor: ScrapeActor,
 ): Promise<NarobetEventsSwitch> => setNarobetEvents(tx, change, actor, PISSBETT_EVENTS_SETTING);
+
+export const getMeribetsEvents = (exec: DbExecutor): Promise<NarobetEventsSwitch> =>
+  getNarobetEvents(exec, MERIBETS_EVENTS_SETTING);
+export const setMeribetsEvents = (
+  tx: DbTransaction,
+  change: { enabled?: boolean; horizonDays?: number },
+  actor: ScrapeActor,
+): Promise<NarobetEventsSwitch> => setNarobetEvents(tx, change, actor, MERIBETS_EVENTS_SETTING);

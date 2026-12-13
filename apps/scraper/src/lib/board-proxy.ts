@@ -17,7 +17,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 export const plain = (text: string): string =>
   text
     .replace(/https?:\/\/\S+/gi, '')
-    .replace(/(narobet|pissbett1?)(\.(bet|com|et))?/gi, 'the site')
+    .replace(/((api\.)?meribets|narobet|pissbett1?)(\.(bet|com|et))?/gi, 'the site')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 160);

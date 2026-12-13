@@ -48,24 +48,26 @@ export function minutesSince(since: Date, now: Date): number {
 
 /**
  * How each service is named in the owner's alerts (a feed source is named after the source). The
- * owner's services are named only mr-z and mr-p, never after the board they read (owner, 30 Nov
- * 2026).
+ * owner's services are named only mr-z, mr-p and mr-r, never after the board they read (owner, 30
+ * Nov 2026).
  */
 export const SERVICE_NAMES: Readonly<Record<string, string>> = {
   'payments:chapa': 'Chapa payments',
   'payments:telebirr': 'telebirr payments',
   mrz: 'mr-z',
   mrp: 'mr-p',
+  mrr: 'mr-r',
   'api-football': 'API-Football results',
 };
 
 /**
  * Services read on a schedule: not succeeding for this long is an outage too (the reader stopped,
- * e.g. the scraper is down). mr-z and mr-p are read every few minutes.
+ * e.g. the scraper is down). mr-z, mr-p and mr-r are read every few minutes.
  */
 export const SERVICE_STALE_AFTER_MS: Readonly<Record<string, number>> = {
   mrz: 30 * 60_000,
   mrp: 30 * 60_000,
+  mrr: 30 * 60_000,
 };
 
 /** A service's name for people: its known name, or its id (a feed source is `source:<id>`). */

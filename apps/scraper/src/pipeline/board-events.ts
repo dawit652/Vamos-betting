@@ -4,6 +4,7 @@ import {
   ensureBoardCompetition,
   ensureBoardTeam,
   followedApiFootballLeagueIds,
+  getMeribetsEvents,
   getNarobetEvents,
   getPissbettEvents,
   listBoardEvents,
@@ -25,6 +26,8 @@ import {
   checkMarkets,
   MARKET_CLOSE_LEAD_MS,
   MARKET_ODDS_LINK_WINDOW_MS,
+  MERIBETS_BOARD,
+  meribetsPricesMaxAgeMs,
   MIN_LEAD_MS,
   NAROBET_BOARD,
   NAROBET_EVENTS_MAX_NEW_PER_READ,
@@ -54,6 +57,9 @@ import { factoryMarketsFrom, type PricedMarket } from './event-pricing';
  * - pissbett1's through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md phase 2), while the switch
  *   `pissbett_events` is on, up to its horizon: every league of its snapshot that we do not list,
  *   never a friendly (a league named so); results from API-Football by names and kickoff.
+ *
+ * - meribets' through mr-r (owner, 13 Dec 2026, docs/plans/mr-r-board.md) while the switch
+ *   `meribets_events` is on, up to its horizon: as pissbett1's.
  *
  * Every league the board brings is shown, in competitions and with teams created for it, priced
  * from the board alone (with our margin), betting open while the board's prices are fresh.
@@ -165,7 +171,16 @@ const PISSBETT: BoardSpec = {
   factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
 };
 
-/** A league of friendlies (club or national): never listed from pissbett1 (fail closed). */
+const MERIBETS: BoardSpec = {
+  board: 'meribets',
+  feedProvider: MERIBETS_BOARD,
+  sourceId: MERIBETS_BOARD,
+  maxAgeMs: meribetsPricesMaxAgeMs,
+  maxNewPerPass: NAROBET_EVENTS_MAX_NEW_PER_READ,
+  factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
+};
+
+/** A league of friendlies (club or national): never listed from pissbett1 or meribets (fail closed). */
 export const isFriendlyLeague = (name: string): boolean => /friendl/i.test(name);
 
 /** A board match as the generic pass sees it. */
@@ -459,14 +474,15 @@ export async function syncNarobetEvents(
   });
 }
 
-/** Creates and re-prices the pissbett1 events of one read of mr-p (see the module notes). */
-export async function syncPissbettEvents(
+/** The pass of a board that serves BoardMatch (pissbett1, meribets): one read's entries. */
+async function syncBoardEntries(
   ctx: ScraperContext,
+  spec: BoardSpec,
+  enabled: { enabled: boolean; horizonDays: number },
   entries: readonly BoardEntry[],
   now: Date,
 ): Promise<NarobetEventsSummary> {
-  const switchState = await getPissbettEvents(ctx.db);
-  if (!switchState.enabled) {
+  if (!enabled.enabled) {
     return { created: 0, updated: 0, skipped: 0, unchanged: 0, deferred: 0 };
   }
   // A match listed twice in one read is listed by neither (fail closed).
@@ -495,10 +511,28 @@ export async function syncPissbettEvents(
       isFriendlyLeague(e.match.leagueName) ||
       (seen.get(e.match.id) ?? 0) > 1,
   }));
-  return syncBoard(ctx, PISSBETT, listed, now, {
-    horizonMs: switchState.horizonDays * 24 * 60 * 60_000,
+  return syncBoard(ctx, spec, listed, now, {
+    horizonMs: enabled.horizonDays * 24 * 60 * 60_000,
     oursLeagueKeys: new Set(),
   });
+}
+
+/** Creates and re-prices the pissbett1 events of one read of mr-p (see the module notes). */
+export async function syncPissbettEvents(
+  ctx: ScraperContext,
+  entries: readonly BoardEntry[],
+  now: Date,
+): Promise<NarobetEventsSummary> {
+  return syncBoardEntries(ctx, PISSBETT, await getPissbettEvents(ctx.db), entries, now);
+}
+
+/** Creates and re-prices the meribets events of one read of mr-r (see the module notes). */
+export async function syncMeribetsEvents(
+  ctx: ScraperContext,
+  entries: readonly BoardEntry[],
+  now: Date,
+): Promise<NarobetEventsSummary> {
+  return syncBoardEntries(ctx, MERIBETS, await getMeribetsEvents(ctx.db), entries, now);
 }
 
 /** Suspends a board's upcoming events whose prices are not fresh, or all while it is off. */
@@ -547,4 +581,9 @@ export async function sweepNarobetEvents(ctx: ScraperContext, now: Date): Promis
 /** The same for pissbett1's events (switch `pissbett_events`). */
 export async function sweepPissbettEvents(ctx: ScraperContext, now: Date): Promise<number> {
   return sweepBoard(ctx, PISSBETT, (await getPissbettEvents(ctx.db)).enabled, now);
+}
+
+/** The same for meribets' events (switch `meribets_events`). */
+export async function sweepMeribetsEvents(ctx: ScraperContext, now: Date): Promise<number> {
+  return sweepBoard(ctx, MERIBETS, (await getMeribetsEvents(ctx.db)).enabled, now);
 }

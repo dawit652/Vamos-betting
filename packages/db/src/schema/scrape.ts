@@ -827,7 +827,7 @@ export const scrapeBoardOdds = pgTable(
   (t) => [
     index('scrape_board_odds_event_idx').on(t.eventId, t.pricesAt),
     index('scrape_board_odds_observed_idx').on(t.observedAt),
-    check('scrape_board_odds_board', sql`${t.board} IN ('narobet', 'pissbett')`),
+    check('scrape_board_odds_board', sql`${t.board} IN ('narobet', 'pissbett', 'meribets')`),
     check(
       'scrape_board_odds_teams_differ',
       sql`${t.homeTeamId} IS NULL OR ${t.awayTeamId} IS NULL OR ${t.homeTeamId} <> ${t.awayTeamId}`,
@@ -856,7 +856,7 @@ export const scrapeBoardCompetitions = pgTable(
     uniqueIndex('scrape_board_competitions_competition_uq').on(t.competitionId),
     check(
       'scrape_board_competitions_board',
-      sql`${t.board} IN ('hulusport', 'narobet', 'pissbett')`,
+      sql`${t.board} IN ('hulusport', 'narobet', 'pissbett', 'meribets')`,
     ),
   ],
 );
@@ -879,7 +879,10 @@ export const scrapeBoardTeams = pgTable(
   (t) => [
     primaryKey({ columns: [t.board, t.rawName] }),
     uniqueIndex('scrape_board_teams_team_uq').on(t.teamId),
-    check('scrape_board_teams_board', sql`${t.board} IN ('hulusport', 'narobet', 'pissbett')`),
+    check(
+      'scrape_board_teams_board',
+      sql`${t.board} IN ('hulusport', 'narobet', 'pissbett', 'meribets')`,
+    ),
   ],
 );
 

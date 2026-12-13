@@ -87,6 +87,8 @@ export interface HarnessOptions {
   narobetUrl?: string;
   /** SCRAPER_PISSBETT_URL (mr-p, docs/plans/mr-p-board.md); default unset. */
   pissbettUrl?: string;
+  /** SCRAPER_MERIBETS_URL (mr-r, docs/plans/mr-r-board.md); default unset. */
+  meribetsUrl?: string;
 }
 
 // --- documents -----------------------------------------------------------------
@@ -199,6 +201,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       : { OWNER_ALERT_PHONES: options.ownerAlertPhones }),
     ...(options.narobetUrl === undefined ? {} : { SCRAPER_NAROBET_URL: options.narobetUrl }),
     ...(options.pissbettUrl === undefined ? {} : { SCRAPER_PISSBETT_URL: options.pissbettUrl }),
+    ...(options.meribetsUrl === undefined ? {} : { SCRAPER_MERIBETS_URL: options.meribetsUrl }),
   });
 
   let clock = new Date(T0);

@@ -26,7 +26,12 @@ import { clampLimit } from './common';
  * the past ones of Hulusport (mr-x, removed on 11 Dec 2026; its finished matches stay). Their
  * matches take the board caps (`board_risk_limits`) when a bet is placed.
  */
-export const BOARD_FEED_PROVIDERS: readonly string[] = ['hulusport', 'narobet', 'pissbett'];
+export const BOARD_FEED_PROVIDERS: readonly string[] = [
+  'hulusport',
+  'narobet',
+  'pissbett',
+  'meribets',
+];
 const SPORT = 'football';
 /** Board competitions sort after Nahubet's own. */
 const BOARD_SORT_ORDER = 1000;
@@ -38,6 +43,7 @@ const BOARD_SORT_ORDER = 1000;
 const COMPETITION_SLUG_PREFIX: Readonly<Record<BoardName, string>> = {
   narobet: 'nb',
   pissbett: 'pb',
+  meribets: 'mb',
 };
 
 /** ASCII slug: accents dropped, anything else not a letter or digit becomes one dash. */

@@ -666,6 +666,13 @@
       "when": 1796979699712,
       "tag": "0094_mr_p_events_without_mr_x",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797135340846,
+      "tag": "0095_mr_r_board",
+      "breakpoints": true
     }
   ]
 }

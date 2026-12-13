@@ -4,6 +4,7 @@ import { aliasCheckTask } from './alias-check';
 import { subscriptionCheckTask } from './apifootball-subscription';
 import { marketFamilyTask } from './market-families';
 import { boardResultsTask, stuckBoardEventsTask } from './board-results';
+import { meribetsTask } from './meribets';
 import { narobetTask } from './narobet';
 import { pissbettTask } from './pissbett';
 import { promoteTask } from './promote';
@@ -15,7 +16,8 @@ import { weeklyReportTask } from './weekly-report';
 
 /**
  * The scraper's tasks, in start order (they stop in reverse). The Narobet board (mr-z1) only when
- * SCRAPER_NAROBET_URL is set; the pissbett1 board (mr-p) only when SCRAPER_PISSBETT_URL is set (each
+ * SCRAPER_NAROBET_URL is set; the pissbett1 board (mr-p) only when SCRAPER_PISSBETT_URL is set; the
+ * meribets board (mr-r) only when SCRAPER_MERIBETS_URL is set (each
  * reads nothing while its switches are off; mr-x, Hulusport, was removed on 11 Dec 2026). With a
  * board: the board matches' API-Football results (with a key as well) and the cancelling of stuck
  * board matches nobody bet on (O-F1). With the API-Football key: team logos
@@ -24,7 +26,8 @@ import { weeklyReportTask } from './weekly-report';
 export function createTasks(ctx: ScraperContext): ScraperTask[] {
   const narobet = narobetTask(ctx);
   const pissbett = pissbettTask(ctx);
-  const boards = narobet !== null || pissbett !== null;
+  const meribets = meribetsTask(ctx);
+  const boards = narobet !== null || pissbett !== null || meribets !== null;
   const results = boards ? boardResultsTask(ctx) : null;
   const stuck = boards ? stuckBoardEventsTask(ctx) : null;
   const logos = teamLogosTask(ctx);
@@ -39,6 +42,7 @@ export function createTasks(ctx: ScraperContext): ScraperTask[] {
     aliasCheckTask(ctx),
     ...(narobet === null ? [] : [narobet]),
     ...(pissbett === null ? [] : [pissbett]),
+    ...(meribets === null ? [] : [meribets]),
     ...(results === null ? [] : [results]),
     ...(stuck === null ? [] : [stuck]),
     ...(logos === null ? [] : [logos]),
@@ -63,6 +67,7 @@ export {
 } from './weekly-report';
 export { readNarobetBoard } from './narobet';
 export { newPissbettReaderState, readPissbettBoard } from './pissbett';
+export { newMeribetsReaderState, readMeribetsBoard } from './meribets';
 export {
   cancelStuckBoardEvents,
   runBoardResults,

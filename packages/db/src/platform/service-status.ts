@@ -2,7 +2,12 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../ledger/types';
 import { serviceStatus } from '../schema/platform';
 import { scrapeRuns, scrapeSources } from '../schema/scrape';
-import { getBoardPricing, getNarobetEvents, getPissbettEvents } from '../scrape/board-odds';
+import {
+  getBoardPricing,
+  getNarobetEvents,
+  getMeribetsEvents,
+  getPissbettEvents,
+} from '../scrape/board-odds';
 
 /**
  * The health of the services Nahubet depends on (table service_status, docs/plans/
@@ -92,6 +97,7 @@ export async function listServiceStatus(exec: DbExecutor): Promise<ServiceStatus
  *
  * - `mrz` while both `narobet_pricing` and `narobet_events` are off (nor mr-z's board);
  * - `mrp` while both `pissbett_pricing` and `pissbett_events` are off (nor mr-p's board);
+ * - `mrr` while both `meribets_pricing` and `meribets_events` are off (nor mr-r's board);
  * - `source:<id>` while that feed source is switched off;
  * - `payments:<name>` while the provider is not in PAYMENT_PROVIDERS (`paymentProviders`).
  */
@@ -114,6 +120,13 @@ export async function servicesSwitchedOff(
     !(await getPissbettEvents(exec)).enabled
   ) {
     off.add('mrp');
+  }
+  if (
+    services.includes('mrr') &&
+    !(await getBoardPricing(exec, 'meribets')).enabled &&
+    !(await getMeribetsEvents(exec)).enabled
+  ) {
+    off.add('mrr');
   }
   const sourceIds = services
     .filter((service) => service.startsWith('source:'))

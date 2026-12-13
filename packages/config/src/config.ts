@@ -407,6 +407,22 @@ const envSchema = z.object({
   SCRAPER_PISSBETT_TOKEN: secret,
   /** Seconds between two reads of mr-p (60 to 3600, default 120: its snapshot renews every 10 min). */
   SCRAPER_PISSBETT_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(3600).default(120),
+  /**
+   * The owner's mr-r proxy, which keeps meribets' best leagues with their prices (docs/plans/
+   * mr-r-board.md), e.g. `http://host.docker.internal:8084` on the server. Unset (the default): not
+   * read. Whether its prices are used is the back office switch `meribets_pricing`.
+   */
+  SCRAPER_MERIBETS_URL: secret.refine(
+    (value) => value === undefined || /^https?:\/\/[^/\s?#]+\/?$/.test(value),
+    {
+      message:
+        'SCRAPER_MERIBETS_URL must be an http(s) origin such as http://host.docker.internal:8084',
+    },
+  ),
+  /** mr-r's PROXY_TOKEN, sent as X-Proxy-Token; unset: none sent. */
+  SCRAPER_MERIBETS_TOKEN: secret,
+  /** Seconds between two reads of mr-r (60 to 3600, default 120: it renews near prices every 2 min). */
+  SCRAPER_MERIBETS_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(3600).default(120),
 
   PAYMENT_PROVIDERS: csv.default(['mock']),
   /**
@@ -653,6 +669,8 @@ export interface ScraperConfig {
   };
   /** pissbett1's board through the mr-p proxy (SCRAPER_PISSBETT_*); `url` null: not read. */
   pissbett: { url: string | null; token: string | null; intervalMs: number };
+  /** meribets' board through the mr-r proxy (SCRAPER_MERIBETS_*); `url` null: not read. */
+  meribets: { url: string | null; token: string | null; intervalMs: number };
 }
 
 /** The User-Agent header sent to sources: `NahubetBot/1.0 (+ops@example.com)` when a contact is set. */
@@ -1043,6 +1061,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
           e.SCRAPER_PISSBETT_URL === undefined ? null : e.SCRAPER_PISSBETT_URL.replace(/\/$/, ''),
         token: e.SCRAPER_PISSBETT_TOKEN ?? null,
         intervalMs: e.SCRAPER_PISSBETT_INTERVAL_SECONDS * 1000,
+      },
+      meribets: {
+        url:
+          e.SCRAPER_MERIBETS_URL === undefined ? null : e.SCRAPER_MERIBETS_URL.replace(/\/$/, ''),
+        token: e.SCRAPER_MERIBETS_TOKEN ?? null,
+        intervalMs: e.SCRAPER_MERIBETS_INTERVAL_SECONDS * 1000,
       },
     },
     providers: { payments: e.PAYMENT_PROVIDERS, kyc: e.KYC_PROVIDER, sms: e.SMS_PROVIDER },

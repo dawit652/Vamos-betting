@@ -44,6 +44,7 @@ import {
   isHalfTimeMarket,
   MARKET_ODDS_MAX_AGE_MS,
   marketBacksOpening,
+  meribetsPricesMaxAgeMs,
   narobetPricesMaxAgeMs,
   pissbettPricesMaxAgeMs,
   ratingsKey,
@@ -209,7 +210,9 @@ export async function priceEvent(exec: DbExecutor, input: EventPriceInput): Prom
  * - Narobet through mr-z (owner, 21 Nov 2026, docs/plans/narobet-feed.md; switch `narobet_pricing`),
  *   fresh within narobetPricesMaxAgeMs of the event's kickoff;
  * - pissbett1 through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md; switch
- *   `pissbett_pricing`), fresh within pissbettPricesMaxAgeMs of the event's kickoff.
+ *   `pissbett_pricing`), fresh within pissbettPricesMaxAgeMs of the event's kickoff;
+ * - meribets through mr-r (owner, 13 Dec 2026, docs/plans/mr-r-board.md; switch
+ *   `meribets_pricing`), fresh within meribetsPricesMaxAgeMs of the event's kickoff.
  *
  * Of the boards that quote the event's 1X2, the better one wins (betterBoard): every market of our
  * prices that it also quotes as a complete book takes its prices with its margin replaced by ours
@@ -232,13 +235,15 @@ async function boardRule(
   const eventId = input.eventId;
   if (eventId === null) return price;
   let best: EventPrice | null = null;
-  for (const name of ['narobet', 'pissbett'] as const) {
+  for (const name of ['narobet', 'pissbett', 'meribets'] as const) {
     if (!(await getBoardPricing(exec, name)).enabled) continue;
     const kickoff = async () => (await eventStart(exec, eventId)) ?? input.now;
     const maxAgeMs =
       name === 'narobet'
         ? narobetPricesMaxAgeMs(await kickoff(), input.now)
-        : pissbettPricesMaxAgeMs(await kickoff(), input.now);
+        : name === 'pissbett'
+          ? pissbettPricesMaxAgeMs(await kickoff(), input.now)
+          : meribetsPricesMaxAgeMs(await kickoff(), input.now);
     const board = await latestBoardOdds(exec, { eventId, now: input.now, maxAgeMs, board: name });
     if (board === null) continue;
     const priced = withBoardPrices(price, board, name);
