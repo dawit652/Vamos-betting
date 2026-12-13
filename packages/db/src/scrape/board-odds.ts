@@ -14,10 +14,11 @@ import { actorLabel, auditScrape, clampLimit, type ScrapeActor } from './common'
  */
 
 /**
- * The competitor boards read as price sources: Narobet (mr-z), pissbett1 (mr-p,
- * docs/plans/mr-p-board.md) and meribets (mr-r, docs/plans/mr-r-board.md).
+ * The competitor boards read as price sources: pissbett1 (mr-p, docs/plans/mr-p-board.md) and
+ * meribets (mr-r, docs/plans/mr-r-board.md). Narobet (mr-z) was removed on 13 Dec 2026: its past
+ * events, competitions and teams stay (feed provider and catalogue board 'narobet').
  */
-export type BoardName = 'narobet' | 'pissbett' | 'meribets';
+export type BoardName = 'pissbett' | 'meribets';
 
 export interface BoardOddsInput {
   /** The board's key for the match, e.g. 'narobet:<mr-z id>' or 'pissbett:<mr-p id>'. */
@@ -185,8 +186,11 @@ export async function freshBoardKeys(
 export async function boardOddsTimes(
   exec: DbExecutor,
   sourceKeys: readonly string[],
-): Promise<Map<string, { pricesAt: Date; observedAt: Date; kickoff: Date }>> {
-  const out = new Map<string, { pricesAt: Date; observedAt: Date; kickoff: Date }>();
+): Promise<Map<string, { pricesAt: Date; observedAt: Date; kickoff: Date; markets: number }>> {
+  const out = new Map<
+    string,
+    { pricesAt: Date; observedAt: Date; kickoff: Date; markets: number }
+  >();
   const keys = [...new Set(sourceKeys)];
   for (let i = 0; i < keys.length; i += 1000) {
     const rows = await exec
@@ -195,11 +199,17 @@ export async function boardOddsTimes(
         pricesAt: scrapeBoardOdds.pricesAt,
         observedAt: scrapeBoardOdds.observedAt,
         kickoff: scrapeBoardOdds.kickoff,
+        markets: sql<number>`jsonb_array_length(${scrapeBoardOdds.markets})::int`,
       })
       .from(scrapeBoardOdds)
       .where(inArray(scrapeBoardOdds.sourceKey, keys.slice(i, i + 1000)));
     for (const r of rows) {
-      out.set(r.key, { pricesAt: r.pricesAt, observedAt: r.observedAt, kickoff: r.kickoff });
+      out.set(r.key, {
+        pricesAt: r.pricesAt,
+        observedAt: r.observedAt,
+        kickoff: r.kickoff,
+        markets: Number(r.markets),
+      });
     }
   }
   return out;
@@ -335,16 +345,14 @@ export async function boardOddsSummary(
 }
 
 // ---------------------------------------------------------------------------
-// The back office switches (settings keys `narobet_pricing`, `pissbett_pricing`)
+// The back office switches (settings keys `pissbett_pricing`, `meribets_pricing`)
 
-export const NAROBET_PRICING_SETTING = 'narobet_pricing';
 /** mr-p's prices (docs/plans/mr-p-board.md): no row is off, like the others. */
 export const PISSBETT_PRICING_SETTING = 'pissbett_pricing';
 /** mr-r's prices (docs/plans/mr-r-board.md): no row is off, like the others. */
 export const MERIBETS_PRICING_SETTING = 'meribets_pricing';
 
 const PRICING_SETTING: Readonly<Record<BoardName, string>> = {
-  narobet: NAROBET_PRICING_SETTING,
   pissbett: PISSBETT_PRICING_SETTING,
   meribets: MERIBETS_PRICING_SETTING,
 };
@@ -404,18 +412,18 @@ export async function setBoardPricing(
 }
 
 // ---------------------------------------------------------------------------
-// Narobet-only matches (settings key `narobet_events`, docs/plans/narobet-events.md)
+// Board-only matches (each board's own settings key, below; first built for Narobet, docs/plans/
+// narobet-events.md)
 
-export const NAROBET_EVENTS_SETTING = 'narobet_events';
-/** How far ahead Narobet-only matches are listed by default (owner, 21 Nov 2026: 30 days). */
-export const NAROBET_EVENTS_DEFAULT_HORIZON_DAYS = 30;
-/** mr-z reads Narobet 30 days ahead: a longer horizon would list nothing more. */
-export const NAROBET_EVENTS_MAX_HORIZON_DAYS = 30;
+/** How far ahead board-only matches are listed by default (owner, 21 Nov 2026: 30 days). */
+export const BOARD_EVENTS_DEFAULT_HORIZON_DAYS = 30;
+/** At most 30 days ahead (mr-r's feed reaches 14). */
+export const BOARD_EVENTS_MAX_HORIZON_DAYS = 30;
 
-export interface NarobetEventsSwitch {
+export interface BoardEventsSwitch {
   /** On: Narobet matches Nahubet does not list become events of their own. Off (the default): not. */
   enabled: boolean;
-  /** How many days ahead they are listed (1..NAROBET_EVENTS_MAX_HORIZON_DAYS). */
+  /** How many days ahead they are listed (1..BOARD_EVENTS_MAX_HORIZON_DAYS). */
   horizonDays: number;
   updatedAt: Date | null;
   updatedBy: string | null;
@@ -425,16 +433,16 @@ function horizonOf(value: unknown): number {
   return typeof value === 'number' &&
     Number.isInteger(value) &&
     value >= 1 &&
-    value <= NAROBET_EVENTS_MAX_HORIZON_DAYS
+    value <= BOARD_EVENTS_MAX_HORIZON_DAYS
     ? value
-    : NAROBET_EVENTS_DEFAULT_HORIZON_DAYS;
+    : BOARD_EVENTS_DEFAULT_HORIZON_DAYS;
 }
 
 /** The switch; no row, or anything but `enabled: true`, is off (fail closed). */
-export async function getNarobetEvents(
+export async function getBoardEvents(
   exec: DbExecutor,
-  key: EventsSettingKey = NAROBET_EVENTS_SETTING,
-): Promise<NarobetEventsSwitch> {
+  key: EventsSettingKey,
+): Promise<BoardEventsSwitch> {
   const [row] = await exec
     .select({ value: settings.value, updatedAt: settings.updatedAt, updatedBy: settings.updatedBy })
     .from(settings)
@@ -442,7 +450,7 @@ export async function getNarobetEvents(
   if (row === undefined) {
     return {
       enabled: false,
-      horizonDays: NAROBET_EVENTS_DEFAULT_HORIZON_DAYS,
+      horizonDays: BOARD_EVENTS_DEFAULT_HORIZON_DAYS,
       updatedAt: null,
       updatedBy: null,
     };
@@ -459,27 +467,27 @@ export async function getNarobetEvents(
 /**
  * Turns Narobet-only matches on or off and/or sets how many days ahead they are listed, audited
  * (`scrape.narobet_events.updated`) with before and after; a call that changes nothing writes
- * nothing. A horizon outside 1..NAROBET_EVENTS_MAX_HORIZON_DAYS is refused (RangeError).
+ * nothing. A horizon outside 1..BOARD_EVENTS_MAX_HORIZON_DAYS is refused (RangeError).
  */
-export async function setNarobetEvents(
+export async function setBoardEvents(
   tx: DbTransaction,
   change: { enabled?: boolean; horizonDays?: number },
   actor: ScrapeActor,
-  key: EventsSettingKey = NAROBET_EVENTS_SETTING,
-): Promise<NarobetEventsSwitch> {
+  key: EventsSettingKey,
+): Promise<BoardEventsSwitch> {
   if (change.horizonDays !== undefined && horizonOf(change.horizonDays) !== change.horizonDays) {
-    throw new RangeError(`horizonDays must be an integer 1..${NAROBET_EVENTS_MAX_HORIZON_DAYS}`);
+    throw new RangeError(`horizonDays must be an integer 1..${BOARD_EVENTS_MAX_HORIZON_DAYS}`);
   }
   await tx
     .insert(settings)
     .values({
       key,
-      value: { enabled: false, horizonDays: NAROBET_EVENTS_DEFAULT_HORIZON_DAYS },
+      value: { enabled: false, horizonDays: BOARD_EVENTS_DEFAULT_HORIZON_DAYS },
       updatedBy: actorLabel(actor),
     })
     .onConflictDoNothing();
   await tx.select({ key: settings.key }).from(settings).where(eq(settings.key, key)).for('update');
-  const before = await getNarobetEvents(tx, key);
+  const before = await getBoardEvents(tx, key);
   const after = {
     enabled: change.enabled ?? before.enabled,
     horizonDays: change.horizonDays ?? before.horizonDays,
@@ -498,7 +506,7 @@ export async function setNarobetEvents(
       after,
     },
   });
-  return getNarobetEvents(tx, key);
+  return getBoardEvents(tx, key);
 }
 
 /**
@@ -508,21 +516,20 @@ export async function setNarobetEvents(
 export const PISSBETT_EVENTS_SETTING = 'pissbett_events';
 /** mr-r-only matches (docs/plans/mr-r-board.md): the same switch and horizon, its own key. */
 export const MERIBETS_EVENTS_SETTING = 'meribets_events';
-export type EventsSettingKey =
-  typeof NAROBET_EVENTS_SETTING | typeof PISSBETT_EVENTS_SETTING | typeof MERIBETS_EVENTS_SETTING;
+export type EventsSettingKey = typeof PISSBETT_EVENTS_SETTING | typeof MERIBETS_EVENTS_SETTING;
 
-export const getPissbettEvents = (exec: DbExecutor): Promise<NarobetEventsSwitch> =>
-  getNarobetEvents(exec, PISSBETT_EVENTS_SETTING);
+export const getPissbettEvents = (exec: DbExecutor): Promise<BoardEventsSwitch> =>
+  getBoardEvents(exec, PISSBETT_EVENTS_SETTING);
 export const setPissbettEvents = (
   tx: DbTransaction,
   change: { enabled?: boolean; horizonDays?: number },
   actor: ScrapeActor,
-): Promise<NarobetEventsSwitch> => setNarobetEvents(tx, change, actor, PISSBETT_EVENTS_SETTING);
+): Promise<BoardEventsSwitch> => setBoardEvents(tx, change, actor, PISSBETT_EVENTS_SETTING);
 
-export const getMeribetsEvents = (exec: DbExecutor): Promise<NarobetEventsSwitch> =>
-  getNarobetEvents(exec, MERIBETS_EVENTS_SETTING);
+export const getMeribetsEvents = (exec: DbExecutor): Promise<BoardEventsSwitch> =>
+  getBoardEvents(exec, MERIBETS_EVENTS_SETTING);
 export const setMeribetsEvents = (
   tx: DbTransaction,
   change: { enabled?: boolean; horizonDays?: number },
   actor: ScrapeActor,
-): Promise<NarobetEventsSwitch> => setNarobetEvents(tx, change, actor, MERIBETS_EVENTS_SETTING);
+): Promise<BoardEventsSwitch> => setBoardEvents(tx, change, actor, MERIBETS_EVENTS_SETTING);

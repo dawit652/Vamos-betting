@@ -56,7 +56,7 @@ const SAMPLES: readonly OwnerAlertInput[] = [
   { alarm: 'market_family_moved', family: 'htft_ou', move: 'return', week: '2026-W48' },
   { alarm: 'market_family_moved', family: 'htft_ou', move: 'off', week: '2026-W52' },
   { alarm: 'service_down', service: 'Chapa', minutesDown: 3, detail: null },
-  { alarm: 'service_down', service: 'mr-z', minutesDown: 47, detail: 'HTTP 502' },
+  { alarm: 'service_down', service: 'mr-r', minutesDown: 47, detail: 'HTTP 502' },
   { alarm: 'service_recovered', service: 'Chapa', minutesDown: 12, downSinceMs: 1_795_000_000_000 },
   { alarm: 'manual_deposit_credited', intentId: 'i-1', amountEtb: '6,000.00', provider: 'chapa' },
   { alarm: 'apifootball_renewal_due', endDate: '2026-12-06', daysLeft: 5, ended: false },

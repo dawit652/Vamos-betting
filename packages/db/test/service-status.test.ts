@@ -54,10 +54,10 @@ describe('service status', () => {
 
   it('records the outage the owner was told about, and clears it', async () => {
     const db = s.handle.db;
-    await setServiceAlerted(db, 'mrz', at(5), at(6));
-    expect((await row('mrz'))?.alertedDownSince).toEqual(at(5));
-    await setServiceAlerted(db, 'mrz', null, at(20));
-    expect((await row('mrz'))?.alertedDownSince).toBeNull();
+    await setServiceAlerted(db, 'mrr', at(5), at(6));
+    expect((await row('mrr'))?.alertedDownSince).toEqual(at(5));
+    await setServiceAlerted(db, 'mrr', null, at(20));
+    expect((await row('mrr'))?.alertedDownSince).toBeNull();
   });
 
   it('judges a feed source by its runs: two failed in a row and no success since', async () => {

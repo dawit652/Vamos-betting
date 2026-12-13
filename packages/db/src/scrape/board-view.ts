@@ -5,7 +5,7 @@ import type { BoardName } from './board-odds';
 import { clampLimit } from './common';
 
 /**
- * What the scraper last read from a competitor board (mr-z1's Narobet, mr-p's pissbett1), for the
+ * What the scraper last read from a competitor board (mr-p's pissbett1, mr-r's meribets), for the
  * agent key (owner, 11 Dec 2026: "the agent key should have the capability of reading mr-z1 and mr-p
  * live"). Read from the database only: the API never calls a board proxy itself (CLAUDE.md, the
  * architecture rule for scraped feeds), so this is as fresh as the scraper's last read, and each row

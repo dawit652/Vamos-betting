@@ -366,32 +366,6 @@ const envSchema = z.object({
    */
   API_INTERNAL_URL: z.url().optional(),
   /**
-   * The owner's mr-z1 proxy, which passes Narobet's JSON through (docs/plans/narobet-feed.md), e.g.
-   * `http://host.docker.internal:8081` on the server. Unset (the default): not read. Whether its
-   * prices are used is the back office switch `narobet_pricing`, not this setting.
-   */
-  SCRAPER_NAROBET_URL: secret.refine(
-    (value) => value === undefined || /^https?:\/\/[^/\s?#]+\/?$/.test(value),
-    {
-      message:
-        'SCRAPER_NAROBET_URL must be an http(s) origin such as http://host.docker.internal:8081',
-    },
-  ),
-  /** mr-z1's PROXY_TOKEN, sent as X-Proxy-Token; unset: none sent (mr-z1 on 127.0.0.1). */
-  SCRAPER_NAROBET_TOKEN: secret,
-  /** Seconds between two reads of mr-z1 (60 to 3600, default 300). */
-  SCRAPER_NAROBET_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(3600).default(300),
-  /**
-   * Days of Narobet's list read, today included (1 to 30, default 7). Today and tomorrow are read
-   * every time, later days at most every 30 minutes.
-   */
-  SCRAPER_NAROBET_DAYS_AHEAD: z.coerce.number().int().min(1).max(30).default(7),
-  /**
-   * Match details (all markets, API-Football's fixture id) read per read of mr-z1 at most (1 to 200,
-   * default 40). mr-z1 spaces its calls to Narobet (0.8 s apart by default).
-   */
-  SCRAPER_NAROBET_DETAILS_PER_READ: z.coerce.number().int().min(1).max(200).default(40),
-  /**
    * The owner's mr-p proxy, which records pissbett1's board (docs/plans/mr-p-board.md), e.g.
    * `http://host.docker.internal:8083` on the server. Unset (the default): not read. Whether its
    * prices are used is the back office switch `pissbett_pricing`, not this setting.
@@ -659,14 +633,6 @@ export interface ScraperConfig {
   priceExpiryMinutes: number;
   /** SCRAPER_FACTORY_MARKETS=on: market-priced events also get the factory's markets (default off). */
   factoryMarkets: boolean;
-  /** Narobet's board through the mr-z1 proxy (SCRAPER_NAROBET_*); `url` null: not read. */
-  narobet: {
-    url: string | null;
-    token: string | null;
-    intervalMs: number;
-    daysAhead: number;
-    detailsPerRead: number;
-  };
   /** pissbett1's board through the mr-p proxy (SCRAPER_PISSBETT_*); `url` null: not read. */
   pissbett: { url: string | null; token: string | null; intervalMs: number };
   /** meribets' board through the mr-r proxy (SCRAPER_MERIBETS_*); `url` null: not read. */
@@ -1049,13 +1015,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       capAtBestPrice: e.SCRAPER_CAP_AT_BEST_PRICE === 'on',
       priceExpiryMinutes: e.SCRAPER_PRICE_EXPIRY_MINUTES,
       factoryMarkets: e.SCRAPER_FACTORY_MARKETS === 'on',
-      narobet: {
-        url: e.SCRAPER_NAROBET_URL === undefined ? null : e.SCRAPER_NAROBET_URL.replace(/\/$/, ''),
-        token: e.SCRAPER_NAROBET_TOKEN ?? null,
-        intervalMs: e.SCRAPER_NAROBET_INTERVAL_SECONDS * 1000,
-        daysAhead: e.SCRAPER_NAROBET_DAYS_AHEAD,
-        detailsPerRead: e.SCRAPER_NAROBET_DETAILS_PER_READ,
-      },
       pissbett: {
         url:
           e.SCRAPER_PISSBETT_URL === undefined ? null : e.SCRAPER_PISSBETT_URL.replace(/\/$/, ''),

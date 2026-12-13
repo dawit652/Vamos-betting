@@ -6,7 +6,7 @@ import type {
   FeedCompetitionsResponse,
   FeedHealthResponse,
   FeedReviewKind,
-  NarobetPricingResponse,
+  MeribetsPricingResponse,
   PissbettPricingResponse,
   ApiFootballPricingResponse,
   SetSourceEnabledResponse,
@@ -297,7 +297,7 @@ function ApiFootballPanel() {
 /**
  * pissbett1 prices through mr-p (docs/plans/mr-p-board.md): the on/off switch and what its board
  * delivers. On, a match we already price takes pissbett1's fresh prices (with our margin) for the
- * markets it already has, unless mr-z covers more of them; off, or when the prices go stale, our own
+ * markets it already has, unless mr-r covers more of them; off, or when the prices go stale, our own
  * prices come back.
  */
 function PissbettPanel() {
@@ -411,19 +411,18 @@ function PissbettPanel() {
 }
 
 /**
- * Narobet prices through mr-z (docs/plans/narobet-feed.md): the on/off switch and what mr-z's board
- * delivers. On, a match we already price takes Narobet's fresh prices (with our margin) for the
- * markets it already has, unless mr-p covers more of them; off, or when the prices go stale, our
- * own prices come back. Narobet-only matches (docs/plans/narobet-events.md) have a switch of
- * their own and a horizon in days.
+ * meribets prices through mr-r (docs/plans/mr-r-board.md): the on/off switch and what its board
+ * delivers. On, a match we already price takes meribets's fresh prices (with our margin) for the
+ * markets it already has, unless mr-p covers more of them; off, or when the prices go stale, our own
+ * prices come back.
  */
-function NarobetPanel() {
+function MeribetsPanel() {
   const { can } = useSession();
-  const view = useFetch<NarobetPricingResponse>('/admin/feed/narobet');
+  const view = useFetch<MeribetsPricingResponse>('/admin/feed/meribets');
   const data = view.data;
   const toggle = async () => {
     if (data === null) return;
-    await api<NarobetPricingResponse>('/admin/feed/narobet', {
+    await api<MeribetsPricingResponse>('/admin/feed/meribets', {
       method: 'PUT',
       body: { enabled: !data.enabled },
     });
@@ -431,30 +430,30 @@ function NarobetPanel() {
   };
   // Turning on needs settings access; turning off (back to our prices) trading access is enough.
   const allowed = data !== null && (data.enabled ? can('trading.status') : can('settings.edit'));
-  const [horizon, setHorizon] = useState('');
-  const setEvents = async (body: { enabled?: boolean; horizonDays?: number }) => {
-    await api<NarobetPricingResponse>('/admin/feed/narobet/events', { method: 'PUT', body });
-    setHorizon('');
+  const toggleEvents = async () => {
+    if (data === null) return;
+    await api<MeribetsPricingResponse>('/admin/feed/meribets/events', {
+      method: 'PUT',
+      body: { enabled: !data.events.enabled },
+    });
     view.reload();
   };
   const eventsAllowed =
     data !== null && (data.events.enabled ? can('trading.status') : can('settings.edit'));
-  const horizonDays = Number.parseInt(horizon, 10);
-  const horizonValid = Number.isInteger(horizonDays) && horizonDays >= 1 && horizonDays <= 30;
   return (
     <>
-      <h2>mr-z prices</h2>
+      <h2>mr-r prices</h2>
       <Loading loading={view.loading && data === null} error={view.error} />
       {data !== null && (
-        <section className="panel" aria-label="mr-z prices" style={{ marginBottom: 12 }}>
+        <section className="panel" aria-label="mr-r prices" style={{ marginBottom: 12 }}>
           <p>
             <Badge
-              value={data.enabled ? 'On: mr-z prices' : 'Off: our own prices'}
+              value={data.enabled ? 'On: mr-r prices' : 'Off: our own prices'}
               tone={data.enabled ? 'warn' : 'good'}
             />{' '}
             {allowed ? (
               <ActionButton
-                label={data.enabled ? 'Switch to our prices' : 'Use mr-z prices'}
+                label={data.enabled ? 'Switch to our prices' : 'Use mr-r prices'}
                 onAction={toggle}
               />
             ) : (
@@ -466,7 +465,7 @@ function NarobetPanel() {
               ? 'Never switched.'
               : `Last switched ${formatDateTime(data.updatedAt)} by ${data.updatedBy ?? ''}.`}{' '}
             Only matches we already list, and only the markets we price; when another board also
-            quotes a match, the one covering more markets wins. mr-z prices are used up to{' '}
+            quotes a match, the one covering more markets wins. mr-r prices are used up to{' '}
             {data.freshness
               .map((step) =>
                 step.withinMinutes === null
@@ -477,127 +476,48 @@ function NarobetPanel() {
             .
           </p>
           <p>
-            Board last read: {ageText(data.board.lastReadAt)}. Newest mr-z price:{' '}
+            Board last read: {ageText(data.board.lastReadAt)}. Newest mr-r price:{' '}
             {ageText(data.board.newestPricesAt)}. Upcoming matches: {data.board.upcoming}, linked to
             our matches: {data.board.linked}, with fresh prices: {data.board.fresh}.
           </p>
-          <h3>mr-z-only matches</h3>
+          <h3>mr-r-only matches</h3>
           <p>
             <Badge
-              value={
-                data.events.enabled
-                  ? `On: listed up to ${data.events.horizonDays} days ahead`
-                  : 'Off: not listed'
-              }
+              value={data.events.enabled ? 'On: listed' : 'Off: not listed'}
               tone={data.events.enabled ? 'warn' : 'good'}
             />{' '}
             {eventsAllowed ? (
               <ActionButton
                 label={data.events.enabled ? 'Stop listing them' : 'List them'}
-                onAction={() => setEvents({ enabled: !data.events.enabled })}
+                onAction={toggleEvents}
               />
             ) : (
               <span className="muted small">no access</span>
             )}
           </p>
           <p className="muted small">
-            mr-z matches in leagues we do not list, priced from mr-z with our margin, never with our
-            league or team and never club friendlies. Each pays out at most the cap under Settings,
-            &ldquo;Caps for mr-z-only and mr-p-only matches&rdquo;. Results come from API-Football.{' '}
+            mr-r matches in leagues we do not list, priced from mr-r with our margin, never with our
+            league or team and never friendlies. Each pays out at most the board cap under Settings.
+            Results come from API-Football (matched by team names and kickoff).{' '}
             {data.events.updatedAt === null
               ? 'Never switched.'
               : `Last changed ${formatDateTime(data.events.updatedAt)} by ${data.events.updatedBy ?? ''}.`}
           </p>
-          {can('settings.edit') && (
-            <p>
-              <label>
-                Days ahead (1-30){' '}
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={horizon}
-                  placeholder={String(data.events.horizonDays)}
-                  onChange={(e) => setHorizon(e.target.value)}
-                  style={{ width: 70 }}
-                />
-              </label>{' '}
-              {horizonValid && (
-                <ActionButton label="Save" onAction={() => setEvents({ horizonDays })} />
-              )}
-            </p>
-          )}
           <p>
-            Upcoming mr-z-only matches: {data.events.upcoming}, with betting open:{' '}
-            {data.events.bettingOpen}.
+            Upcoming mr-r-only matches: {data.events.upcoming}, with betting open:{' '}
+            {data.events.bettingOpen}, waiting for a result: {data.events.awaitingResultTotal}.
           </p>
-          {data.events.awaitingResultTotal > 0 && (
-            <details open>
-              <summary>
-                <Badge
-                  value={`${data.events.awaitingResultTotal} waiting for a result`}
-                  tone="warn"
-                />
-              </summary>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Kickoff</th>
-                      <th>Game</th>
-                      <th>League</th>
-                      <th>Match</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.events.awaitingResult.map((e) => (
-                      <tr key={e.eventId}>
-                        <td>{formatDateTime(e.kickoff)}</td>
-                        <td>
-                          <Link href={`/trading/${e.eventId}`}>{e.gameId}</Link>
-                        </td>
-                        <td>{e.competition}</td>
-                        <td>
-                          {e.home} v {e.away}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
           {data.board.unlinked.length > 0 && (
             <details>
-              <summary>Not linked ({data.board.unlinked.length} shown)</summary>
-              <p className="muted small">
-                Add an alias under Aliases for a team name we do not know. A match we do not list is
-                priced from mr-z only as a mr-z-only match (above).
-              </p>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Kickoff</th>
-                      <th>mr-z league</th>
-                      <th>Match</th>
-                      <th>Names known</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.board.unlinked.map((m) => (
-                      <tr key={`${m.kickoff}|${m.home}|${m.away}`}>
-                        <td>{formatDateTime(m.kickoff)}</td>
-                        <td>{m.competition}</td>
-                        <td>
-                          {m.home} v {m.away}
-                        </td>
-                        <td>{m.teamsResolved ? 'yes (we do not list it)' : 'no'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <summary>{data.board.unlinked.length} mr-r matches not linked to ours</summary>
+              <ul className="small">
+                {data.board.unlinked.map((u) => (
+                  <li key={`${u.home}|${u.away}|${u.kickoff}`}>
+                    {u.competition}: {u.home} - {u.away}, {formatDateTime(u.kickoff)}
+                    {u.teamsResolved ? '' : ' (a team name is unknown: add an alias)'}
+                  </li>
+                ))}
+              </ul>
             </details>
           )}
         </section>
@@ -624,8 +544,8 @@ export default function FeedOverviewPage() {
         <Link href="/feed/aliases">Aliases</Link>
         <Link href="/feed/families">Market families</Link>
       </PageHeader>
-      <NarobetPanel />
       <PissbettPanel />
+      <MeribetsPanel />
       <ApiFootballPanel />
       <Loading loading={health.loading && data === null} error={health.error} />
       {data !== null && (

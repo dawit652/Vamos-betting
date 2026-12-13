@@ -3,21 +3,21 @@ import {
   boardOddsTimes,
   ensureBoardCompetition,
   ensureBoardTeam,
-  followedApiFootballLeagueIds,
   getMeribetsEvents,
-  getNarobetEvents,
   getPissbettEvents,
   listBoardEvents,
   listBoardEventsBetween,
   loadBoardCatalog,
   loadFactoryPricingPlan,
   marketsWithSelections,
+  moveBoardEvent,
   raiseCloseLead,
   setMarketStatus,
   suspendEvent,
   upsertFixture,
   type BoardCatalog,
   type BoardEventNear,
+  type BoardEventsSwitch,
   type BoardName,
   type LiveMessage,
 } from '@vamos/db';
@@ -29,30 +29,22 @@ import {
   MERIBETS_BOARD,
   meribetsPricesMaxAgeMs,
   MIN_LEAD_MS,
-  NAROBET_BOARD,
   NAROBET_EVENTS_MAX_NEW_PER_READ,
-  NAROBET_EXCLUDED_LEAGUE_IDS,
   NAROBET_FACTORY_WITHIN_MS,
-  narobetPricesMaxAgeMs,
   PISSBETT_BOARD,
   pissbettPricesMaxAgeMs,
   sameMatchLikely,
   type BoardMatch,
-  type NarobetMatch,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { publishAfterCommit } from '../lib/publish';
 import { factoryMarketsFrom, type PricedMarket } from './event-pricing';
 
 /**
- * Competitor board matches Nahubet does not list itself become events of their own:
- *
- * - Narobet's through mr-z (owner's decisions of 21 Nov 2026, docs/plans/narobet-events.md), while
- *   the switch `narobet_events` is on, up to its horizon (30 days by default). Only matches that
- *   carry API-Football's fixture and league ids (the results are looked up by them), never a club
- *   friendly (league 667), at most NAROBET_EVENTS_MAX_NEW_PER_READ new ones per read, re-priced
- *   only when mr-z re-read the match (or its markets are all suspended), and the factory's markets
- *   only within NAROBET_FACTORY_WITHIN_MS of the kickoff.
+ * Competitor board matches Nahubet does not list itself become events of their own (Narobet's
+ * through mr-z from 21 Nov 2026, docs/plans/narobet-events.md, until mr-z was removed on 13 Dec 2026;
+ * at most NAROBET_EVENTS_MAX_NEW_PER_READ new ones per read, and the factory's markets only within
+ * NAROBET_FACTORY_WITHIN_MS of the kickoff):
  *
  * - pissbett1's through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md phase 2), while the switch
  *   `pissbett_events` is on, up to its horizon: every league of its snapshot that we do not list,
@@ -65,8 +57,7 @@ import { factoryMarketsFrom, type PricedMarket } from './event-pricing';
  * from the board alone (with our margin), betting open while the board's prices are fresh.
  *
  * Never in a league Nahubet lists itself: a league is ours when one of its board matches links to
- * our event, or its name resolves to one of our competitions (for Narobet also: its API-Football id
- * is one Nahubet follows itself); a match with a team of our own catalogue is never created either.
+ * our event, or its name resolves to one of our competitions; a match with a team of our own catalogue is never created either.
  * Never a second copy of a match another board already listed: a club both boards list is one team
  * (a board may use any board's team), the same two teams within MARKET_ODDS_LINK_WINDOW_MS are one
  * match, and another board's listing under other names is caught by `sameMatchLikely`. All of this
@@ -111,22 +102,10 @@ export interface BoardEventsSummary {
   skipped: number;
 }
 
-/** A Narobet match of one read (tasks/narobet.ts), as BoardEntry is for pissbett1. */
-export interface NarobetEntry {
-  match: NarobetMatch;
-  competitionId: string | null;
-  homeTeamId: string | null;
-  awayTeamId: string | null;
-  eventId: string | null;
-  /**
-   * False when mr-z has not re-read the match since our last read (same `pricesAt`, same kickoff):
-   * its event is then not re-priced, unless its markets are all suspended.
-   */
-  reprice: boolean;
-}
-
-export interface NarobetEventsSummary extends BoardEventsSummary {
-  /** Events left as they were: mr-z did not re-read the match. */
+export interface BoardPassSummary extends BoardEventsSummary {
+  /** Another board's events this board took over (that board off, down or removed; or this one better). */
+  takenOver: number;
+  /** Events left as they were: the board did not renew the match's prices. */
   unchanged: number;
   /** New matches left for a later read (at most NAROBET_EVENTS_MAX_NEW_PER_READ per read). */
   deferred: number;
@@ -153,15 +132,6 @@ interface BoardSpec {
   factoryWithinMs: number | null;
 }
 
-const NAROBET: BoardSpec = {
-  board: 'narobet',
-  feedProvider: NAROBET_BOARD,
-  sourceId: NAROBET_BOARD,
-  maxAgeMs: narobetPricesMaxAgeMs,
-  maxNewPerPass: NAROBET_EVENTS_MAX_NEW_PER_READ,
-  factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
-};
-
 const PISSBETT: BoardSpec = {
   board: 'pissbett',
   feedProvider: PISSBETT_BOARD,
@@ -179,6 +149,53 @@ const MERIBETS: BoardSpec = {
   maxNewPerPass: NAROBET_EVENTS_MAX_NEW_PER_READ,
   factoryWithinMs: NAROBET_FACTORY_WITHIN_MS,
 };
+
+/** The boards Nahubet reads, by feed provider, with their switch of own matches. */
+const BOARDS: Readonly<
+  Record<
+    string,
+    { spec: BoardSpec; events: (exec: ScraperContext['db']) => Promise<BoardEventsSwitch> }
+  >
+> = {
+  pissbett: { spec: PISSBETT, events: getPissbettEvents },
+  meribets: { spec: MERIBETS, events: getMeribetsEvents },
+};
+
+/**
+ * Why this board should take over another board's event of the same match (owner, 13 Dec 2026: "if
+ * one of them is switched off or down, the other takes over fully"; of two that can, the better one),
+ * or null to leave it: its board was removed (mr-z), its switch of own matches is off, its prices
+ * are not fresh, or this board quotes more markets of the match than it does. A tie stays put.
+ */
+async function takeOverWhy(
+  ctx: ScraperContext,
+  spec: BoardSpec,
+  markets: number,
+  same: BoardEventNear,
+  now: Date,
+  switches: Map<string, boolean>,
+): Promise<string | null> {
+  if (same.feedProvider === spec.feedProvider) return null;
+  const owner = BOARDS[same.feedProvider];
+  if (owner === undefined) return 'its board was removed';
+  let on = switches.get(same.feedProvider);
+  if (on === undefined) {
+    on = (await owner.events(ctx.db)).enabled;
+    switches.set(same.feedProvider, on);
+  }
+  if (!on) return 'its board is switched off';
+  const key = `${owner.spec.sourceId}:${same.feedRef}`;
+  const row = (await boardOddsTimes(ctx.db, [key])).get(key);
+  const maxAge = owner.spec.maxAgeMs(same.startTime, now);
+  if (
+    row === undefined ||
+    now.getTime() - row.pricesAt.getTime() > maxAge ||
+    now.getTime() - row.observedAt.getTime() > maxAge
+  ) {
+    return 'its board has no fresh prices';
+  }
+  return markets > row.markets ? 'this board quotes more markets' : null;
+}
 
 /** A league of friendlies (club or national): never listed from pissbett1 or meribets (fail closed). */
 export const isFriendlyLeague = (name: string): boolean => /friendl/i.test(name);
@@ -203,7 +220,7 @@ interface ListedEntry {
   awayTeamId: string | null;
   eventId: string | null;
   reprice: boolean;
-  /** Not listed whatever else holds (Narobet: no ids, a club friendly, a fixture listed twice). */
+  /** Not listed whatever else holds (a friendly, a match listed twice in one read, past its kickoff). */
   excluded: boolean;
 }
 
@@ -216,14 +233,14 @@ function sideOf(catalog: BoardCatalog, raw: string, resolved: string | null): Si
   return catalog.anyBoardTeamIds.has(resolved) ? { kind: 'board', id: resolved } : { kind: 'ours' };
 }
 
-/** True when another listing of this match is already an event (see the module notes). */
-function duplicateOf(
+/** Another listing of this match that is already an event (see the module notes), or null. */
+function sameMatchOf(
   spec: BoardSpec,
   m: Listed,
   home: Side,
   away: Side,
   near: readonly BoardEventNear[],
-): boolean {
+): BoardEventNear | null {
   for (const e of near) {
     if (e.feedProvider === spec.feedProvider && e.feedRef === m.id) continue;
     const apart = Math.abs(e.startTime.getTime() - m.kickoff.getTime());
@@ -234,7 +251,7 @@ function duplicateOf(
       e.awayTeamId === away.id &&
       apart <= MARKET_ODDS_LINK_WINDOW_MS
     ) {
-      return true;
+      return e;
     }
     if (
       e.feedProvider !== spec.feedProvider &&
@@ -243,10 +260,10 @@ function duplicateOf(
         { home: e.home, away: e.away, kickoff: e.startTime },
       )
     ) {
-      return true;
+      return e;
     }
   }
-  return false;
+  return null;
 }
 
 /** The generic pass: creates and re-prices the board events of one read. */
@@ -256,15 +273,17 @@ async function syncBoard(
   entries: readonly ListedEntry[],
   now: Date,
   options: { horizonMs: number | null; oursLeagueKeys: ReadonlySet<string> },
-): Promise<NarobetEventsSummary> {
-  const summary: NarobetEventsSummary = {
+): Promise<BoardPassSummary> {
+  const summary: BoardPassSummary = {
     created: 0,
     updated: 0,
     skipped: 0,
     unchanged: 0,
     deferred: 0,
+    takenOver: 0,
   };
   const catalog = await loadBoardCatalog(ctx.db, spec.board);
+  const switches = new Map<string, boolean>();
   const factoryPlan = ctx.config.scraper.factoryMarkets
     ? await loadFactoryPricingPlan(ctx.db)
     : null;
@@ -275,7 +294,10 @@ async function syncBoard(
     const key = e.match.leagueKey;
     if (key === null) continue;
     if (e.eventId !== null) ours.add(key);
-    if (e.competitionId !== null && !catalog.competitionIds.has(e.competitionId)) ours.add(key);
+    // A league named like another board's is not ours either (the boards share it).
+    if (e.competitionId !== null && !catalog.anyBoardCompetitionIds.has(e.competitionId)) {
+      ours.add(key);
+    }
   }
 
   // Every board's events around these kickoffs: this board's own (by feed ref) and the others'.
@@ -307,7 +329,7 @@ async function syncBoard(
       summary.skipped += 1;
       continue;
     }
-    const existing = own.get(m.id);
+    let existing = own.get(m.id);
     if (existing !== undefined && !e.reprice && existing.openMarkets > 0) {
       summary.unchanged += 1;
       continue;
@@ -318,20 +340,37 @@ async function syncBoard(
       summary.skipped += 1;
       continue;
     }
-    if (existing === undefined) {
-      if (spec.maxNewPerPass !== null && summary.created >= spec.maxNewPerPass) {
-        summary.deferred += 1;
-        continue;
-      }
-      if (duplicateOf(spec, m, home, away, near)) {
-        summary.skipped += 1;
-        continue;
-      }
-    }
     const boardMarkets = priceBoardMarkets(m.markets);
     if (!boardMarkets.some((x) => x.type === '1x2') || !checkMarkets(boardMarkets).ok) {
       summary.skipped += 1;
       continue;
+    }
+    if (existing === undefined) {
+      const same = sameMatchOf(spec, m, home, away, near);
+      if (same !== null) {
+        // Another board's event of this match: take it over, or leave it (never a second copy).
+        const why = await takeOverWhy(ctx, spec, m.markets.length, same, now, switches);
+        const from = { feedProvider: same.feedProvider, feedRef: same.feedRef };
+        const to = { feedProvider: spec.feedProvider, feedRef: String(m.id) };
+        if (
+          why === null ||
+          !(await ctx.db.transaction((tx) =>
+            moveBoardEvent(tx, { eventId: same.eventId, from, to }),
+          ))
+        ) {
+          summary.skipped += 1;
+          continue;
+        }
+        ctx.logger.info({ eventId: same.eventId, from, to, why }, 'board event taken over');
+        same.feedProvider = to.feedProvider;
+        same.feedRef = to.feedRef;
+        existing = same;
+        own.set(m.id, same);
+        summary.takenOver += 1;
+      } else if (spec.maxNewPerPass !== null && summary.created >= spec.maxNewPerPass) {
+        summary.deferred += 1;
+        continue;
+      }
     }
     const withFactory =
       spec.factoryWithinMs === null || m.kickoff.getTime() - now.getTime() <= spec.factoryWithinMs;
@@ -421,59 +460,6 @@ async function syncBoard(
   return summary;
 }
 
-/** Creates and re-prices the Narobet events of one read of mr-z (see the module notes). */
-export async function syncNarobetEvents(
-  ctx: ScraperContext,
-  entries: readonly NarobetEntry[],
-  now: Date,
-): Promise<NarobetEventsSummary> {
-  const zero: NarobetEventsSummary = {
-    created: 0,
-    updated: 0,
-    skipped: 0,
-    unchanged: 0,
-    deferred: 0,
-  };
-  const switchState = await getNarobetEvents(ctx.db);
-  if (!switchState.enabled) return zero;
-  // A fixture listed twice in one read is listed by neither (fail closed).
-  const seen = new Map<number, number>();
-  for (const e of entries) {
-    if (e.match.apiId !== null) seen.set(e.match.apiId, (seen.get(e.match.apiId) ?? 0) + 1);
-  }
-  const listed = entries.map((e): ListedEntry => {
-    const m = e.match;
-    return {
-      match: {
-        id: m.id,
-        home: m.home,
-        away: m.away,
-        kickoff: m.kickoff,
-        pricesAt: m.pricesAt,
-        leagueKey: m.leagueApiId === null ? null : String(m.leagueApiId),
-        leagueName: m.league,
-        leagueGroup: m.country,
-        markets: m.markets,
-      },
-      competitionId: e.competitionId,
-      homeTeamId: e.homeTeamId,
-      awayTeamId: e.awayTeamId,
-      eventId: e.eventId,
-      reprice: e.reprice,
-      excluded:
-        m.apiId === null ||
-        m.leagueApiId === null ||
-        NAROBET_EXCLUDED_LEAGUE_IDS.has(m.leagueApiId) ||
-        (seen.get(m.apiId) ?? 0) > 1,
-    };
-  });
-  const followed = await followedApiFootballLeagueIds(ctx.db);
-  return syncBoard(ctx, NAROBET, listed, now, {
-    horizonMs: switchState.horizonDays * 24 * 60 * 60_000,
-    oursLeagueKeys: new Set([...followed].map(String)),
-  });
-}
-
 /** The pass of a board that serves BoardMatch (pissbett1, meribets): one read's entries. */
 async function syncBoardEntries(
   ctx: ScraperContext,
@@ -481,9 +467,9 @@ async function syncBoardEntries(
   enabled: { enabled: boolean; horizonDays: number },
   entries: readonly BoardEntry[],
   now: Date,
-): Promise<NarobetEventsSummary> {
+): Promise<BoardPassSummary> {
   if (!enabled.enabled) {
-    return { created: 0, updated: 0, skipped: 0, unchanged: 0, deferred: 0 };
+    return { created: 0, updated: 0, skipped: 0, unchanged: 0, deferred: 0, takenOver: 0 };
   }
   // A match listed twice in one read is listed by neither (fail closed).
   const seen = new Map<string, number>();
@@ -522,7 +508,7 @@ export async function syncPissbettEvents(
   ctx: ScraperContext,
   entries: readonly BoardEntry[],
   now: Date,
-): Promise<NarobetEventsSummary> {
+): Promise<BoardPassSummary> {
   return syncBoardEntries(ctx, PISSBETT, await getPissbettEvents(ctx.db), entries, now);
 }
 
@@ -531,7 +517,7 @@ export async function syncMeribetsEvents(
   ctx: ScraperContext,
   entries: readonly BoardEntry[],
   now: Date,
-): Promise<NarobetEventsSummary> {
+): Promise<BoardPassSummary> {
   return syncBoardEntries(ctx, MERIBETS, await getMeribetsEvents(ctx.db), entries, now);
 }
 
@@ -573,14 +559,31 @@ async function sweepBoard(
   return suspended;
 }
 
-/** The same for Narobet's events (switch `narobet_events`). */
-export async function sweepNarobetEvents(ctx: ScraperContext, now: Date): Promise<number> {
-  return sweepBoard(ctx, NAROBET, (await getNarobetEvents(ctx.db)).enabled, now);
-}
-
 /** The same for pissbett1's events (switch `pissbett_events`). */
 export async function sweepPissbettEvents(ctx: ScraperContext, now: Date): Promise<number> {
   return sweepBoard(ctx, PISSBETT, (await getPissbettEvents(ctx.db)).enabled, now);
+}
+
+/** Boards removed from Nahubet whose matches may still be upcoming (mr-z, 13 Dec 2026). */
+const RETIRED_FEED_PROVIDERS: readonly string[] = ['narobet'];
+
+/**
+ * Suspends every upcoming match of a removed board: no board prices it any more, so it must not stay
+ * open on its last prices (owner, 13 Dec 2026: mr-r in place of mr-z). Bets already on it settle as
+ * before (API-Football's results), and one nobody bet on is cancelled after the results window (O-F1).
+ */
+export async function sweepRetiredBoardEvents(ctx: ScraperContext, now: Date): Promise<number> {
+  let suspended = 0;
+  for (const provider of RETIRED_FEED_PROVIDERS) {
+    for (const event of await listBoardEvents(ctx.db, now, provider)) {
+      const change = await ctx.db.transaction((tx) => suspendEvent(tx, event.eventId));
+      if (!change.changed) continue;
+      suspended += 1;
+      await publishAfterCommit(ctx.redis, change.messages, ctx.channel, ctx.logger);
+    }
+  }
+  if (suspended > 0) ctx.logger.warn({ suspended }, 'events of a removed board suspended');
+  return suspended;
 }
 
 /** The same for meribets' events (switch `meribets_events`). */

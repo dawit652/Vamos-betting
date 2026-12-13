@@ -45,6 +45,7 @@ const BOARD_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
   [/hulusport/gi, 'mr-x'],
   [/narobet/gi, 'mr-z'],
   [/pissbett1?/gi, 'mr-p'],
+  [/meribets/gi, 'mr-r'],
 ];
 
 /**
@@ -72,7 +73,7 @@ function cleanText(text: string): string {
 
 /**
  * The whole answer of a tool with every URL, email address and phone number replaced ("[url]",
- * "[email]", "[phone]") and the boards named mr-z and mr-p (mr-x for the retired Hulusport; owner, 30 Nov 2026), in keys and
+ * "[email]", "[phone]") and the boards named mr-p and mr-r (mr-z, mr-x for the retired Hulusport; owner, 30 Nov 2026), in keys and
  * values alike: a last guard behind each tool's own choice of fields.
  */
 export function sanitize(value: unknown): unknown {

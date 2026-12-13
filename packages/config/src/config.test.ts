@@ -655,8 +655,8 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: false,
       priceExpiryMinutes: 0,
       factoryMarkets: false,
-      narobet: { url: null, token: null, intervalMs: 300_000, daysAhead: 7, detailsPerRead: 40 },
       pissbett: { url: null, token: null, intervalMs: 120_000 },
+      meribets: { url: null, token: null, intervalMs: 120_000 },
     });
     // There is no setting for the number of sources a result needs (MIN_INDEPENDENT_SOURCES).
     expect(Object.keys(loadConfig({}).scraper)).not.toContain('minSources');
@@ -679,14 +679,12 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       SCRAPER_CAP_AT_BEST_PRICE: 'on',
       SCRAPER_PRICE_EXPIRY_MINUTES: '90',
       SCRAPER_FACTORY_MARKETS: 'on',
-      SCRAPER_NAROBET_URL: 'http://host.docker.internal:8081/',
-      SCRAPER_NAROBET_TOKEN: ' t0ken ',
-      SCRAPER_NAROBET_INTERVAL_SECONDS: '600',
-      SCRAPER_NAROBET_DAYS_AHEAD: '3',
-      SCRAPER_NAROBET_DETAILS_PER_READ: '20',
       SCRAPER_PISSBETT_URL: 'http://host.docker.internal:8083/',
       SCRAPER_PISSBETT_TOKEN: ' mrp-t0ken ',
       SCRAPER_PISSBETT_INTERVAL_SECONDS: '300',
+      SCRAPER_MERIBETS_URL: 'http://host.docker.internal:8084/',
+      SCRAPER_MERIBETS_TOKEN: ' mrr-t0ken ',
+      SCRAPER_MERIBETS_INTERVAL_SECONDS: '240',
     });
     expect(config.scraper).toEqual({
       archiveDir: '/data/scraper',
@@ -704,21 +702,20 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       capAtBestPrice: true,
       priceExpiryMinutes: 90,
       factoryMarkets: true,
-      narobet: {
-        url: 'http://host.docker.internal:8081',
-        token: 't0ken',
-        intervalMs: 600_000,
-        daysAhead: 3,
-        detailsPerRead: 20,
-      },
       pissbett: {
         url: 'http://host.docker.internal:8083',
         token: 'mrp-t0ken',
         intervalMs: 300_000,
       },
+      meribets: {
+        url: 'http://host.docker.internal:8084',
+        token: 'mrr-t0ken',
+        intervalMs: 240_000,
+      },
     });
-    // The retired mr-x settings (removed 11 Dec 2026) left in an env file are ignored.
+    // The retired mr-x and mr-z settings (removed 11 and 13 Dec 2026) left in an env file are ignored.
     expect('hulu' in loadConfig({ SCRAPER_HULU_URL: 'off' }).scraper).toBe(false);
+    expect('narobet' in loadConfig({ SCRAPER_NAROBET_DAYS_AHEAD: 'week' }).scraper).toBe(false);
     // A blank contact (as in an env file) is "not set".
     expect(loadConfig({ SCRAPER_CONTACT: '' }).scraper.contact).toBeUndefined();
     // A blank priority list (as in an env file) is "not set": every competition is priority.
@@ -741,10 +738,10 @@ describe('data scraper settings (docs/scraper.md section 7)', () => {
       ['SCRAPER_CAP_AT_BEST_PRICE', ['true', 'ON', '1', '']],
       ['SCRAPER_PRICE_EXPIRY_MINUTES', ['-1', '1441', 'abc', '1.5']],
       ['SCRAPER_FACTORY_MARKETS', ['true', 'ON', '1', '']],
-      ['SCRAPER_NAROBET_DAYS_AHEAD', ['0', '31', '2.5', 'week']],
-      ['SCRAPER_NAROBET_DETAILS_PER_READ', ['0', '201', '2.5', 'all']],
       ['SCRAPER_PISSBETT_URL', ['host.docker.internal:8083', 'http://x/api/ws', 'ftp://x']],
       ['SCRAPER_PISSBETT_INTERVAL_SECONDS', ['59', '3601', '2.5', 'often']],
+      ['SCRAPER_MERIBETS_URL', ['host.docker.internal:8084', 'http://x/api/top', 'ftp://x']],
+      ['SCRAPER_MERIBETS_INTERVAL_SECONDS', ['59', '3601', '2.5', 'often']],
       ['SCRAPER_ARCHIVE_DIR', ['   ']],
       ['SCRAPER_USER_AGENT', ['   ', 'Bot\r\nX-Evil: 1', 'Bøt/1.0']],
       [

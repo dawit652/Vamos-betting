@@ -20,7 +20,7 @@ import {
   hasPermission,
   isRepriceItem,
   MapBatchRequest,
-  NarobetPricingResponse,
+  MeribetsPricingResponse,
   PissbettPricingResponse,
   ApiFootballPricingResponse,
   OpenBatchRequest,
@@ -46,8 +46,8 @@ import {
   type ReviewItemView,
   ReviewListQuery,
   ReviewListResponse,
-  SetNarobetEventsRequest,
-  SetNarobetPricingRequest,
+  SetMeribetsEventsRequest,
+  SetMeribetsPricingRequest,
   SetPissbettEventsRequest,
   SetPissbettPricingRequest,
   SetApiFootballPricingRequest,
@@ -89,7 +89,8 @@ import {
   getBoardPricing,
   getApiFootballPricing,
   apiFootballPriceSummary,
-  getNarobetEvents,
+  type getBoardEvents,
+  getMeribetsEvents,
   getPissbettEvents,
   getReviewItem,
   getSource,
@@ -115,7 +116,7 @@ import {
   ScrapeReviewStateError,
   setBoardPricing,
   setApiFootballPricing,
-  setNarobetEvents,
+  setMeribetsEvents,
   setPissbettEvents,
   setCompetitionPolicy,
   setEventBettingOpen,
@@ -149,8 +150,8 @@ import {
   legalFormStripped,
   MIN_LEAD_MS,
   MIN_RATING_MATCHES,
-  NAROBET_FRESHNESS_STEPS,
-  NAROBET_PRICES_MAX_AGE_FAR_MS,
+  MERIBETS_FRESHNESS_STEPS,
+  MERIBETS_PRICES_MAX_AGE_FAR_MS,
   nameTokens,
   PISSBETT_FRESHNESS_STEPS,
   PISSBETT_PRICES_MAX_AGE_FAR_MS,
@@ -598,11 +599,11 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
   );
 
   // -------------------------------------------------------------------------
-  // Narobet prices (docs/plans/narobet-feed.md): the switch, and what mr-z's board delivers.
+  // Board-only matches: the view every board's panel shares.
 
   /** A board's own matches: its switch and the counts of boardEventsSummary. */
   const eventsView = (
-    eventsSwitch: Awaited<ReturnType<typeof getNarobetEvents>>,
+    eventsSwitch: Awaited<ReturnType<typeof getBoardEvents>>,
     listed: Awaited<ReturnType<typeof boardEventsSummary>>,
   ) => ({
     enabled: eventsSwitch.enabled,
@@ -621,53 +622,6 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
       kickoff: row.kickoff.toISOString(),
     })),
   });
-
-  const narobetView = async (exec: DbExecutor, now: Date) => {
-    const [pricing, board, eventsSwitch, listed] = await Promise.all([
-      getBoardPricing(exec, 'narobet'),
-      boardOddsSummary(exec, {
-        now,
-        maxAgeMs: NAROBET_PRICES_MAX_AGE_FAR_MS,
-        steps: NAROBET_FRESHNESS_STEPS,
-        limit: 50,
-        board: 'narobet',
-      }),
-      getNarobetEvents(exec),
-      boardEventsSummary(exec, {
-        now,
-        resultLagMs: 2 * 3_600_000,
-        limit: 50,
-        feedProvider: 'narobet',
-      }),
-    ]);
-    return wire(NarobetPricingResponse, {
-      enabled: pricing.enabled,
-      updatedAt: pricing.updatedAt?.toISOString() ?? null,
-      updatedBy: pricing.updatedBy,
-      freshness: [
-        ...NAROBET_FRESHNESS_STEPS.map((step) => ({
-          withinMinutes: Math.round(step.aheadMs / 60_000),
-          maxAgeMinutes: Math.round(step.maxAgeMs / 60_000),
-        })),
-        { withinMinutes: null, maxAgeMinutes: Math.round(NAROBET_PRICES_MAX_AGE_FAR_MS / 60_000) },
-      ],
-      board: {
-        upcoming: board.upcoming,
-        linked: board.linked,
-        fresh: board.fresh,
-        lastReadAt: board.lastReadAt?.toISOString() ?? null,
-        newestPricesAt: board.newestPricesAt?.toISOString() ?? null,
-        unlinked: board.unlinked.map((row) => ({
-          competition: row.competitionRaw,
-          home: row.homeRaw,
-          away: row.awayRaw,
-          kickoff: row.kickoff.toISOString(),
-          teamsResolved: row.teamsResolved,
-        })),
-      },
-      events: eventsView(eventsSwitch, listed),
-    });
-  };
 
   // -------------------------------------------------------------------------
   // API-Football's bookmaker prices on trial (docs/plans/feed-gaps-2026-11-23.md, E2).
@@ -837,22 +791,72 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
     },
   );
 
-  app.get('/admin/feed/narobet', { config: { staff: 'trading.view' } }, async () =>
-    narobetView(deps.db, deps.clock()),
+  // -------------------------------------------------------------------------
+  // meribets prices through mr-r (docs/plans/mr-r-board.md): the switch, and what its board delivers.
+
+  const meribetsView = async (exec: DbExecutor, now: Date) => {
+    const [pricing, board, eventsSwitch, listed] = await Promise.all([
+      getBoardPricing(exec, 'meribets'),
+      boardOddsSummary(exec, {
+        now,
+        maxAgeMs: MERIBETS_PRICES_MAX_AGE_FAR_MS,
+        steps: MERIBETS_FRESHNESS_STEPS,
+        limit: 50,
+        board: 'meribets',
+      }),
+      getMeribetsEvents(exec),
+      boardEventsSummary(exec, {
+        now,
+        resultLagMs: 2 * 3_600_000,
+        limit: 50,
+        feedProvider: 'meribets',
+      }),
+    ]);
+    return wire(MeribetsPricingResponse, {
+      enabled: pricing.enabled,
+      updatedAt: pricing.updatedAt?.toISOString() ?? null,
+      updatedBy: pricing.updatedBy,
+      freshness: [
+        ...MERIBETS_FRESHNESS_STEPS.map((step) => ({
+          withinMinutes: Math.round(step.aheadMs / 60_000),
+          maxAgeMinutes: Math.round(step.maxAgeMs / 60_000),
+        })),
+        { withinMinutes: null, maxAgeMinutes: Math.round(MERIBETS_PRICES_MAX_AGE_FAR_MS / 60_000) },
+      ],
+      board: {
+        upcoming: board.upcoming,
+        linked: board.linked,
+        fresh: board.fresh,
+        lastReadAt: board.lastReadAt?.toISOString() ?? null,
+        newestPricesAt: board.newestPricesAt?.toISOString() ?? null,
+        unlinked: board.unlinked.map((row) => ({
+          competition: row.competitionRaw,
+          home: row.homeRaw,
+          away: row.awayRaw,
+          kickoff: row.kickoff.toISOString(),
+          teamsResolved: row.teamsResolved,
+        })),
+      },
+      events: eventsView(eventsSwitch, listed),
+    });
+  };
+
+  app.get('/admin/feed/meribets', { config: { staff: 'trading.view' } }, async () =>
+    meribetsView(deps.db, deps.clock()),
   );
 
-  /** Turns Narobet prices on or off, with the same permissions as the other boards' switches. */
+  /** Turns meribets prices on or off, with the same permissions as the other boards' switches. */
   app.put(
-    '/admin/feed/narobet',
+    '/admin/feed/meribets',
     { config: { staff: 'settings.edit', staffOr: 'trading.status' } },
     async (request) => {
       const staff = requireStaff(request);
-      let input: SetNarobetPricingRequest;
+      let input: SetMeribetsPricingRequest;
       if (hasPermission(staff.role, 'settings.edit')) {
-        input = parseInput(SetNarobetPricingRequest, request.body);
+        input = parseInput(SetMeribetsPricingRequest, request.body);
       } else {
         // Without settings access only a valid request that turns the prices off is allowed.
-        const parsed = SetNarobetPricingRequest.safeParse(request.body);
+        const parsed = SetMeribetsPricingRequest.safeParse(request.body);
         if (!parsed.success || parsed.data.enabled) {
           throw forbidden('forbidden', 'Your role does not allow this.', {
             permission: 'settings.edit',
@@ -862,26 +866,26 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
       }
       const actor = staffActor(request);
       return inTx(deps, async (tx) => {
-        await setBoardPricing(tx, 'narobet', input.enabled, actor);
-        return narobetView(tx, deps.clock());
+        await setBoardPricing(tx, 'meribets', input.enabled, actor);
+        return meribetsView(tx, deps.clock());
       });
     },
   );
 
   /**
-   * Narobet-only matches (docs/plans/narobet-events.md): turning them on or changing the horizon
+   * mr-r-only matches (docs/plans/mr-r-board.md): turning them on or changing the horizon
    * needs settings.edit; turning them off needs only trading.status, like the price switches.
    */
   app.put(
-    '/admin/feed/narobet/events',
+    '/admin/feed/meribets/events',
     { config: { staff: 'settings.edit', staffOr: 'trading.status' } },
     async (request) => {
       const staff = requireStaff(request);
-      let input: SetNarobetEventsRequest;
+      let input: SetMeribetsEventsRequest;
       if (hasPermission(staff.role, 'settings.edit')) {
-        input = parseInput(SetNarobetEventsRequest, request.body);
+        input = parseInput(SetMeribetsEventsRequest, request.body);
       } else {
-        const parsed = SetNarobetEventsRequest.safeParse(request.body);
+        const parsed = SetMeribetsEventsRequest.safeParse(request.body);
         if (
           !parsed.success ||
           parsed.data.enabled !== false ||
@@ -895,7 +899,7 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
       }
       const actor = staffActor(request);
       return inTx(deps, async (tx) => {
-        await setNarobetEvents(
+        await setMeribetsEvents(
           tx,
           {
             ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
@@ -903,7 +907,7 @@ export default async function adminFeedRoutes(app: FastifyInstance): Promise<voi
           },
           actor,
         );
-        return narobetView(tx, deps.clock());
+        return meribetsView(tx, deps.clock());
       });
     },
   );

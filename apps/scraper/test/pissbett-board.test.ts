@@ -281,12 +281,12 @@ describe('pissbett1 odds through mr-p', () => {
       const eventId = await createdEvent();
       const { fetchImpl } = serveMrp(new Date(h.now().getTime() - 2 * MINUTE));
       await readPissbettBoard(h.ctx, fetchImpl);
-      // mr-z quotes only the 1X2 of the same match (fresher): it came first before 11 Dec.
+      // mr-r quotes only the 1X2 of the same match (fresher): mr-p quotes more, and wins.
       await h.ctx.db.transaction((tx) =>
         upsertBoardOdds(tx, [
           {
-            sourceKey: 'narobet:9001',
-            board: 'narobet',
+            sourceKey: 'meribets:9001',
+            board: 'meribets',
             competitionRaw: 'England - Premier League',
             homeRaw: 'Arsenal',
             awayRaw: 'Chelsea',
@@ -312,7 +312,7 @@ describe('pissbett1 odds through mr-p', () => {
         ]),
       );
       await h.ctx.db.transaction(async (tx) => {
-        await setBoardPricing(tx, 'narobet', true, actor);
+        await setBoardPricing(tx, 'meribets', true, actor);
         await setBoardPricing(tx, 'pissbett', true, actor);
       });
       const calibrated = { attack: 1.1, defence: 0.95, matches: 12 };

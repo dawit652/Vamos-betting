@@ -170,26 +170,6 @@ export const MARKET_CLOSE_LEAD_MS = 5 * MINUTE_MS;
 /** A price row is linked to the event of the same competition and teams that starts within this of its kickoff. */
 export const MARKET_ODDS_LINK_WINDOW_MS = 6 * HOUR_MS;
 /**
- * How old Narobet's prices (through mr-z1, docs/plans/narobet-feed.md) may be for the pricing step, by
- * the time left to the kickoff: the reader (apps/scraper tasks/narobet.ts, detailEveryMs) reads a match's detail every 10 minutes in its last 3 hours,
- * every 30 minutes in its last 24 hours and every 6 hours before that; each limit leaves slack for
- * one late read. Older prices are not used: the event goes back to our own prices.
- */
-export const NAROBET_FRESHNESS_STEPS: ReadonlyArray<{ aheadMs: number; maxAgeMs: number }> = [
-  { aheadMs: 3 * 60 * MINUTE_MS, maxAgeMs: 20 * MINUTE_MS },
-  { aheadMs: 24 * 60 * MINUTE_MS, maxAgeMs: 45 * MINUTE_MS },
-];
-/** Beyond the last of NAROBET_FRESHNESS_STEPS. */
-export const NAROBET_PRICES_MAX_AGE_FAR_MS = 7 * 60 * MINUTE_MS;
-
-export function narobetPricesMaxAgeMs(kickoff: Date, now: Date): number {
-  const ahead = kickoff.getTime() - now.getTime();
-  for (const step of NAROBET_FRESHNESS_STEPS) {
-    if (ahead <= step.aheadMs) return step.maxAgeMs;
-  }
-  return NAROBET_PRICES_MAX_AGE_FAR_MS;
-}
-/**
  * How old pissbett1's prices (through mr-p, docs/plans/mr-p-board.md) may be for the pricing step, by
  * the time left to the kickoff. They are a snapshot of the site's top events, renewed whenever mr-p's
  * session page loads again (every 10 minutes on the server) and read every 2 minutes; each limit
@@ -232,20 +212,15 @@ export function meribetsPricesMaxAgeMs(kickoff: Date, now: Date): number {
   return MERIBETS_PRICES_MAX_AGE_FAR_MS;
 }
 /**
- * Narobet-only matches (docs/plans/narobet-events.md): at most this many new events per read of
- * mr-z, so the first fill of 30 days spreads over a few hours instead of landing at once.
+ * Board-only matches (first built for Narobet, docs/plans/narobet-events.md): at most this many new
+ * events per read of a board, so the first fill spreads over a few reads instead of landing at once.
  */
 export const NAROBET_EVENTS_MAX_NEW_PER_READ = 100;
 /**
- * A Narobet-only match gets the market factory's markets (about 500 options) only this close to its
- * kickoff; further out it has Narobet's own markets only (our server's load at 30 days ahead).
+ * A board-only match gets the market factory's markets (about 500 options) only this close to its
+ * kickoff; further out it has the board's own markets only (our server's load at 30 days ahead).
  */
 export const NAROBET_FACTORY_WITHIN_MS = 72 * HOUR_MS;
-/**
- * API-Football leagues never listed from Narobet, by the owner's decision D5 (21 Nov 2026): club
- * friendlies (667, "Friendlies Clubs"). National-team (10) and women's (666) friendlies stay.
- */
-export const NAROBET_EXCLUDED_LEAGUE_IDS: ReadonlySet<number> = new Set([667]);
 /**
  * A2: an event priced from the market that starts within MARKET_LAPSE_LEAD_MS stays bettable only
  * while the market prices it from prices listed in the last MARKET_LAPSE_MAX_AGE_MS; otherwise the

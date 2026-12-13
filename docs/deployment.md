@@ -649,17 +649,20 @@ To switch it on:
 The shop app has no staff screens of its own: agents, shops, cashiers and devices are managed in
 the back office.
 
-## Narobet-only matches (more leagues through mr-z, 21 Nov 2026)
+## Board-only matches (mr-p and mr-r)
 
-Built and switched off. Deploy and switch-on steps, the ETB 20,000 cap per match (Settings, "Caps
-for Hulusport-only and Narobet-only matches") and what to do with results waiting for a person:
-[docs/plans/narobet-events.md](plans/narobet-events.md), "Deploy and switch on" and "Running it".
+mr-z (Narobet) was removed on 13 Dec 2026 and mr-r (meribets) took its place:
+[docs/plans/mr-r-board.md](plans/mr-r-board.md) (install, deploy and switch-on steps). The matches
+mr-z listed keep their results from API-Football; the ETB 20,000 cap per board match (Settings,
+"Caps for mr-p-only and mr-r-only matches") and the results waiting for a person work as described in
+[docs/plans/narobet-events.md](plans/narobet-events.md), "Running it".
 
 ## Switches, alerts and efficient feed defaults (owner, 23 Nov 2026)
 
 - **A board switched off is not read and raises no alert.** With both `pissbett_pricing` and
   `pissbett_events` off, the scraper does not call mr-p at all (mr-x, Hulusport, was removed on
-  11 Dec 2026). With both `narobet_pricing` and `narobet_events` off, it does not read mr-z's board; the results cross-check of Narobet-only matches goes on.
+  11 Dec 2026, and mr-z, Narobet, on 13 Dec 2026). The same for mr-r with `meribets_pricing` and
+  `meribets_events`.
 - **The "is down" Telegram alert (every 15 minutes) stops at once** for a service that is switched
   off. That covers a board as above, a feed source switched off in Back office → Feed, and a payment
   provider not in `PAYMENT_PROVIDERS`. Its health is forgotten, so switching it on again starts
@@ -714,7 +717,8 @@ Today and Upcoming lists. API-Football replaces it (docs/plans/feed-gaps-2026-11
 2. Back office → Feed: press **Enable** on each API-Football source, then **Use API-Football prices**.
    Switch The Odds API sources off (they raise no alert once off).
 3. Back office → Feed → Review → unknown names: map any league name it asks about once.
-4. With `narobet_pricing` on, matches Narobet also lists get its fresher price near kickoff.
+4. With `pissbett_pricing` or `meribets_pricing` on, matches mr-p or mr-r also lists get the
+   better board's fresher price near kickoff.
 
 **Saudi Pro League** (decided 5 Dec 2026 at the owner's request): API-Football league 307 is one of
 ours (fixtures, results and the odds source `apifootball-odds-sa1`; it covers the 2026-27 season
@@ -768,7 +772,7 @@ amount in it. The scraper reads the subscription's end date from API-Football's 
 AI agents such as Claude Code read live data through MCP (the Model Context Protocol) at
 `https://api.nahubet.com/agent/mcp`. No tool places a bet or pays money, and none returns a
 player's personal data or an agent owner's contact details. Money comes back in birr, odds as
-decimals, and the boards are named mr-z and mr-p. The tools that write (owner, 2 to 4 Dec 2026) each
+decimals, and the boards are named mr-p and mr-r. The tools that write (owner, 2 to 4 Dec 2026) each
 need their own scope, ticked when the key is made (see "Letting Claude fix the review queue" below).
 
 **1. Make a key.** Back office → **AI agent access** (admins only):
@@ -850,7 +854,7 @@ never gets them), and put it in Claude Code as in steps 2 and 3. Then:
 - **Feed switches** (`settings_write`): `admin_switch_set` turns a competition's **enabled**, **auto
   open** or **market pricing** (`competition_market_pricing`, owner 5 Dec 2026, H5: on prices its
   matches from the bookmaker market, off from our model), a source, API-Football's prices, or a
-  board's prices or own matches (`mrz_pricing`, `mrz_events`, `mrp_pricing`, `mrp_events`) on or off. Turning on needs the admin's `settings.edit` (a source: `trading.status`);
+  board's prices or own matches (`mrp_pricing`, `mrp_events`, `mrr_pricing`, `mrr_events`) on or off. Turning on needs the admin's `settings.edit` (a source: `trading.status`);
   turning off is the trader's kill switch. Never auto results, the score basis,
   or money, payment, limit, tax or bonus settings.
 

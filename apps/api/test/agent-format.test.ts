@@ -56,11 +56,21 @@ describe('agent MCP answers', () => {
     expect(
       sanitize({
         Hulusport: 'fetch https://mrx.example.trycloudflare.com/api/board failed',
-        list: ['Narobet board stale', 'http://10.0.0.5:8080/x?token=1 timed out'],
+        list: [
+          'Narobet board stale',
+          'Meribets and pissbett1 stale',
+          'api.meribets.com 500',
+          'http://10.0.0.5:8080/x?token=1 timed out',
+        ],
       }),
     ).toEqual({
       'mr-x': 'fetch [url] failed',
-      list: ['mr-z board stale', '[url] timed out'],
+      list: [
+        'mr-z board stale',
+        'mr-r and mr-p stale',
+        expect.not.stringMatching(/meribets/i),
+        '[url] timed out',
+      ],
     });
   });
 });

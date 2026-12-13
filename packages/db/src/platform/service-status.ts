@@ -2,12 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../ledger/types';
 import { serviceStatus } from '../schema/platform';
 import { scrapeRuns, scrapeSources } from '../schema/scrape';
-import {
-  getBoardPricing,
-  getNarobetEvents,
-  getMeribetsEvents,
-  getPissbettEvents,
-} from '../scrape/board-odds';
+import { getBoardPricing, getMeribetsEvents, getPissbettEvents } from '../scrape/board-odds';
 
 /**
  * The health of the services Nahubet depends on (table service_status, docs/plans/
@@ -95,7 +90,6 @@ export async function listServiceStatus(exec: DbExecutor): Promise<ServiceStatus
  * alerted about, and its health is forgotten (resetServiceHealth), so switching it on again starts
  * clean instead of with an old outage:
  *
- * - `mrz` while both `narobet_pricing` and `narobet_events` are off (nor mr-z's board);
  * - `mrp` while both `pissbett_pricing` and `pissbett_events` are off (nor mr-p's board);
  * - `mrr` while both `meribets_pricing` and `meribets_events` are off (nor mr-r's board);
  * - `source:<id>` while that feed source is switched off;
@@ -107,13 +101,6 @@ export async function servicesSwitchedOff(
   options: { paymentProviders: readonly string[] },
 ): Promise<Set<string>> {
   const off = new Set<string>();
-  if (
-    services.includes('mrz') &&
-    !(await getBoardPricing(exec, 'narobet')).enabled &&
-    !(await getNarobetEvents(exec)).enabled
-  ) {
-    off.add('mrz');
-  }
   if (
     services.includes('mrp') &&
     !(await getBoardPricing(exec, 'pissbett')).enabled &&

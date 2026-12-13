@@ -45,7 +45,6 @@ import {
   MARKET_ODDS_MAX_AGE_MS,
   marketBacksOpening,
   meribetsPricesMaxAgeMs,
-  narobetPricesMaxAgeMs,
   pissbettPricesMaxAgeMs,
   ratingsKey,
   withoutHalfTimeMarkets,
@@ -207,8 +206,6 @@ export async function priceEvent(exec: DbExecutor, input: EventPriceInput): Prom
  * A competitor board's prices over the markets we already price. The boards are tried in this
  * order, each only while its back office switch is on:
  *
- * - Narobet through mr-z (owner, 21 Nov 2026, docs/plans/narobet-feed.md; switch `narobet_pricing`),
- *   fresh within narobetPricesMaxAgeMs of the event's kickoff;
  * - pissbett1 through mr-p (owner, 10 Dec 2026, docs/plans/mr-p-board.md; switch
  *   `pissbett_pricing`), fresh within pissbettPricesMaxAgeMs of the event's kickoff;
  * - meribets through mr-r (owner, 13 Dec 2026, docs/plans/mr-r-board.md; switch
@@ -235,15 +232,13 @@ async function boardRule(
   const eventId = input.eventId;
   if (eventId === null) return price;
   let best: EventPrice | null = null;
-  for (const name of ['narobet', 'pissbett', 'meribets'] as const) {
+  for (const name of ['pissbett', 'meribets'] as const) {
     if (!(await getBoardPricing(exec, name)).enabled) continue;
     const kickoff = async () => (await eventStart(exec, eventId)) ?? input.now;
     const maxAgeMs =
-      name === 'narobet'
-        ? narobetPricesMaxAgeMs(await kickoff(), input.now)
-        : name === 'pissbett'
-          ? pissbettPricesMaxAgeMs(await kickoff(), input.now)
-          : meribetsPricesMaxAgeMs(await kickoff(), input.now);
+      name === 'pissbett'
+        ? pissbettPricesMaxAgeMs(await kickoff(), input.now)
+        : meribetsPricesMaxAgeMs(await kickoff(), input.now);
     const board = await latestBoardOdds(exec, { eventId, now: input.now, maxAgeMs, board: name });
     if (board === null) continue;
     const priced = withBoardPrices(price, board, name);

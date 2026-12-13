@@ -1,7 +1,8 @@
 # mr-r (meribets) in place of mr-z (Narobet)
 
-Written 13 December 2026. Status: **plan; phase 1 being built** on branch `claude/mr-r-board` (on the
-server's `claude/mr-p-results`, `85bbd9fb`; worktree `../vamos-mr-p-results`). Before every push:
+Written 13 December 2026. Status: **phases 1 and 2 built** (tests, typecheck, lint green) on branch
+`claude/mr-r-board` (on the server's `claude/mr-p-results`, `85bbd9fb`; worktree `../vamos-mr-p-results`),
+pushed, not deployed; the compose and env-example lines wait for the owner's yes (below). Phase 3 left. Before every push:
 `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`.
 
 ## The owner's request (13 Dec 2026)
@@ -67,11 +68,23 @@ finishedAt, corrections, seq }`, polled with `?since=<next>`. Checked on 52 real
    prices for our matches, mr-r-only matches, Feed panel "mr-r prices", Service health `mrr`, agent
    board `mr-r` and switches `mrr_*`, settings, compose, install-mr-r.sh; Narobet's reader and panel
    removed.
-2. **One event per match across boards**: the other board's copy of a board-only match is linked to
-   the event instead of being dropped; the better fresh one prices it; the sweep keeps it open while
-   either is fresh.
+2. **One event per match across boards** (built 13 Dec): a board meeting another board's event of
+   the same match takes it over (`moveBoardEvent`: its feed provider and ref change, nothing else)
+   when that board is switched off ("mr-p switched off: mr-r takes over fully", owner 13 Dec), has no
+   fresh prices (down), was removed (mr-z's matches left), or quotes fewer markets; a tie stays put,
+   never a second copy. A league named like another board's is no longer taken for ours. mr-z's
+   upcoming matches nobody takes over are suspended every pass (`sweepRetiredBoardEvents`).
+   **Left:** one league both boards list can still show twice (each board's own competition).
 3. **mr-r's results**: `/api/results` read with its cursor; R16 for mr-r-only matches; board agreement
    (mr-p and mr-r) settles shared board matches in 5 minutes.
+
+## Waiting for the owner's yes (the auto-mode classifier stops these edits)
+
+`infra/docker-compose.prod.yml`: drop the four `SCRAPER_NAROBET_*` lines of the scraper settings and
+`SCRAPER_NAROBET_TOKEN`; add `SCRAPER_MERIBETS_URL: '${SCRAPER_MERIBETS_URL:-}'` and
+`SCRAPER_MERIBETS_INTERVAL_SECONDS: '${SCRAPER_MERIBETS_INTERVAL_SECONDS:-120}'` after the
+`SCRAPER_PISSBETT_*` ones, and `SCRAPER_MERIBETS_TOKEN: '${SCRAPER_MERIBETS_TOKEN:-}'` after
+`SCRAPER_PISSBETT_TOKEN` (scraper service only). `infra/env.prod.example`: the same three as comments.
 
 ## Deploy (by the owner; never by a session)
 

@@ -23,8 +23,10 @@ describe('GET /admin/service-health', () => {
   it('shows each service up, down since when, unknown or switched off, down first', async () => {
     const now = ctx.clock.now;
     const minutes = (n: number) => new Date(now.getTime() - n * 60_000);
-    // mr-z is watched while a Narobet switch is on (servicesSwitchedOff).
-    await ctx.deps.db.transaction((tx) => setBoardPricing(tx, 'narobet', true, { system: 'test' }));
+    // mr-r is watched while a meribets switch is on (servicesSwitchedOff).
+    await ctx.deps.db.transaction((tx) =>
+      setBoardPricing(tx, 'meribets', true, { system: 'test' }),
+    );
     await ctx.deps.db.insert(schema.serviceStatus).values([
       { service: 'api-football', lastOkAt: minutes(1), updatedAt: now },
       {
@@ -37,7 +39,7 @@ describe('GET /admin/service-health', () => {
       },
       { service: 'never-reported', updatedAt: now },
       // A scheduled read that stopped: down 30 minutes after its last success.
-      { service: 'mrz', lastOkAt: minutes(45), updatedAt: now },
+      { service: 'mrr', lastOkAt: minutes(45), updatedAt: now },
       // Switched off (owner, 23 Nov 2026): not watched, shown last, whatever their last state.
       { service: 'mrp', lastOkAt: minutes(600), updatedAt: now },
       {
@@ -57,7 +59,7 @@ describe('GET /admin/service-health', () => {
       since: minutes(10).toISOString(),
       lastError: 'timeout',
     });
-    expect(byId.mrz).toMatchObject({ status: 'down', since: minutes(15).toISOString() });
+    expect(byId.mrr).toMatchObject({ status: 'down', since: minutes(15).toISOString() });
     expect(byId['api-football']).toMatchObject({
       name: 'API-Football results',
       status: 'up',

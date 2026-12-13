@@ -23,9 +23,10 @@ import { plain, proxyProblem } from '../lib/board-proxy';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import {
   sweepPissbettEvents,
+  sweepRetiredBoardEvents,
   syncPissbettEvents,
   type BoardEntry,
-  type NarobetEventsSummary,
+  type BoardPassSummary,
 } from '../pipeline/board-events';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
 
@@ -82,7 +83,7 @@ export interface PissbettReadSummary {
   /** When pissbett1 sent the snapshot (its prices hold as of then); null: none yet. */
   snapshotAt: string | null;
   /** mr-p-only matches (switch `pissbett_events`); absent when the snapshot had none to list. */
-  boardEvents?: NarobetEventsSummary;
+  boardEvents?: BoardPassSummary;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -279,6 +280,7 @@ export function pissbettTask(ctx: ScraperContext): IntervalTask | null {
       } finally {
         // Also after a failed read: stale prices must not stay open.
         await sweepPissbettEvents(ctx, ctx.clock());
+        await sweepRetiredBoardEvents(ctx, ctx.clock());
       }
     },
     logger: ctx.logger,

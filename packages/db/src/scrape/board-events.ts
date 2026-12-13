@@ -41,7 +41,6 @@ const BOARD_SORT_ORDER = 1000;
  * made it first.
  */
 const COMPETITION_SLUG_PREFIX: Readonly<Record<BoardName, string>> = {
-  narobet: 'nb',
   pissbett: 'pb',
   meribets: 'mb',
 };
@@ -70,15 +69,20 @@ export interface BoardCatalog {
    * board's team, so a club both boards list is one team, and one match is never listed twice.
    */
   anyBoardTeamIds: Set<string>;
+  /** The competitions every board created: a league one of them names is never "ours". */
+  anyBoardCompetitionIds: Set<string>;
 }
 
 /** What the board created so far (small tables: read whole once per pass). */
 export async function loadBoardCatalog(exec: DbExecutor, board: BoardName): Promise<BoardCatalog> {
   const [comps, teamRows] = await Promise.all([
     exec
-      .select({ key: scrapeBoardCompetitions.leagueKey, id: scrapeBoardCompetitions.competitionId })
-      .from(scrapeBoardCompetitions)
-      .where(eq(scrapeBoardCompetitions.board, board)),
+      .select({
+        board: scrapeBoardCompetitions.board,
+        key: scrapeBoardCompetitions.leagueKey,
+        id: scrapeBoardCompetitions.competitionId,
+      })
+      .from(scrapeBoardCompetitions),
     exec
       .select({
         board: scrapeBoardTeams.board,
@@ -88,12 +92,14 @@ export async function loadBoardCatalog(exec: DbExecutor, board: BoardName): Prom
       .from(scrapeBoardTeams),
   ]);
   const own = teamRows.filter((r) => r.board === board);
+  const ownComps = comps.filter((r) => r.board === board);
   return {
-    competitionByLeague: new Map(comps.map((r) => [r.key, r.id])),
+    competitionByLeague: new Map(ownComps.map((r) => [r.key, r.id])),
     teamByName: new Map(own.map((r) => [r.name, r.id])),
-    competitionIds: new Set(comps.map((r) => r.id)),
+    competitionIds: new Set(ownComps.map((r) => r.id)),
     teamIds: new Set(own.map((r) => r.id)),
     anyBoardTeamIds: new Set(teamRows.map((r) => r.id)),
+    anyBoardCompetitionIds: new Set(comps.map((r) => r.id)),
   };
 }
 
@@ -269,6 +275,45 @@ export async function listBoardEvents(
       ),
     )
     .orderBy(asc(events.startTime));
+}
+
+/**
+ * Moves an upcoming board event to another board (owner, 13 Dec 2026: of two boards listing one
+ * match, the one that can price it takes it over; docs/plans/mr-r-board.md, phase 2): its feed
+ * provider and ref become the other board's, nothing else changes (teams, competition, markets,
+ * bets). False when it is not that board's upcoming event any more, or the other board already has
+ * an event under that ref.
+ */
+export async function moveBoardEvent(
+  tx: DbTransaction,
+  input: {
+    eventId: string;
+    from: { feedProvider: string; feedRef: string };
+    to: { feedProvider: string; feedRef: string };
+  },
+): Promise<boolean> {
+  const [taken] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(eq(events.feedProvider, input.to.feedProvider), eq(events.feedRef, input.to.feedRef)),
+    )
+    .limit(1);
+  if (taken !== undefined) return false;
+  const moved = await tx
+    .update(events)
+    .set({ feedProvider: input.to.feedProvider, feedRef: input.to.feedRef, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(events.id, input.eventId),
+        eq(events.feedProvider, input.from.feedProvider),
+        eq(events.feedRef, input.from.feedRef),
+        eq(events.status, 'scheduled'),
+        isNull(events.resultedAt),
+      ),
+    )
+    .returning({ id: events.id });
+  return moved.length === 1;
 }
 
 export interface BoardEventNear {

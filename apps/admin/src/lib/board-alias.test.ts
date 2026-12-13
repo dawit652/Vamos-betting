@@ -7,6 +7,7 @@ describe('boardAlias', () => {
       'mr-x board and mr-z events, mr-x again',
     );
     expect(boardAlias('pissbett board, Pissbett1 prices')).toBe('mr-p board, mr-p prices');
+    expect(boardAlias('Meribets board, meribets prices')).toBe('mr-r board, mr-r prices');
   });
 
   it('leaves other text alone', () => {

@@ -24,7 +24,7 @@ import { Id, IsoDateTime, OddsMilli, Santim } from './common';
  * - `PUT /admin/feed/competitions/:id` is listed with its strictest permission,
  *   `settings.edit`; a request that only turns flags off needs just
  *   `trading.status` (`competitionPolicyPermission`).
- * - `PUT /admin/feed/narobet` and `PUT /admin/feed/pissbett` likewise:
+ * - `PUT /admin/feed/pissbett` and `PUT /admin/feed/meribets` likewise:
  *   turning a board's prices on needs `settings.edit`, turning them off (back to our own prices)
  *   just `trading.status`.
  */
@@ -48,12 +48,12 @@ export const FEED_ROUTE_PERMISSIONS = {
   'PUT /admin/feed/competitions/:id': 'settings.edit',
   'GET /admin/feed/market-families': 'trading.view',
   'POST /admin/feed/market-families/:family/reset': 'settings.edit',
-  'GET /admin/feed/narobet': 'trading.view',
-  'PUT /admin/feed/narobet': 'settings.edit',
-  'PUT /admin/feed/narobet/events': 'settings.edit',
   'GET /admin/feed/pissbett': 'trading.view',
   'PUT /admin/feed/pissbett': 'settings.edit',
   'PUT /admin/feed/pissbett/events': 'settings.edit',
+  'GET /admin/feed/meribets': 'trading.view',
+  'PUT /admin/feed/meribets': 'settings.edit',
+  'PUT /admin/feed/meribets/events': 'settings.edit',
   'GET /admin/feed/apifootball': 'trading.view',
   'PUT /admin/feed/apifootball': 'settings.edit',
 } as const satisfies Record<string, StaffPermission>;
@@ -288,7 +288,7 @@ export const SetSourceEnabledResponse = z.object({ source: SourceHealthView });
 export type SetSourceEnabledResponse = z.infer<typeof SetSourceEnabledResponse>;
 
 // ---------------------------------------------------------------------------
-// A competitor board as the scraper last read it (mr-z1's Narobet, mr-p's pissbett1).
+// A competitor board as the scraper last read it (mr-p's pissbett1, mr-r's meribets).
 
 /** What the scraper last read from a board. */
 export const BoardOddsView = z.object({
@@ -315,9 +315,9 @@ export const BoardOddsView = z.object({
 export type BoardOddsView = z.infer<typeof BoardOddsView>;
 
 // ---------------------------------------------------------------------------
-// Narobet prices (GET /admin/feed/narobet, PUT /admin/feed/narobet; docs/plans/narobet-feed.md).
+// Board prices (GET/PUT /admin/feed/<board>; docs/plans/mr-p-board.md, docs/plans/mr-r-board.md).
 
-/** A board's own matches (switch `narobet_events` or `pissbett_events`): the switch and counts. */
+/** A board's own matches (switch `pissbett_events` or `meribets_events`): the switch and counts. */
 export const BoardEventsView = z.object({
   enabled: z.boolean(),
   horizonDays: z.number().int().min(1).max(30),
@@ -340,37 +340,6 @@ export const BoardEventsView = z.object({
 });
 export type BoardEventsView = z.infer<typeof BoardEventsView>;
 
-export const NarobetPricingResponse = z.object({
-  /**
-   * On: matches Nahubet already prices take Narobet's fresh prices for the markets we price, with
-   * our margin (of two boards quoting a match, the better one wins). Off: our own prices.
-   */
-  enabled: z.boolean(),
-  updatedAt: IsoDateTime.nullable(),
-  updatedBy: z.string().nullable(),
-  /**
-   * How old Narobet prices may be, by the time left to the kickoff: a step applies to kickoffs
-   * within `withinMinutes`; the last step (`withinMinutes` null) to every later kickoff.
-   */
-  freshness: z.array(
-    z.object({
-      withinMinutes: z.number().int().positive().nullable(),
-      maxAgeMinutes: z.number().int().positive(),
-    }),
-  ),
-  /** What the scraper last read from mr-z (the same counts as every board). */
-  board: BoardOddsView,
-  /**
-   * Narobet matches Nahubet does not list, shown as matches of their own (switch `narobet_events`,
-   * docs/plans/narobet-events.md): off by default; listed up to `horizonDays` ahead.
-   */
-  events: BoardEventsView,
-});
-export type NarobetPricingResponse = z.infer<typeof NarobetPricingResponse>;
-
-export const SetNarobetPricingRequest = z.strictObject({ enabled: z.boolean() });
-export type SetNarobetPricingRequest = z.infer<typeof SetNarobetPricingRequest>;
-
 // pissbett1 prices through mr-p (GET /admin/feed/pissbett, PUT /admin/feed/pissbett;
 // docs/plans/mr-p-board.md).
 
@@ -382,7 +351,7 @@ export const PissbettPricingResponse = z.object({
   enabled: z.boolean(),
   updatedAt: IsoDateTime.nullable(),
   updatedBy: z.string().nullable(),
-  /** How old pissbett1 prices may be, by the time left to the kickoff (as Narobet's `freshness`). */
+  /** How old pissbett1 prices may be, by the time left to the kickoff (freshness steps). */
   freshness: z.array(
     z.object({
       withinMinutes: z.number().int().positive().nullable(),
@@ -402,6 +371,37 @@ export type PissbettPricingResponse = z.infer<typeof PissbettPricingResponse>;
 export const SetPissbettPricingRequest = z.strictObject({ enabled: z.boolean() });
 export type SetPissbettPricingRequest = z.infer<typeof SetPissbettPricingRequest>;
 
+// meribets prices through mr-r (GET /admin/feed/meribets, PUT /admin/feed/meribets;
+// docs/plans/mr-r-board.md).
+
+export const MeribetsPricingResponse = z.object({
+  /**
+   * On: matches Nahubet already prices take meribets's fresh prices for the markets we price, with
+   * our margin (of two boards quoting a match, the better one wins). Off: our own prices.
+   */
+  enabled: z.boolean(),
+  updatedAt: IsoDateTime.nullable(),
+  updatedBy: z.string().nullable(),
+  /** How old meribets prices may be, by the time left to the kickoff (freshness steps). */
+  freshness: z.array(
+    z.object({
+      withinMinutes: z.number().int().positive().nullable(),
+      maxAgeMinutes: z.number().int().positive(),
+    }),
+  ),
+  /** What the scraper last read from mr-r (the same counts as the other boards). */
+  board: BoardOddsView,
+  /**
+   * meribets matches Nahubet does not list, shown as matches of their own (switch
+   * `meribets_events`, docs/plans/mr-r-board.md): off by default.
+   */
+  events: BoardEventsView,
+});
+export type MeribetsPricingResponse = z.infer<typeof MeribetsPricingResponse>;
+
+export const SetMeribetsPricingRequest = z.strictObject({ enabled: z.boolean() });
+export type SetMeribetsPricingRequest = z.infer<typeof SetMeribetsPricingRequest>;
+
 /** API-Football's bookmaker prices on trial (docs/plans/feed-gaps-2026-11-23.md, E2). */
 export const ApiFootballPricingResponse = z.object({
   /** On: its prices count like The Odds API's. Off (the default): stored and compared only. */
@@ -420,8 +420,8 @@ export type ApiFootballPricingResponse = z.infer<typeof ApiFootballPricingRespon
 export const SetApiFootballPricingRequest = z.strictObject({ enabled: z.boolean() });
 export type SetApiFootballPricingRequest = z.infer<typeof SetApiFootballPricingRequest>;
 
-/** PUT /admin/feed/narobet/events: the switch and/or the horizon (1..30 days). */
-export const SetNarobetEventsRequest = z
+/** PUT /admin/feed/pissbett/events and /admin/feed/meribets/events: the same body. */
+export const SetBoardEventsRequest = z
   .strictObject({
     enabled: z.boolean().optional(),
     horizonDays: z.number().int().min(1).max(30).optional(),
@@ -429,11 +429,11 @@ export const SetNarobetEventsRequest = z
   .refine((body) => body.enabled !== undefined || body.horizonDays !== undefined, {
     message: 'enabled or horizonDays is required',
   });
-export type SetNarobetEventsRequest = z.infer<typeof SetNarobetEventsRequest>;
-
-/** PUT /admin/feed/pissbett/events: the same body as Narobet's. */
-export const SetPissbettEventsRequest = SetNarobetEventsRequest;
-export type SetPissbettEventsRequest = SetNarobetEventsRequest;
+export type SetBoardEventsRequest = z.infer<typeof SetBoardEventsRequest>;
+export const SetPissbettEventsRequest = SetBoardEventsRequest;
+export type SetPissbettEventsRequest = SetBoardEventsRequest;
+export const SetMeribetsEventsRequest = SetBoardEventsRequest;
+export type SetMeribetsEventsRequest = SetBoardEventsRequest;
 
 // ---------------------------------------------------------------------------
 // Competition policy (GET /admin/feed/competitions, PUT /admin/feed/competitions/:id).

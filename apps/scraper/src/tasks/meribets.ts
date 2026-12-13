@@ -22,9 +22,10 @@ import { plain, proxyProblem } from '../lib/board-proxy';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import {
   sweepMeribetsEvents,
+  sweepRetiredBoardEvents,
   syncMeribetsEvents,
   type BoardEntry,
-  type NarobetEventsSummary,
+  type BoardPassSummary,
 } from '../pipeline/board-events';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
 
@@ -90,7 +91,7 @@ export interface MeribetsReadSummary {
   /** True while mr-r says its feed is not ranked anew (just started, or failing for 15 minutes). */
   stale: boolean;
   /** mr-r-only matches (switch `meribets_events`); absent when the feed had none to list. */
-  boardEvents?: NarobetEventsSummary;
+  boardEvents?: BoardPassSummary;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -269,6 +270,7 @@ export function meribetsTask(ctx: ScraperContext): IntervalTask | null {
       } finally {
         // Also after a failed read: stale prices must not stay open.
         await sweepMeribetsEvents(ctx, ctx.clock());
+        await sweepRetiredBoardEvents(ctx, ctx.clock());
       }
     },
     logger: ctx.logger,

@@ -1436,7 +1436,7 @@ export const GameSettingsView = z.object({
   jackpots: z.object({ daily9: JackpotTemplateView, weekly13: JackpotTemplateView }),
   payments: PaymentRulesView,
   riskLimits: RiskLimitsView,
-  /** The caps of a competitor board's own matches (mr-z1's, mr-p's), on top of riskLimits. */
+  /** The caps of a competitor board's own matches (mr-p's, mr-r's), on top of riskLimits. */
   boardRiskLimits: RiskLimitsView,
   marketFamilies: MarketFamiliesView,
 });

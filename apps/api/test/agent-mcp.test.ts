@@ -401,7 +401,7 @@ describe('the tools', () => {
   });
 });
 
-describe('the boards: what the scraper last read from mr-z1 and mr-p (owner, 11 Dec 2026)', () => {
+describe('the boards: what the scraper last read from mr-p and mr-r (owner, 11 Dec 2026)', () => {
   it("lists a board's matches with its prices, its leagues and its own matches' results, to an admin key only", async () => {
     const db = ctx.deps.db;
     const kenya = await insertCategory(db, 'football', 'hl-kenya', { en: 'Kenya' }, 30, 'KE');
@@ -485,7 +485,7 @@ describe('the boards: what the scraper last read from mr-z1 and mr-p (owner, 11 
       home: string,
       away: string,
       eventId: string | null,
-      board: 'pissbett' | 'narobet' = 'pissbett',
+      board: 'pissbett' | 'meribets' = 'pissbett',
     ): BoardOddsInput => ({
       sourceKey: `${board}:${ref}`,
       board,
@@ -506,7 +506,7 @@ describe('the boards: what the scraper last read from mr-z1 and mr-p (owner, 11 
         row('8001', 'Gor Mahia', 'AFC Leopards', ours.id),
         row('8002', 'Tusker', 'Bandari', null),
         row('8003', 'Nobody United', 'Nowhere Town', null),
-        row('cm-1', 'Gor Mahia', 'AFC Leopards', null, 'narobet'),
+        row('cm-1', 'Gor Mahia', 'AFC Leopards', null, 'meribets'),
       ]),
     );
 
@@ -541,7 +541,7 @@ describe('the boards: what the scraper last read from mr-z1 and mr-p (owner, 11 
       listedAs: { gameId: listed.gameId, bettingOpen: true, openMarkets: 1 },
     });
     // The boards are never named after the site they read.
-    expect(JSON.stringify(answer.structuredContent)).not.toMatch(/pissbett|narobet/i);
+    expect(JSON.stringify(answer.structuredContent)).not.toMatch(/pissbett|meribets/i);
     const unlinked = await call(fullKey, 'admin_board_matches', {
       board: 'mr-p',
       filter: 'unlinked',
@@ -559,8 +559,8 @@ describe('the boards: what the scraper last read from mr-z1 and mr-p (owner, 11 
     });
     // Each board reads its own rows.
     expect(
-      (await call(fullKey, 'admin_board_matches', { board: 'mr-z1' })).structuredContent,
-    ).toMatchObject({ board: 'mr-z1', total: 1, matches: [{ ref: 'cm-1' }] });
+      (await call(fullKey, 'admin_board_matches', { board: 'mr-r' })).structuredContent,
+    ).toMatchObject({ board: 'mr-r', total: 1, matches: [{ ref: 'cm-1' }] });
 
     const leagues = await call(fullKey, 'admin_board_leagues', { board: 'mr-p' });
     expect(leagues.structuredContent).toMatchObject({

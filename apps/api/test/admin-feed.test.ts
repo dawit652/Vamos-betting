@@ -19,7 +19,7 @@ import {
   FeedHealthResponse,
   MarketFamilyStatesResponse,
   ApiFootballPricingResponse,
-  NarobetPricingResponse,
+  MeribetsPricingResponse,
   PissbettPricingResponse,
   ResetMarketFamilyResponse,
   ResolveReviewResponse,
@@ -439,13 +439,13 @@ describe('pissbett1 prices through mr-p (docs/plans/mr-p-board.md)', () => {
   });
 });
 
-describe('Narobet prices (docs/plans/narobet-feed.md)', () => {
-  it('shows the switch (off by default) and mr-z board; turning it on needs settings.edit, off trading.status', async () => {
+describe('meribets prices through mr-r (docs/plans/mr-r-board.md)', () => {
+  it('shows the switch (off by default) and mr-r board; turning it on needs settings.edit, off trading.status', async () => {
     const now = ctx.clock.now;
     const linked = await newEvent(10 * HOUR);
     const row = (key: string, extra: { eventId: string | null; pricesAgoMs: number }) => ({
-      sourceKey: `narobet:${key}`,
-      board: 'narobet' as const,
+      sourceKey: `meribets:${key}`,
+      board: 'meribets' as const,
       competitionRaw: 'Ethiopia - Premier League',
       homeRaw: 'Saint George',
       awayRaw: key === 'unlinked' ? 'Nobody FC' : 'Fasil Kenema',
@@ -467,49 +467,51 @@ describe('Narobet prices (docs/plans/narobet-feed.md)', () => {
       pricesAt: new Date(now.getTime() - extra.pricesAgoMs),
       observedAt: now,
     });
-    // Kickoff in 10 hours: Narobet prices up to 45 minutes old are used.
+    // Kickoff in 10 hours: meribets prices up to 40 minutes old are used.
     await db.transaction((tx) =>
       upsertBoardOdds(tx, [
-        row('fresh', { eventId: linked.id, pricesAgoMs: 40 * MINUTE }),
+        row('fresh', { eventId: linked.id, pricesAgoMs: 30 * MINUTE }),
         row('stale', { eventId: linked.id, pricesAgoMs: 50 * MINUTE }),
         row('unlinked', { eventId: null, pricesAgoMs: 5 * MINUTE }),
       ]),
     );
 
-    const view = NarobetPricingResponse.parse(
-      expectOk(await asStaff(ctx, as('trader'), 'GET', '/admin/feed/narobet')),
+    const view = MeribetsPricingResponse.parse(
+      expectOk(await asStaff(ctx, as('trader'), 'GET', '/admin/feed/meribets')),
     );
     expect(view).toMatchObject({ enabled: false, updatedAt: null, updatedBy: null });
     expect(view.freshness).toEqual([
-      { withinMinutes: 180, maxAgeMinutes: 20 },
-      { withinMinutes: 1440, maxAgeMinutes: 45 },
-      { withinMinutes: null, maxAgeMinutes: 420 },
+      { withinMinutes: 60, maxAgeMinutes: 8 },
+      { withinMinutes: 360, maxAgeMinutes: 15 },
+      { withinMinutes: 1440, maxAgeMinutes: 40 },
+      { withinMinutes: 4320, maxAgeMinutes: 75 },
+      { withinMinutes: null, maxAgeMinutes: 150 },
     ]);
     expect(view.board).toMatchObject({ upcoming: 3, linked: 2, fresh: 1 });
     expect(view.board.unlinked.map((u) => u.away)).toEqual(['Nobody FC']);
 
     // A trader may not turn it on, only off.
-    const refused = await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/narobet', {
+    const refused = await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/meribets', {
       enabled: true,
     });
     expect(refused.statusCode).toBe(403);
     expect(errorOf(refused).details).toEqual({ permission: 'settings.edit' });
 
-    const on = NarobetPricingResponse.parse(
-      expectOk(await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/narobet', { enabled: true })),
+    const on = MeribetsPricingResponse.parse(
+      expectOk(await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/meribets', { enabled: true })),
     );
     expect(on.enabled).toBe(true);
     expect(on.updatedBy).not.toBeNull();
-    const audits = await auditActions('scrape.narobet_pricing.updated');
+    const audits = await auditActions('scrape.meribets_pricing.updated');
     expect(audits).toHaveLength(1);
     // mr-p's switch is a separate one.
     expect((await getBoardPricing(db, 'pissbett')).enabled).toBe(false);
 
-    const off = NarobetPricingResponse.parse(
-      expectOk(await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/narobet', { enabled: false })),
+    const off = MeribetsPricingResponse.parse(
+      expectOk(await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/meribets', { enabled: false })),
     );
     expect(off.enabled).toBe(false);
-    expect(await auditActions('scrape.narobet_pricing.updated')).toHaveLength(2);
+    expect(await auditActions('scrape.meribets_pricing.updated')).toHaveLength(2);
   });
 
   it('API-Football prices: on trial by default; on needs settings.edit, off trading.status (E2)', async () => {
@@ -546,9 +548,9 @@ describe('Narobet prices (docs/plans/narobet-feed.md)', () => {
     expect(await auditActions('scrape.apifootball_pricing.updated')).toHaveLength(2);
   });
 
-  it('Narobet-only matches: off by default, 30 days; on or a new horizon needs settings.edit, off trading.status', async () => {
-    const view = NarobetPricingResponse.parse(
-      expectOk(await asStaff(ctx, as('trader'), 'GET', '/admin/feed/narobet')),
+  it('mr-r-only matches: off by default, 30 days; on or a new horizon needs settings.edit, off trading.status', async () => {
+    const view = MeribetsPricingResponse.parse(
+      expectOk(await asStaff(ctx, as('trader'), 'GET', '/admin/feed/meribets')),
     );
     expect(view.events).toMatchObject({
       enabled: false,
@@ -562,17 +564,17 @@ describe('Narobet prices (docs/plans/narobet-feed.md)', () => {
       { horizonDays: 7 },
       { enabled: false, horizonDays: 7 },
     ]) {
-      const refused = await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/narobet/events', body);
+      const refused = await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/meribets/events', body);
       expect(refused.statusCode).toBe(403);
     }
     for (const body of [{}, { horizonDays: 0 }, { horizonDays: 31 }, { enabled: 'yes' }]) {
-      const bad = await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/narobet/events', body);
+      const bad = await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/meribets/events', body);
       expect(bad.statusCode).toBe(400);
     }
 
-    const on = NarobetPricingResponse.parse(
+    const on = MeribetsPricingResponse.parse(
       expectOk(
-        await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/narobet/events', {
+        await asStaff(ctx, as('admin'), 'PUT', '/admin/feed/meribets/events', {
           enabled: true,
           horizonDays: 7,
         }),
@@ -583,13 +585,13 @@ describe('Narobet prices (docs/plans/narobet-feed.md)', () => {
     // The price switch is a separate one.
     expect(on.enabled).toBe(false);
 
-    const off = NarobetPricingResponse.parse(
+    const off = MeribetsPricingResponse.parse(
       expectOk(
-        await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/narobet/events', { enabled: false }),
+        await asStaff(ctx, as('trader'), 'PUT', '/admin/feed/meribets/events', { enabled: false }),
       ),
     );
     expect(off.events).toMatchObject({ enabled: false, horizonDays: 7 });
-    expect(await auditActions('scrape.narobet_events.updated')).toHaveLength(2);
+    expect(await auditActions('scrape.meribets_events.updated')).toHaveLength(2);
   });
 });
 

@@ -1,6 +1,12 @@
-import { latestBoardOdds, setBoardPricing, setMeribetsEvents } from '@vamos/db';
+import {
+  latestBoardOdds,
+  setBoardPricing,
+  setMeribetsEvents,
+  setPissbettEvents,
+  upsertBoardOdds,
+} from '@vamos/db';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sweepMeribetsEvents } from '../src/pipeline/board-events';
+import { sweepMeribetsEvents, sweepRetiredBoardEvents } from '../src/pipeline/board-events';
 import { priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { meribetsReadWanted, readMeribetsBoard } from '../src/tasks/meribets';
@@ -38,7 +44,7 @@ const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] 
   (await h.pool.query<T>(sql, params)).rows;
 
 async function createdEvent(): Promise<string> {
-  h = await createHarness({ meribetsUrl: MRR });
+  h = await createHarness({ meribetsUrl: MRR, pissbettUrl: 'http://mrp.test:8083' });
   h.serve(URL_A, ofDoc([ARSENAL_CHELSEA_OF]));
   h.serve(URL_B, jsonDoc([ARSENAL_CHELSEA_JSON]));
   await h.run('src-a');
@@ -270,6 +276,103 @@ describe('meribets odds through mr-r', () => {
       expect(await sweepMeribetsEvents(h.ctx, h.now())).toBe(0);
       await h.pool.query(`UPDATE scrape_board_odds SET prices_at = prices_at - interval '6 hours'`);
       expect(await sweepMeribetsEvents(h.ctx, h.now())).toBe(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'a removed board (mr-z) prices nothing any more: its upcoming matches are suspended',
+    async () => {
+      await createdEvent();
+      await h.ctx.db.transaction((tx) => setMeribetsEvents(tx, { enabled: true }, actor));
+      const { fetchImpl } = serveMrr(new Date(h.now().getTime() - 2 * MINUTE));
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents?.created).toBe(1);
+      // The same match as if mr-z had listed it before 13 Dec 2026, its markets still open.
+      await h.pool.query(
+        `UPDATE events SET feed_provider = 'narobet' WHERE feed_provider = 'meribets'`,
+      );
+      const open = `SELECT count(*) AS n FROM markets m JOIN events e ON e.id = m.event_id
+                     WHERE e.feed_provider = 'narobet' AND m.status = 'open'`;
+      expect(await h.count(open)).toBeGreaterThan(0);
+      expect(await sweepRetiredBoardEvents(h.ctx, h.now())).toBe(1);
+      expect(await h.count(open)).toBe(0);
+      expect(await sweepRetiredBoardEvents(h.ctx, h.now())).toBe(0);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'one match on both boards: mr-r leaves mr-p its event while mr-p is on, fresh and no worse, and takes it over once mr-p is switched off or stale',
+    async () => {
+      await createdEvent();
+      await h.ctx.db.transaction(async (tx) => {
+        await setMeribetsEvents(tx, { enabled: true }, actor);
+        await setPissbettEvents(tx, { enabled: true }, actor);
+      });
+      const { fetchImpl } = serveMrr(new Date(h.now().getTime() - 2 * MINUTE));
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents?.created).toBe(1);
+      // Make it mr-p's event (as if mr-p had listed it first), mr-p quoting the same markets, fresh.
+      await h.pool.query(
+        `UPDATE events SET feed_provider = 'pissbett', feed_ref = '8002' WHERE feed_provider = 'meribets'`,
+      );
+      const [mrr] = await rows<{ markets: unknown[]; home_team_id: string; away_team_id: string }>(
+        `SELECT markets, home_team_id, away_team_id FROM scrape_board_odds WHERE source_key = 'meribets:31000002'`,
+      );
+      const mrp = (pricesAt: Date) =>
+        h.ctx.db.transaction((tx) =>
+          upsertBoardOdds(tx, [
+            {
+              sourceKey: 'pissbett:8002',
+              board: 'pissbett',
+              competitionRaw: 'Kenya - Super League',
+              homeRaw: 'Nobody United',
+              awayRaw: 'Nowhere Town',
+              kickoff: KICKOFF,
+              homeTeamId: null,
+              awayTeamId: null,
+              eventId: null,
+              markets: mrr!.markets as never,
+              pricesAt,
+              observedAt: h.now(),
+              fixtureId: null,
+            },
+          ]),
+        );
+      await mrp(new Date(h.now().getTime() - MINUTE));
+      const owner = async () =>
+        (
+          await rows<{ feed_provider: string; feed_ref: string }>(
+            `SELECT feed_provider, feed_ref FROM events WHERE feed_provider IN ('pissbett', 'meribets')`,
+          )
+        )[0];
+
+      // mr-p on, fresh, as many markets: the event stays mr-p's (never a second copy).
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents).toMatchObject({
+        created: 0,
+        takenOver: 0,
+      });
+      expect(await owner()).toEqual({ feed_provider: 'pissbett', feed_ref: '8002' });
+
+      // mr-p switched off: mr-r takes it over and prices it.
+      await h.ctx.db.transaction((tx) => setPissbettEvents(tx, { enabled: false }, actor));
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents).toMatchObject({
+        created: 0,
+        takenOver: 1,
+      });
+      expect(await owner()).toEqual({ feed_provider: 'meribets', feed_ref: '31000002' });
+      expect(
+        await h.count(`SELECT count(*) AS n FROM markets m JOIN events e ON e.id = m.event_id
+                        WHERE e.feed_provider = 'meribets' AND m.status = 'open'`),
+      ).toBeGreaterThanOrEqual(3);
+
+      // Back to mr-p, switched on again but with stale prices: mr-r takes it over again.
+      await h.pool.query(
+        `UPDATE events SET feed_provider = 'pissbett', feed_ref = '8002' WHERE feed_provider = 'meribets'`,
+      );
+      await h.ctx.db.transaction((tx) => setPissbettEvents(tx, { enabled: true }, actor));
+      await mrp(new Date(h.now().getTime() - 6 * 60 * MINUTE));
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents?.takenOver).toBe(1);
+      expect(await owner()).toEqual({ feed_provider: 'meribets', feed_ref: '31000002' });
     },
     TEST_TIMEOUT,
   );

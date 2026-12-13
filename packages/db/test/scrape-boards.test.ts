@@ -3,11 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   boardOddsSummary,
   getBoardPricing,
-  getNarobetEvents,
+  getBoardEvents,
   getPissbettEvents,
   latestBoardOdds,
   setBoardPricing,
-  setNarobetEvents,
+  setBoardEvents,
   setPissbettEvents,
   upsertBoardOdds,
   type BoardOddsInput,
@@ -22,8 +22,8 @@ import {
 } from './scrape-fixtures';
 
 /**
- * Narobet (mr-z1) and pissbett1 (mr-p), two boards side by side (docs/plans/narobet-feed.md,
- * docs/plans/mr-p-board.md): a match on both boards is not a conflict, each board has its own summary
+ * pissbett1 (mr-p) and meribets (mr-r), two boards side by side (docs/plans/mr-p-board.md,
+ * docs/plans/mr-r-board.md): a match on both boards is not a conflict, each board has its own summary
  * and its own back office switch.
  */
 
@@ -53,7 +53,7 @@ const oneX2 = (home: number) => [
 ];
 
 const row = (
-  board: 'pissbett' | 'narobet',
+  board: 'pissbett' | 'meribets',
   key: string,
   eventId: string,
   home: number,
@@ -72,35 +72,35 @@ const row = (
   observedAt: NOW,
 });
 
-describe('boards: Narobet and pissbett1', () => {
+describe('boards: pissbett1 and meribets', () => {
   it('a match on both boards: each board reads its own row, no conflict', async () => {
     const { eventId } = await createScrapedEvent(ctx, { startTime: KICK });
     await ctx.handle.db.transaction((tx) =>
       upsertBoardOdds(tx, [
         row('pissbett', '1', eventId, 1850),
-        row('narobet', 'cm-1', eventId, 1900),
+        row('meribets', 'cm-1', eventId, 1900),
       ]),
     );
-    const read = (board: 'pissbett' | 'narobet') =>
+    const read = (board: 'pissbett' | 'meribets') =>
       latestBoardOdds(ctx.handle.db, { eventId, now: NOW, maxAgeMs: MAX_AGE, board });
     expect((await read('pissbett'))?.sourceKey).toBe('pissbett:1');
-    expect((await read('narobet'))?.sourceKey).toBe('narobet:cm-1');
-    expect((await read('narobet'))?.markets[0]?.prices[0]?.priceMilli).toBe(1900);
+    expect((await read('meribets'))?.sourceKey).toBe('meribets:cm-1');
+    expect((await read('meribets'))?.markets[0]?.prices[0]?.priceMilli).toBe(1900);
 
     // Two rows of ONE board on the event is still a conflict.
     await ctx.handle.db.transaction((tx) =>
-      upsertBoardOdds(tx, [row('narobet', 'cm-2', eventId, 1950)]),
+      upsertBoardOdds(tx, [row('meribets', 'cm-2', eventId, 1950)]),
     );
-    expect(await read('narobet')).toBeNull();
+    expect(await read('meribets')).toBeNull();
     expect((await read('pissbett'))?.sourceKey).toBe('pissbett:1');
   });
 
   it('summarises each board on its own', async () => {
-    const narobet = await boardOddsSummary(ctx.handle.db, {
+    const meribets = await boardOddsSummary(ctx.handle.db, {
       now: NOW,
       maxAgeMs: MAX_AGE,
       limit: 10,
-      board: 'narobet',
+      board: 'meribets',
     });
     const pissbett = await boardOddsSummary(ctx.handle.db, {
       now: NOW,
@@ -108,14 +108,14 @@ describe('boards: Narobet and pissbett1', () => {
       limit: 10,
       board: 'pissbett',
     });
-    expect(narobet).toMatchObject({ upcoming: 2, linked: 2, fresh: 2 });
+    expect(meribets).toMatchObject({ upcoming: 2, linked: 2, fresh: 2 });
     expect(pissbett).toMatchObject({ upcoming: 1, linked: 1, fresh: 1 });
   });
 
-  it('the Narobet switch is off by default, its own setting, and audited', async () => {
-    expect((await getBoardPricing(ctx.handle.db, 'narobet')).enabled).toBe(false);
+  it('the mr-r switch is off by default, its own setting, and audited', async () => {
+    expect((await getBoardPricing(ctx.handle.db, 'meribets')).enabled).toBe(false);
     const on = await ctx.handle.db.transaction((tx) =>
-      setBoardPricing(tx, 'narobet', true, SYSTEM),
+      setBoardPricing(tx, 'meribets', true, SYSTEM),
     );
     expect(on.enabled).toBe(true);
     // mr-p's switch is not touched.
@@ -125,8 +125,8 @@ describe('boards: Narobet and pissbett1', () => {
       .from(auditLog)
       .where(
         and(
-          eq(auditLog.action, 'scrape.narobet_pricing.updated'),
-          eq(auditLog.targetId, 'narobet_pricing'),
+          eq(auditLog.action, 'scrape.meribets_pricing.updated'),
+          eq(auditLog.targetId, 'meribets_pricing'),
         ),
       );
     expect(audits).toHaveLength(1);
@@ -135,23 +135,25 @@ describe('boards: Narobet and pissbett1', () => {
       after: { enabled: true },
     });
     // Setting the same value again writes nothing.
-    await ctx.handle.db.transaction((tx) => setBoardPricing(tx, 'narobet', true, SYSTEM));
+    await ctx.handle.db.transaction((tx) => setBoardPricing(tx, 'meribets', true, SYSTEM));
     const again = await ctx.handle.db
       .select({ id: auditLog.id })
       .from(auditLog)
-      .where(eq(auditLog.action, 'scrape.narobet_pricing.updated'));
+      .where(eq(auditLog.action, 'scrape.meribets_pricing.updated'));
     expect(again).toHaveLength(1);
   });
 
-  it('mr-p-only matches: off by default, a switch apart from the Narobet one, audited', async () => {
+  it('mr-p-only matches: off by default, a switch apart from the mr-r one, audited', async () => {
     expect((await getPissbettEvents(ctx.handle.db)).enabled).toBe(false);
     const on = await ctx.handle.db.transaction((tx) =>
       setPissbettEvents(tx, { enabled: true, horizonDays: 14 }, SYSTEM),
     );
     expect(on).toMatchObject({ enabled: true, horizonDays: 14 });
-    // Narobet's switch is not touched, and its own changes leave mr-p's alone.
-    expect((await getNarobetEvents(ctx.handle.db)).enabled).toBe(false);
-    await ctx.handle.db.transaction((tx) => setNarobetEvents(tx, { enabled: true }, SYSTEM));
+    // mr-r's switch is not touched, and its own changes leave mr-p's alone.
+    expect((await getBoardEvents(ctx.handle.db, 'meribets_events')).enabled).toBe(false);
+    await ctx.handle.db.transaction((tx) =>
+      setBoardEvents(tx, { enabled: true }, SYSTEM, 'meribets_events'),
+    );
     expect(await getPissbettEvents(ctx.handle.db)).toMatchObject({
       enabled: true,
       horizonDays: 14,

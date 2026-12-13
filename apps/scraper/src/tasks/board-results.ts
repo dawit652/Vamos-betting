@@ -10,7 +10,6 @@ import {
   stuckBoardEventsWithoutBets,
 } from '@vamos/db';
 import {
-  API_FOOTBALL_FINISHED,
   API_FOOTBALL_HOST,
   API_FOOTBALL_KEY_HEADER,
   API_FOOTBALL_MAX_IDS,
@@ -24,10 +23,7 @@ import {
   MARKET_CLOSE_LEAD_MS,
   matchApiFootballFixture,
   MIN_MATCH_DURATION_MS,
-  narobetDetailEndpoint,
-  narobetResult,
   parseApiFootballFixtures,
-  parseNarobetDetail,
   parsePissbettFinished,
   PISSBETT_FINISHED_PAGE,
   pissbettFinishedEndpoint,
@@ -35,14 +31,12 @@ import {
   RESULTS_WINDOW_END_MS,
   SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
-  type MrzResult,
   type PissbettFinished,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import { publishAfterCommit } from '../lib/publish';
 import { auditScraper } from '../pipeline/common';
-import { narobetGet, ProxyError } from './narobet';
 import { mrpGet, type FetchLike } from './pissbett';
 
 /**
@@ -413,63 +407,20 @@ export interface NarobetResultsSummary {
   matched: number;
   confirming: number;
   applied: number;
-  /** Left to a person: started before our betting closed, or mr-z confirmed another score. */
+  /** Left to a person: started before our betting closed. */
   held: number;
   failedRequests: number;
 }
 
-/** Narobet details read per results pass at most, for the cross-check. */
-const MAX_RESULT_DETAILS = 50;
-
-/** A Narobet-only match whose result is cross-checked: Narobet's id and API-Football's. */
-export interface NarobetResultRef {
-  feedRef: string;
-  fixtureId: number;
-}
-
 /**
- * Narobet's own result of each match (its detail, through mr-z1), by API-Football fixture id, for
- * the cross-check; null when mr-z1 is not configured or did not answer. A match Narobet no longer
- * has, or whose detail names another fixture, is left out.
- */
-async function readNarobetResults(
-  ctx: ScraperContext,
-  refs: readonly NarobetResultRef[],
-): Promise<Map<number, MrzResult> | null> {
-  if (ctx.config.scraper.narobet.url === null) return null;
-  const out = new Map<number, MrzResult>();
-  try {
-    for (const ref of refs.slice(0, MAX_RESULT_DETAILS)) {
-      let body: string;
-      try {
-        body = await narobetGet(ctx, narobetDetailEndpoint(ref.feedRef));
-      } catch (error) {
-        if (error instanceof ProxyError && error.upstreamStatus === 404) continue;
-        throw error;
-      }
-      const detail = parseNarobetDetail(body);
-      if (detail === null || detail === 'gone' || detail.apiId !== ref.fixtureId) continue;
-      out.set(ref.fixtureId, narobetResult(detail, ctx.clock()));
-    }
-    return out;
-  } catch (error) {
-    ctx.logger.warn({ err: (error as Error).message }, 'mr-z1 results not read: no cross-check');
-    return null;
-  }
-}
-
-/**
- * Automatic results for the Narobet-only matches (docs/plans/narobet-events.md): each carries
- * API-Football's fixture id, so it is looked up by it (`/fixtures?ids=`, API_FOOTBALL_MAX_IDS per
- * request), never by names. decideNarobetResult decides: wait, apply (after BOARD_RESULT_CONFIRM_MS),
- * or leave to a person (started before our betting closed; Narobet confirmed another 90-minute
- * score). Narobet's result is read through mr-z1, only for matches API-Football says are finished.
+ * Automatic results for the Narobet-only matches left from mr-z (docs/plans/narobet-events.md; mr-z
+ * was removed on 13 Dec 2026, docs/plans/mr-r-board.md): each carries API-Football's fixture id, so
+ * it is looked up by it (`/fixtures?ids=`, API_FOOTBALL_MAX_IDS per request), never by names.
+ * decideNarobetResult decides on API-Football alone: wait, apply (after BOARD_RESULT_CONFIRM_MS), or
+ * leave to a person (started before our betting closed).
  */
 export async function runNarobetResults(
   ctx: ScraperContext,
-  fetchMrzResults: (refs: readonly NarobetResultRef[]) => Promise<Map<number, MrzResult> | null> = (
-    refs,
-  ) => readNarobetResults(ctx, refs),
   options: BoardResultsPassOptions = {},
 ): Promise<NarobetResultsSummary> {
   const now = ctx.clock();
@@ -523,15 +474,6 @@ export async function runNarobetResults(
     for (const fixture of parsed.fixtures) fixtures.set(fixture.id, fixture);
   }
 
-  // Narobet's own result only where API-Football's says finished (any other match waits anyway).
-  const refs = pending.flatMap((e) => {
-    const fixture = e.fixtureId === null ? undefined : fixtures.get(e.fixtureId);
-    return fixture !== undefined &&
-      (API_FOOTBALL_FINISHED as readonly string[]).includes(fixture.status)
-      ? [{ feedRef: e.feedRef, fixtureId: fixture.id }]
-      : [];
-  });
-  const mrz = refs.length === 0 ? new Map<number, MrzResult>() : await fetchMrzResults(refs);
   for (const event of pending) {
     if (event.fixtureId === null) continue;
     const fixture = fixtures.get(event.fixtureId);
@@ -541,7 +483,7 @@ export async function runNarobetResults(
       startTime: event.kickoff,
       closeLeadMs: MARKET_CLOSE_LEAD_MS,
       fixture,
-      mrz: mrz?.get(event.fixtureId) ?? null,
+      mrz: null,
     });
     if (decision.kind === 'wait') continue;
     if (decision.kind !== 'apply') {
@@ -554,7 +496,6 @@ export async function runNarobetResults(
     }
     const done = await settleBoardResult(ctx, event.eventId, apiFootballSighting(fixture), now, {
       board: 'narobet',
-      mrz: mrz === null ? 'not read' : mrz.has(event.fixtureId) ? 'agrees' : 'absent',
     });
     if (done === 'confirming') summary.confirming += 1;
     if (done === 'applied') summary.applied += 1;
@@ -640,7 +581,7 @@ export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
       if (full) lastFullAt = nowMs;
       const pass: BoardResultsPassOptions = full ? {} : { maxAgeMs: RESULTS_WINDOW_END_MS };
       const named = await runBoardResults(ctx, pass);
-      const narobet = await runNarobetResults(ctx, undefined, pass);
+      const narobet = await runNarobetResults(ctx, pass);
       // API-Football's health (service-health task, G7): failed requests, or a pass that asked.
       const failed = named.failedRequests + narobet.failedRequests;
       if (failed > 0) {

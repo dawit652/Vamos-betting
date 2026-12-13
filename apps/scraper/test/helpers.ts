@@ -83,8 +83,6 @@ export interface HarnessOptions {
   factoryMarkets?: boolean;
   /** OWNER_ALERT_PHONES (plan task 1.11), comma separated; default unset (alerts off). */
   ownerAlertPhones?: string;
-  /** SCRAPER_NAROBET_URL (mr-z, docs/plans/narobet-feed.md); default unset. */
-  narobetUrl?: string;
   /** SCRAPER_PISSBETT_URL (mr-p, docs/plans/mr-p-board.md); default unset. */
   pissbettUrl?: string;
   /** SCRAPER_MERIBETS_URL (mr-r, docs/plans/mr-r-board.md); default unset. */
@@ -199,7 +197,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.ownerAlertPhones === undefined
       ? {}
       : { OWNER_ALERT_PHONES: options.ownerAlertPhones }),
-    ...(options.narobetUrl === undefined ? {} : { SCRAPER_NAROBET_URL: options.narobetUrl }),
     ...(options.pissbettUrl === undefined ? {} : { SCRAPER_PISSBETT_URL: options.pissbettUrl }),
     ...(options.meribetsUrl === undefined ? {} : { SCRAPER_MERIBETS_URL: options.meribetsUrl }),
   });
