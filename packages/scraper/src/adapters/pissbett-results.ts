@@ -1,4 +1,8 @@
-import { API_FOOTBALL_FINISHED, LATE_KICKOFF_TOLERANCE_MS } from './apifootball-results';
+import {
+  API_FOOTBALL_FINISHED,
+  LATE_KICKOFF_TOLERANCE_MS,
+  sameTeamName,
+} from './apifootball-results';
 import type { ApiFootballFixture, Score } from './apifootball-results';
 import { PISSBETT_FOOTBALL } from './pissbett';
 
@@ -124,11 +128,82 @@ export function parsePissbettFinished(
 const sameScore = (a: Score | null, b: Score | null): boolean =>
   a !== null && b !== null && a.home === b.home && a.away === b.away;
 
+/** Kickoffs at most this far apart can be one match that pissbett1 lists twice. */
+const COPY_KICKOFF_MS = 5 * 60_000;
+
+/** One side of two entries is the same team: the same pissbett1 team id, or the same name. */
+const sameSide = (
+  idA: number | null,
+  nameA: string | null | undefined,
+  idB: number | null,
+  nameB: string | null | undefined,
+): boolean =>
+  (idA !== null && idA === idB) ||
+  (typeof nameA === 'string' && typeof nameB === 'string' && sameTeamName(nameA, nameB));
+
+/**
+ * How `copy` lists `own`'s match (13 Dec 2026: pissbett1 lists some matches twice, under another
+ * league name, a team renamed, or home and away the other way round): the same way round, swapped,
+ * or not the same match (another kickoff, or a team that is neither of ours).
+ */
+function copyOrientation(own: PissbettFinished, copy: PissbettFinished): 'same' | 'swapped' | null {
+  if (copy.id === own.id) return null;
+  if (Math.abs(copy.kickoff.getTime() - own.kickoff.getTime()) > COPY_KICKOFF_MS) return null;
+  const homeSame = sameSide(own.team1Id, own.home, copy.team1Id, copy.home);
+  const awaySame = sameSide(own.team2Id, own.away, copy.team2Id, copy.away);
+  if (homeSame && awaySame) return 'same';
+  // One team renamed in the same league (FC Korat / Korat City): a team cannot play twice at once.
+  if ((homeSame || awaySame) && own.leagueId !== null && own.leagueId === copy.leagueId) {
+    return 'same';
+  }
+  if (
+    sameSide(own.team1Id, own.home, copy.team2Id, copy.away) &&
+    sameSide(own.team2Id, own.away, copy.team1Id, copy.home)
+  ) {
+    return 'swapped';
+  }
+  return null;
+}
+
+const swap = (s: Score | null): Score | null =>
+  s === null ? null : { home: s.away, away: s.home };
+
+/** `copy`'s scores and goal minutes turned to `own`'s home and away. */
+function oriented(
+  copy: PissbettFinished,
+  orientation: 'same' | 'swapped',
+): Pick<PissbettFinished, 'fullTime' | 'halfTime' | 'minutes'> {
+  if (orientation === 'same') {
+    return { fullTime: copy.fullTime, halfTime: copy.halfTime, minutes: copy.minutes };
+  }
+  return {
+    fullTime: swap(copy.fullTime)!,
+    halfTime: swap(copy.halfTime),
+    minutes: { home: copy.minutes.away, away: copy.minutes.home },
+  };
+}
+
+/** The other entries of `own`'s match, turned to its home and away. */
+function copiesOf(
+  own: PissbettFinished,
+  finished: readonly PissbettFinished[],
+): Array<Pick<PissbettFinished, 'fullTime' | 'halfTime' | 'minutes' | 'confirmed'>> {
+  return finished.flatMap((f) => {
+    const orientation = copyOrientation(own, f);
+    return orientation === null ? [] : [{ ...oriented(f, orientation), confirmed: f.confirmed }];
+  });
+}
+
+const listed = (f: Pick<PissbettFinished, 'minutes'>) =>
+  f.minutes.home.length + f.minutes.away.length;
+
 /**
  * The confirmed result of pissbett1's match `id` among `finished`: its own entry when confirmed, or
- * else a confirmed second copy of it (same kickoff and league, the same team on one side at least,
- * the same score and half-time score), with the copy's goal minutes when the entry lists none. Null
- * when neither exists (not finished, or not confirmed).
+ * else a confirmed copy of the same match (kickoff within COPY_KICKOFF_MS, both teams the same by id
+ * or name, either way round, whatever the league: copyOrientation), its score turned to our home and
+ * away. A confirmed copy wins over the unconfirmed entry's own score (13 Dec 2026: Concord Rangers v
+ * Cambridge City, unconfirmed 4-1 under "Isthmian League", confirmed 1-2 under "IPL Division One
+ * North"). Null when there is none, or when confirmed copies disagree.
  */
 export function pissbettResultFor(
   id: string,
@@ -137,27 +212,35 @@ export function pissbettResultFor(
   const own = finished.find((f) => f.id === id);
   if (own === undefined) return null;
   if (own.confirmed) return own;
-  const twin = finished.find(
-    (f) =>
-      f.id !== own.id &&
-      f.confirmed &&
-      f.kickoff.getTime() === own.kickoff.getTime() &&
-      f.leagueId !== null &&
-      f.leagueId === own.leagueId &&
-      ((f.team1Id !== null && f.team1Id === own.team1Id) ||
-        (f.team2Id !== null && f.team2Id === own.team2Id)) &&
-      sameScore(f.fullTime, own.fullTime) &&
-      (f.halfTime === null) === (own.halfTime === null) &&
-      (f.halfTime === null || sameScore(f.halfTime, own.halfTime)),
-  );
-  if (twin === undefined) return null;
-  // The copy often lists the goal minutes the unconfirmed entry lacks.
-  const listed = (f: PissbettFinished) => f.minutes.home.length + f.minutes.away.length;
+  const confirmed = copiesOf(own, finished).filter((c) => c.confirmed);
+  const first = confirmed[0];
+  if (first === undefined) return null;
+  if (!confirmed.every((c) => sameScore(c.fullTime, first.fullTime))) return null;
+  const sameAsOwn = sameScore(first.fullTime, own.fullTime);
   return {
     ...own,
-    minutes: listed(own) > 0 ? own.minutes : twin.minutes,
+    fullTime: first.fullTime,
+    halfTime: first.halfTime ?? (sameAsOwn ? own.halfTime : null),
+    // The copy's minutes belong to its score; the entry's own only when the scores are the same.
+    minutes: listed(first) > 0 || !sameAsOwn ? first.minutes : own.minutes,
     confirmed: true,
   };
+}
+
+/**
+ * pissbett1's unconfirmed score of its match `id` (`finalize` 0) when no confirmed copy exists, and
+ * whether any other entry of the same match shows another score (`contested`: then it is never
+ * taken alone). Null when the entry is confirmed, has a confirmed copy, or is not there.
+ */
+export function pissbettUnconfirmedFor(
+  id: string,
+  finished: readonly PissbettFinished[],
+): { result: PissbettFinished; contested: boolean } | null {
+  const own = finished.find((f) => f.id === id);
+  if (own === undefined || own.confirmed) return null;
+  if (pissbettResultFor(id, finished) !== null) return null;
+  const contested = copiesOf(own, finished).some((c) => !sameScore(c.fullTime, own.fullTime));
+  return { result: own, contested };
 }
 
 /** A cup (extra time and penalties possible): pissbett1's FT may then include extra time. */
@@ -217,7 +300,7 @@ export type BoardResultDecision =
       /** How long the score must have stood before it settles. */
       confirmMs: number;
       /** mr-p's part: agrees, absent (no confirmed result), not compared (AET, PEN), alone. */
-      mrp: 'agrees' | 'absent' | 'not compared' | 'alone';
+      mrp: 'agrees' | 'absent' | 'not compared' | 'alone' | 'unconfirmed';
     };
 
 /**
@@ -255,6 +338,15 @@ export function decideBoardResult(input: {
    * agreeing settle after `twoMs`, disagreeing go to a person, and either alone after `singleMs`.
    */
   other?: { result: PissbettFinished; board: 'mr-p' | 'mr-r'; scoreIs90: boolean } | null;
+  /**
+   * The board's own UNCONFIRMED score when it has no confirmed one (pissbettUnconfirmedFor; owner,
+   * 13 Dec 2026: "the system should handle it 100% by itself"): the other board's confirmed score
+   * agreeing settles it after `twoMs`, another score holds it; alone and uncontested it settles once
+   * it has stood `unconfirmedMs`; contested (another entry of the match shows another score), held.
+   */
+  unconfirmed?: { result: PissbettFinished; contested: boolean } | null;
+  /** How long an unconfirmed score alone must stand (default 12 times `singleMs`). */
+  unconfirmedMs?: number;
 }): BoardResultDecision {
   const { fixture, singleMs, twoMs } = input;
   const mrp = input.mrp === 'unknown' ? null : input.mrp;
@@ -300,9 +392,41 @@ export function decideBoardResult(input: {
     if (!(NOT_STARTED as readonly string[]).includes(fixture.status)) return { kind: 'wait' };
   }
   const other = input.other ?? null;
-  if (fixture === 'unknown' || (mrp === null && other === null)) return { kind: 'wait' };
+  const pending = mrp === null ? (input.unconfirmed ?? null) : null;
+  if (fixture === 'unknown' || (mrp === null && other === null && pending === null)) {
+    return { kind: 'wait' };
+  }
   const closesAt = input.startTime.getTime() - input.closeLeadMs;
   const late = (r: PissbettFinished) => r.kickoff.getTime() < closesAt - LATE_KICKOFF_TOLERANCE_MS;
+  if (pending !== null) {
+    const u = pending.result;
+    if (late(u)) return { kind: 'late_kickoff' };
+    if (other !== null) {
+      // An independent confirmed score: the two agreeing settle as two sources do.
+      if (!sameScore(u.fullTime, other.result.fullTime)) return { kind: 'disagrees' };
+      if (late(other.result)) return { kind: 'late_kickoff' };
+      return {
+        kind: 'apply',
+        source: other.board,
+        score: other.result.fullTime,
+        halfTime: other.result.halfTime ?? u.halfTime,
+        confirmMs: twoMs,
+        mrp: 'agrees',
+      };
+    }
+    // Another entry of the same match with another score: nobody knows which is right.
+    if (pending.contested) return { kind: 'disagrees' };
+    const why = input.scoreIs90 === true ? null : pissbettResultDoubt(u);
+    if (why !== null) return { kind: 'doubtful', why };
+    return {
+      kind: 'apply',
+      source: input.board ?? 'mr-p',
+      score: u.fullTime,
+      halfTime: u.halfTime,
+      confirmMs: input.unconfirmedMs ?? 12 * singleMs,
+      mrp: 'unconfirmed',
+    };
+  }
   if (mrp !== null && other !== null) {
     if (!sameScore(mrp.fullTime, other.result.fullTime)) return { kind: 'disagrees' };
     if (late(mrp) || late(other.result)) return { kind: 'late_kickoff' };

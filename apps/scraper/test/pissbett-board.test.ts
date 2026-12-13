@@ -436,14 +436,15 @@ describe('mr-p-only results (R16)', () => {
           readMrpResults(h.ctx, refs, serveFinished(list).fetchImpl),
         );
       apiFootballDay([]);
-      // Not confirmed by pissbett1, and no confirmed copy: nothing.
+      // Not confirmed by pissbett1, no confirmed copy, nothing against it: it waits to stand 2 hours
+      // (owner, 13 Dec 2026: the system settles by itself).
       expect(
         await pass([
           finished(8002, [2, 0], [1, 0], {
             data: { score: { FT: [2, 0], HT: [1, 0] }, ongoing: false, finalize: 0 },
           }),
         ]),
-      ).toMatchObject({ mrp: 0, confirming: 0, held: 0 });
+      ).toMatchObject({ mrp: 0, confirming: 1, applied: 0, held: 0 });
       // It kicked off an hour before the time we showed: a person.
       expect(await pass([finished(8002, [2, 0], [1, 0], { unix: unix - 3600 })])).toMatchObject({
         mrp: 1,

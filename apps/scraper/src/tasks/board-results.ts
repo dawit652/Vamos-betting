@@ -32,6 +32,7 @@ import {
   PISSBETT_FINISHED_PAGE,
   pissbettFinishedEndpoint,
   pissbettResultFor,
+  pissbettUnconfirmedFor,
   RESULTS_WINDOW_END_MS,
   sameMatchLikely,
   SINGLE_SOURCE_CONFIRM_MS,
@@ -93,6 +94,13 @@ export const BOARD_RESULT_WINDOW_MS = 3 * DAY_MS;
 export const BOARD_RESULT_CONFIRM_MS = SINGLE_SOURCE_CONFIRM_MS;
 /** API-Football's score that pissbett1 confirmed: two sources wait R4's 5 minutes (R14, R16). */
 export const BOARD_RESULT_AGREED_MS = 5 * 60_000;
+/**
+ * pissbett1's UNCONFIRMED score alone, with nothing against it (no other entry of the match with
+ * another score, no other source disagreeing), settles once it has stood this long (owner, 13 Dec
+ * 2026: "entering score results should be the last solution, the system should handle it 100% by
+ * itself"). On 12 Dec about 9% of its finished matches never got confirmed.
+ */
+export const BOARD_RESULT_UNCONFIRMED_MS = 2 * 60 * 60_000;
 /** mr-p is asked only about matches that kicked off at most this long ago. */
 export const MRP_RESULTS_MAX_AGE_MS = DAY_MS;
 /** The fixture id recorded for a score that only pissbett1 gave (scrape_board_results). */
@@ -403,6 +411,12 @@ export async function runBoardResults(
       board,
       scoreIs90: board === 'mr-r',
       other,
+      // mr-p's unconfirmed score when it has no confirmed one (owner, 13 Dec 2026: settle by itself).
+      unconfirmed:
+        board === 'mr-p' && own === null && mrpFinished !== null
+          ? pissbettUnconfirmedFor(event.feedRef, mrpFinished)
+          : null,
+      unconfirmedMs: BOARD_RESULT_UNCONFIRMED_MS,
     });
     if (decision.kind === 'wait') continue;
     if (decision.kind !== 'apply') {

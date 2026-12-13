@@ -73,6 +73,7 @@ export {
   pissbettFinishedEndpoint,
   pissbettResultDoubt,
   pissbettResultFor,
+  pissbettUnconfirmedFor,
 } from './pissbett-results';
 export type { BoardResultDecision, PissbettFinished } from './pissbett-results';
 export {

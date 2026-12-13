@@ -8,6 +8,7 @@ import {
   pissbettFinishedEndpoint,
   pissbettResultDoubt,
   pissbettResultFor,
+  pissbettUnconfirmedFor,
   type PissbettFinished,
 } from './pissbett-results';
 
@@ -130,20 +131,70 @@ describe('pissbett1 finished matches', () => {
       confirmed: true,
     });
     expect(pissbettResultDoubt({ ...viaTwin!, league: 'League Cup 3rd' })).toBeNull();
-    // Alone, or the copy with another score, another kickoff or no team in common: nothing.
+    // A confirmed copy wins over the unconfirmed entry's own score, under any league, either way
+    // round (13 Dec 2026: Concord Rangers 4-1 unconfirmed against 1-2 confirmed).
+    const copyOf = (other: ReturnType<typeof raw>) =>
+      pissbettResultFor('2829833', parsePissbettFinished(page([own, other]))!.events);
+    expect(copyOf(raw({ id: 2835115 }, { score: { FT: [2, 2], HT: [1, 0] } }))).toMatchObject({
+      fullTime: { home: 2, away: 2 },
+      confirmed: true,
+    });
+    expect(copyOf(raw({ id: 2835115, league: { id: 9, name: 'Other' } }))).toMatchObject({
+      fullTime: { home: 2, away: 1 },
+    });
+    const swapped = raw(
+      {
+        id: 2835116,
+        team1: { id: 2475, name: 'Mockville Athletic' },
+        team2: { id: 95691, name: 'Testland Rovers' },
+      },
+      { score: { FT: [1, 3], HT: [0, 1], M1: ['20'], M2: ['5', '50', '70'] } },
+    );
+    expect(copyOf(swapped)).toMatchObject({
+      fullTime: { home: 3, away: 1 },
+      halfTime: { home: 1, away: 0 },
+      minutes: { home: ['5', '50', '70'], away: ['20'] },
+    });
+    // Alone, another kickoff, no team in common, only unconfirmed copies, or confirmed copies
+    // that disagree: nothing confirmed.
     expect(pissbettResultFor('2829833', [list[0]!])).toBeNull();
     for (const other of [
-      raw({ id: 2835115 }, { score: { FT: [2, 2], HT: [1, 0] } }),
-      raw({ id: 2835115 }, { score: { FT: [2, 1], HT: [0, 0] } }),
       raw({ id: 2835115, unix: unix + 1800 }),
-      raw({ id: 2835115, league: { id: 9, name: 'Other' } }),
       raw({ id: 2835115, team1: { id: 1, name: 'A' }, team2: { id: 2, name: 'B' } }),
       raw({ id: 2835115 }, { finalize: 0 }),
     ]) {
-      const events = parsePissbettFinished(page([own, other]))!.events;
-      expect(pissbettResultFor('2829833', events)).toBeNull();
+      expect(copyOf(other)).toBeNull();
     }
+    const split = parsePissbettFinished(
+      page([
+        own,
+        raw({ id: 2835115 }),
+        raw({ id: 2835117 }, { score: { FT: [0, 0], HT: [0, 0] } }),
+      ]),
+    )!.events;
+    expect(pissbettResultFor('2829833', split)).toBeNull();
     expect(pissbettResultFor('404', list)).toBeNull();
+  });
+
+  it('an unconfirmed score alone is offered, and is contested when another entry shows another score', () => {
+    const own = raw({}, { score: { FT: [2, 1], HT: [1, 0] }, finalize: 0 });
+    const alone = parsePissbettFinished(page([own]))!.events;
+    expect(pissbettUnconfirmedFor('2829833', alone)).toMatchObject({
+      result: { fullTime: { home: 2, away: 1 }, confirmed: false },
+      contested: false,
+    });
+    const other = raw({ id: 2835115 }, { score: { FT: [4, 1], HT: [0, 1] }, finalize: 0 });
+    expect(
+      pissbettUnconfirmedFor('2829833', parsePissbettFinished(page([own, other]))!.events),
+    ).toMatchObject({ contested: true });
+    // A confirmed copy exists: that is a confirmed result, not an unconfirmed one.
+    const confirmedCopy = raw({ id: 2835115 });
+    expect(
+      pissbettUnconfirmedFor('2829833', parsePissbettFinished(page([own, confirmedCopy]))!.events),
+    ).toBeNull();
+    expect(
+      pissbettUnconfirmedFor('2829833', parsePissbettFinished(page([raw()]))!.events),
+    ).toBeNull();
   });
 
   it('doubts a score whose minutes do not add up, extra time, and a cup match without its minutes', () => {
@@ -235,6 +286,61 @@ describe('decideBoardResult (R16)', () => {
     expect(
       decide(null, parsedOne({}, { score: { FT: [2, 1], HT: [1, 0], M1: ['1'], M2: ['2'] } })),
     ).toEqual({ kind: 'doubtful', why: 'minutes' });
+  });
+
+  it('an unconfirmed score: 2 hours alone, 5 minutes with an agreeing source, held when contested', () => {
+    const u = parsedOne({}, { finalize: 0 });
+    const base = {
+      startTime: KICKOFF,
+      closeLeadMs: 5 * 60_000,
+      fixture: null,
+      mrp: null,
+      singleMs: 600_000,
+      twoMs: 300_000,
+      unconfirmedMs: 7_200_000,
+    } as const;
+    expect(
+      decideBoardResult({ ...base, unconfirmed: { result: u, contested: false } }),
+    ).toMatchObject({
+      kind: 'apply',
+      source: 'mr-p',
+      score: { home: 2, away: 1 },
+      confirmMs: 7_200_000,
+      mrp: 'unconfirmed',
+    });
+    expect(decideBoardResult({ ...base, unconfirmed: { result: u, contested: true } })).toEqual({
+      kind: 'disagrees',
+    });
+    const mrr = { ...u, confirmed: true };
+    expect(
+      decideBoardResult({
+        ...base,
+        unconfirmed: { result: u, contested: false },
+        other: { result: mrr, board: 'mr-r', scoreIs90: true },
+      }),
+    ).toMatchObject({ kind: 'apply', source: 'mr-r', confirmMs: 300_000, mrp: 'agrees' });
+    expect(
+      decideBoardResult({
+        ...base,
+        unconfirmed: { result: u, contested: false },
+        other: {
+          result: { ...mrr, fullTime: { home: 0, away: 0 } },
+          board: 'mr-r',
+          scoreIs90: true,
+        },
+      }),
+    ).toEqual({ kind: 'disagrees' });
+    // An early real kickoff still goes to a person; a confirmed score is never replaced by it.
+    expect(
+      decideBoardResult({
+        ...base,
+        startTime: new Date(KICKOFF.getTime() + 3_600_000),
+        unconfirmed: { result: u, contested: false },
+      }),
+    ).toEqual({ kind: 'late_kickoff' });
+    expect(
+      decideBoardResult({ ...base, mrp: mrr, unconfirmed: { result: u, contested: true } }),
+    ).toMatchObject({ kind: 'apply', mrp: 'alone', confirmMs: 600_000 });
   });
 
   it('never applies a score pissbett1 did not confirm, nor a score API-Football does not finish', () => {
