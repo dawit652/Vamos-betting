@@ -38,6 +38,9 @@ export interface PissbettFinished {
   league: string | null;
   team1Id: number | null;
   team2Id: number | null;
+  /** The teams as the board names them (to find another board's score of the same match). */
+  home?: string | null;
+  away?: string | null;
   fullTime: Score;
   /** Null when not given or not possible (more goals at half time than at the end). */
   halfTime: Score | null;
@@ -84,6 +87,14 @@ function finishedOf(value: unknown): PissbettFinished | null {
     league: league !== null && typeof league.name === 'string' ? league.name.trim() : null,
     team1Id: isObject(value.team1) ? int(value.team1.id) : null,
     team2Id: isObject(value.team2) ? int(value.team2.id) : null,
+    home:
+      isObject(value.team1) && typeof value.team1.name === 'string'
+        ? value.team1.name.trim()
+        : null,
+    away:
+      isObject(value.team2) && typeof value.team2.name === 'string'
+        ? value.team2.name.trim()
+        : null,
     fullTime,
     halfTime:
       half !== null && half.home <= fullTime.home && half.away <= fullTime.away ? half : null,
@@ -238,6 +249,12 @@ export function decideBoardResult(input: {
   board?: 'mr-p' | 'mr-r';
   /** True when the board's score is the 90-minute score by construction (mr-r's two halves). */
   scoreIs90?: boolean;
+  /**
+   * The other board's confirmed score of the same match (owner, 13 Dec 2026: "shared matches, compare
+   * both results to speed up settlement"), weighed only where API-Football has no match: the two
+   * agreeing settle after `twoMs`, disagreeing go to a person, and either alone after `singleMs`.
+   */
+  other?: { result: PissbettFinished; board: 'mr-p' | 'mr-r'; scoreIs90: boolean } | null;
 }): BoardResultDecision {
   const { fixture, singleMs, twoMs } = input;
   const mrp = input.mrp === 'unknown' ? null : input.mrp;
@@ -282,16 +299,32 @@ export function decideBoardResult(input: {
     }
     if (!(NOT_STARTED as readonly string[]).includes(fixture.status)) return { kind: 'wait' };
   }
-  if (fixture === 'unknown' || mrp === null) return { kind: 'wait' };
+  const other = input.other ?? null;
+  if (fixture === 'unknown' || (mrp === null && other === null)) return { kind: 'wait' };
   const closesAt = input.startTime.getTime() - input.closeLeadMs;
-  if (mrp.kickoff.getTime() < closesAt - LATE_KICKOFF_TOLERANCE_MS) return { kind: 'late_kickoff' };
-  const why = input.scoreIs90 === true ? null : pissbettResultDoubt(mrp);
+  const late = (r: PissbettFinished) => r.kickoff.getTime() < closesAt - LATE_KICKOFF_TOLERANCE_MS;
+  if (mrp !== null && other !== null) {
+    if (!sameScore(mrp.fullTime, other.result.fullTime)) return { kind: 'disagrees' };
+    if (late(mrp) || late(other.result)) return { kind: 'late_kickoff' };
+    return {
+      kind: 'apply',
+      source: input.board ?? 'mr-p',
+      score: mrp.fullTime,
+      halfTime: mrp.halfTime ?? other.result.halfTime,
+      confirmMs: twoMs,
+      mrp: 'agrees',
+    };
+  }
+  const one = mrp ?? other!.result;
+  const is90 = mrp !== null ? input.scoreIs90 === true : other!.scoreIs90;
+  if (late(one)) return { kind: 'late_kickoff' };
+  const why = is90 ? null : pissbettResultDoubt(one);
   if (why !== null) return { kind: 'doubtful', why };
   return {
     kind: 'apply',
-    source: input.board ?? 'mr-p',
-    score: mrp.fullTime,
-    halfTime: mrp.halfTime,
+    source: mrp !== null ? (input.board ?? 'mr-p') : other!.board,
+    score: one.fullTime,
+    halfTime: one.halfTime,
     confirmMs: singleMs,
     mrp: 'alone',
   };

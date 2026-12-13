@@ -32,6 +32,7 @@ import {
   pissbettFinishedEndpoint,
   pissbettResultFor,
   RESULTS_WINDOW_END_MS,
+  sameMatchLikely,
   SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
   type MrrResult,
@@ -321,9 +322,21 @@ export async function runBoardResults(
   }
 
   // Each board's own scores, for its own matches only (asked only when it has some pending).
-  const mrpRefs = pending.filter((e) => e.feedProvider === 'pissbett');
-  const mrpFinished = mrpRefs.length === 0 ? null : await readMrp(mrpRefs);
-  const mrrFinished = pending.some((e) => e.feedProvider === 'meribets') ? await readMrr() : null;
+  // Both boards are asked about every pending match: a match both list is compared (owner, 13 Dec).
+  const mrpFinished = ctx.config.scraper.pissbett.url === null ? null : await readMrp(pending);
+  const mrrFinished = await readMrr();
+  /** The other board's confirmed score of this match, found by names and kickoff. */
+  const otherOf = (
+    event: { home: string; away: string; kickoff: Date },
+    results: Iterable<PissbettFinished> | null,
+  ): PissbettFinished | null => {
+    if (results === null) return null;
+    for (const r of results) {
+      if (!r.confirmed || !r.home || !r.away) continue;
+      if (sameMatchLikely(event, { home: r.home, away: r.away, kickoff: r.kickoff })) return r;
+    }
+    return null;
+  };
   for (const event of pending) {
     const day = fixturesByDay.get(dayOf(event.kickoff));
     const found = day === undefined ? null : matchApiFootballFixture(event, day.fixtures);
@@ -340,6 +353,16 @@ export async function runBoardResults(
           ? 'unknown'
           : pissbettResultFor(event.feedRef, mrpFinished);
     if (own !== 'unknown' && own !== null) summary[board === 'mr-r' ? 'mrr' : 'mrp'] += 1;
+    const otherResult =
+      board === 'mr-r'
+        ? otherOf(event, mrpFinished)
+        : otherOf(event, mrrFinished === null ? null : mrrFinished.values());
+    const other =
+      otherResult === null
+        ? null
+        : board === 'mr-r'
+          ? { result: otherResult, board: 'mr-p' as const, scoreIs90: false }
+          : { result: otherResult, board: 'mr-r' as const, scoreIs90: true };
     const decision = decideBoardResult({
       startTime: event.kickoff,
       closeLeadMs: MARKET_CLOSE_LEAD_MS,
@@ -349,6 +372,7 @@ export async function runBoardResults(
       twoMs: BOARD_RESULT_AGREED_MS,
       board,
       scoreIs90: board === 'mr-r',
+      other,
     });
     if (decision.kind === 'wait') continue;
     if (decision.kind !== 'apply') {

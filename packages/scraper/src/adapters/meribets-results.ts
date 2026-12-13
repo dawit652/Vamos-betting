@@ -112,6 +112,8 @@ export function meribetsFinished(result: MrrResult): PissbettFinished | null {
     league: result.league,
     team1Id: null,
     team2Id: null,
+    home: result.home,
+    away: result.away,
     fullTime: { home: first.home + second.home, away: first.away + second.away },
     halfTime: first,
     minutes: { home: [], away: [] },

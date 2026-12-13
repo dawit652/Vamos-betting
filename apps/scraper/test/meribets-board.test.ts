@@ -406,10 +406,8 @@ describe('meribets odds through mr-r', () => {
           ],
         }),
       );
-      // mr-p is not asked about an mr-r match; mr-r has no score for it (yet).
-      const read = async () => {
-        throw new Error('mr-p asked');
-      };
+      // Neither board has a score for it (yet).
+      const read = async () => [];
       const noMrr = async () => new Map();
       expect(await runBoardResults(h.ctx, {}, read, noMrr)).toMatchObject({
         pending: 1,
@@ -461,9 +459,7 @@ describe('meribets odds through mr-r', () => {
         );
       };
       const mrr = () => readMrrResults(h.ctx, results);
-      const noMrp = async () => {
-        throw new Error('mr-p asked');
-      };
+      const noMrp = async () => [];
       expect(await runBoardResults(h.ctx, { apiFootball: false }, noMrp, mrr)).toMatchObject({
         pending: 1,
         matched: 0,
@@ -486,6 +482,72 @@ describe('meribets odds through mr-r', () => {
           `SELECT status, score_home, score_away FROM events WHERE feed_provider = 'meribets'`,
         ),
       ).toEqual([{ status: 'finished', score_home: 3, score_away: 1 }]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'results of a match both boards list: the same score from mr-p and mr-r settles in 5 minutes, different scores go to a person',
+    async () => {
+      await createdEvent();
+      await h.ctx.db.transaction((tx) => setMeribetsEvents(tx, { enabled: true }, actor));
+      const { fetchImpl } = serveMrr(new Date(h.now().getTime() - 2 * MINUTE));
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents?.created).toBe(1);
+      h.at(new Date(KICKOFF.getTime() + 2 * 3_600_000 + MINUTE));
+      const mrr = (home: number) => async () =>
+        new Map([
+          [
+            '31000002',
+            {
+              id: '31000002',
+              kickoff: KICKOFF,
+              leagueId: null,
+              league: 'Super League',
+              team1Id: null,
+              team2Id: null,
+              home: 'Nobody United',
+              away: 'Nowhere Town',
+              fullTime: { home, away: 0 },
+              halfTime: { home: 1, away: 0 },
+              minutes: { home: [], away: [] },
+              confirmed: true,
+            },
+          ],
+        ]);
+      // mr-p's finished match of the same pairing (its own id, its own names), 2:0.
+      const mrp = async () => [
+        {
+          id: '8002',
+          kickoff: KICKOFF,
+          leagueId: 53,
+          league: 'Super League',
+          team1Id: 3,
+          team2Id: 4,
+          home: 'Nobody United',
+          away: 'Nowhere Town',
+          fullTime: { home: 2, away: 0 },
+          halfTime: { home: 1, away: 0 },
+          minutes: { home: ['10', '60'], away: [] },
+          confirmed: true,
+        },
+      ];
+      const pass = { apiFootball: false };
+      // Different scores (mr-r 3:0, mr-p 2:0): a person.
+      expect(await runBoardResults(h.ctx, pass, mrp, mrr(3))).toMatchObject({
+        held: 1,
+        confirming: 0,
+      });
+      // The same score: settles 5 minutes after it stood.
+      expect(await runBoardResults(h.ctx, pass, mrp, mrr(2))).toMatchObject({ confirming: 1 });
+      h.advance(4 * MINUTE);
+      expect((await runBoardResults(h.ctx, pass, mrp, mrr(2))).applied).toBe(0);
+      h.advance(2 * MINUTE);
+      expect((await runBoardResults(h.ctx, pass, mrp, mrr(2))).applied).toBe(1);
+      expect(
+        await rows(
+          `SELECT status, score_home, score_away FROM events WHERE feed_provider = 'meribets'`,
+        ),
+      ).toEqual([{ status: 'finished', score_home: 2, score_away: 0 }]);
     },
     TEST_TIMEOUT,
   );
