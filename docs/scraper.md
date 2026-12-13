@@ -937,7 +937,13 @@ MIN_RATING_MATCHES` (or `manual = 1`, set by a trader). Neutral default
   closes `ratings_uncalibrated` and asks to open, F7b and a person may open it (O1m's
   `backedByMarket` and `assertScrapedEventMayOpen` accept the board key in any competition), and A2
   suspends it (`market_lapsed`) as soon as the board is no longer fresh. Calibrated teams keep the
-  model with `boardRule`.
+  model with `boardRule`. Removed with Hulusport on 11 Dec 2026; **restored for mr-p and mr-r on 13
+  Dec 2026** (owner: "if mr-p or mr-r provide price take their price by compare the better one, if one
+  of them have the price take that price", after the Conference League matches stayed closed on our
+  model's prices): of the boards whose pricing switch is on (`pissbett_pricing`, `meribets_pricing`)
+  and whose prices are fresh (`pissbettPricesMaxAgeMs`, `meribetsPricesMaxAgeMs`), the better one
+  (more markets, then fresher, as `betterBoard`) prices the whole book (`o1hBoard`, `boardPrice`); a
+  person's "Open betting" accepts it the same way (`backedByBoard` in the API).
 - **O1m Market backing (2026-11, R-1 of `docs/feed-quality-plan.md`).** Opening betting (F7b, a
   trader's "Open betting" and the Trading switch) needs O1 **or** O1m. O1m: its competition's policy
   takes market prices, the event's stored prices

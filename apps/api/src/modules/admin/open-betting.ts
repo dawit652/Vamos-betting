@@ -1,4 +1,5 @@
 import {
+  isBoardPricedKey,
   MARKET_PRICING_KEY_PREFIX,
   marketConsensus,
   SCRAPED_FEED_PROVIDER,
@@ -6,8 +7,10 @@ import {
 } from '@vamos/core';
 import {
   consensusRows,
+  getBoardPricing,
   getCompetitionPolicy,
   getTeamRatings,
+  latestBoardOdds,
   latestMarketOdds,
   listEventPricing,
   marketsWithSelections,
@@ -15,11 +18,14 @@ import {
   type DbTransaction,
 } from '@vamos/db';
 import { events, teams } from '@vamos/db/schema';
+import { boardGoalsFit, type BoardMarketInput } from '@vamos/feed';
 import {
   checkMarkets,
   isCalibrated,
   MARKET_ODDS_MAX_AGE_MS,
   marketBacksOpening,
+  meribetsPricesMaxAgeMs,
+  pissbettPricesMaxAgeMs,
   type GateMarket,
 } from '@vamos/scraper';
 import { eq, inArray } from 'drizzle-orm';
@@ -58,6 +64,32 @@ async function backedByMarket(
 }
 
 /**
+ * Rule O1h for a person (for mr-p and mr-r since 13 Dec 2026): the event's stored prices were made
+ * from a board (its pricing stamp is a board-priced key), and a board whose pricing switch is on is
+ * linked to it, still fresh, and explains its own prices (boardGoalsFit), as the scraper requires
+ * before it opens one.
+ */
+async function backedByBoard(
+  exec: DbExecutor,
+  eventId: string,
+  start: Date,
+  now: Date,
+): Promise<boolean> {
+  const stamp = (await listEventPricing(exec, [eventId])).get(eventId);
+  if (!isBoardPricedKey(stamp?.ratingsKey)) return false;
+  for (const board of ['pissbett', 'meribets'] as const) {
+    if (!(await getBoardPricing(exec, board)).enabled) continue;
+    const maxAgeMs =
+      board === 'pissbett'
+        ? pissbettPricesMaxAgeMs(start, now)
+        : meribetsPricesMaxAgeMs(start, now);
+    const odds = await latestBoardOdds(exec, { eventId, now, maxAgeMs, board });
+    if (odds !== null && boardGoalsFit(odds.markets as BoardMarketInput[]) !== null) return true;
+  }
+  return false;
+}
+
+/**
  * The calibration and price checks of the data scraper (rules O1 and O2), for a person who opens
  * betting by hand on an event the scraper created. The scraper's own route for this (a review item
  * of kind odds_approval) only exists once both checks passed; this is the same promise for the
@@ -69,7 +101,7 @@ async function backedByMarket(
  * - `teams_uncalibrated`: a team's ratings were never reviewed (O1), the same test the scraper uses
  *   before it prices a fixture, and the event's prices do not come from a market strong enough to
  *   stand in for them (O1m: a market-priced competition, prices made from the market, 3 distinct
- *   books in its fresh 1X2, one sharp);
+ *   books in its fresh 1X2, one sharp; O1h: prices made from a fresh board, mr-p or mr-r);
  * - `prices_failed_checks`: the prices that would become bettable (the event's open and suspended
  *   markets) fail the sanity checks (O2), or there are none.
  *
@@ -89,6 +121,7 @@ export async function assertScrapedEventMayOpen(
       competitionId: events.competitionId,
       homeTeamId: events.homeTeamId,
       awayTeamId: events.awayTeamId,
+      startTime: events.startTime,
     })
     .from(events)
     .where(eq(events.id, eventId))
@@ -102,13 +135,17 @@ export async function assertScrapedEventMayOpen(
   const unreviewed = [event.homeTeamId, event.awayTeamId].filter(
     (id) => !isCalibrated(rated.get(id)?.ratings ?? null, minRatingMatches),
   );
-  if (unreviewed.length > 0 && !(await backedByMarket(tx, eventId, event.competitionId, now))) {
+  if (
+    unreviewed.length > 0 &&
+    !(await backedByMarket(tx, eventId, event.competitionId, now)) &&
+    !(await backedByBoard(tx, eventId, event.startTime, now))
+  ) {
     const labels = await teamLabels(tx, unreviewed);
     const names = unreviewed.map((id) => labels.get(id) ?? id);
     throw unprocessable(
       'teams_uncalibrated',
       `Betting cannot open until the ratings of ${names.join(' and ')} have been reviewed, ` +
-        'or the prices come from at least 3 bookmakers including a sharp one',
+        'or the prices come from at least 3 bookmakers including a sharp one, or from mr-p or mr-r',
       { teams: unreviewed.map((id, index) => ({ id, name: names[index] })) },
     );
   }

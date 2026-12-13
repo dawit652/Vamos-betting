@@ -114,8 +114,14 @@ export interface BoardResultsPassOptions {
 }
 /** Kickoff days asked per pass (each is one request). */
 const MAX_DAYS_PER_PASS = 4;
-/** finished-events pages read through mr-p per pass at most (each is one call upstream). */
-const MAX_MRP_PAGES_PER_PASS = 6;
+/**
+ * finished-events pages read through mr-p per pass at most (each is one call upstream). pissbett1
+ * lists the newest kickoff first, so a cap the day outgrows hides the oldest matches for good: on
+ * Saturday 12 Dec 2026 it listed 786 finished matches between 09:00 and 20:00 UTC, and the cap of 6
+ * pages (600) left matches like Trinity Starlets (position 748) without a result. 20 pages cover a
+ * full Saturday.
+ */
+const MAX_MRP_PAGES_PER_PASS = 20;
 /** Kickoffs further apart than this are asked in separate ranges (no pages of empty hours). */
 const MRP_RANGE_GAP_MS = 2 * HOUR_MS;
 /** A range reaches this far before its first and after its last kickoff (a moved match is found). */
