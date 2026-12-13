@@ -125,6 +125,38 @@ export async function findEventByTeams(
   return found.length === 1 ? (found[0]?.id ?? null) : null;
 }
 
+/**
+ * Our scraped events with `teamId` on `side` and a start within `windowMs` of the kickoff (at most 5):
+ * the candidates of a one-team link (`oneTeamLink` in @vamos/scraper) for a board match whose other
+ * name resolved to nothing.
+ */
+export async function eventsWithTeamOnSide(
+  exec: DbExecutor,
+  match: { teamId: string; side: 'home' | 'away'; kickoff: Date },
+  windowMs: number,
+): Promise<
+  Array<{ id: string; homeTeamId: string | null; awayTeamId: string | null; startTime: Date }>
+> {
+  const column = match.side === 'home' ? events.homeTeamId : events.awayTeamId;
+  return exec
+    .select({
+      id: events.id,
+      homeTeamId: events.homeTeamId,
+      awayTeamId: events.awayTeamId,
+      startTime: events.startTime,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.feedProvider, SCRAPED_FEED_PROVIDER),
+        eq(column, match.teamId),
+        gte(events.startTime, new Date(match.kickoff.getTime() - windowMs)),
+        sql`${events.startTime} <= ${new Date(match.kickoff.getTime() + windowMs).toISOString()}::timestamptz`,
+      ),
+    )
+    .limit(5);
+}
+
 export interface LatestBoardOdds {
   sourceKey: string;
   markets: BoardMarketJson[];

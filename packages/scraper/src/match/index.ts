@@ -40,3 +40,5 @@ export type {
   Unbound,
   UnboundReason,
 } from './bind';
+export { ONE_TEAM_LINK_WINDOW_MS, oneTeamLink, sameTeamSide } from './one-team-link';
+export type { OneTeamBoardMatch, OneTeamCandidate, OneTeamLink } from './one-team-link';

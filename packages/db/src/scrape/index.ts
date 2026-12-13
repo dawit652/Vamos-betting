@@ -96,6 +96,7 @@ export {
 export {
   boardOddsSummary,
   boardOddsTimes,
+  eventsWithTeamOnSide,
   findEventByTeams,
   freshBoardKeys,
   getBoardPricing,

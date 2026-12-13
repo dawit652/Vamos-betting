@@ -691,8 +691,8 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
 - **R17 the boards' final scores settle our own matches too** (owner, 13 Dec 2026: "yes to both, use
   board results for our leagues too", as API-Football's subscription ends; "result settlement should
   be 100% accurate and less than 20 minutes"). Each board row linked to one of our events
-  (`scrape_board_odds.event_id`, the same two teams in the same order: a board listing them the other
-  way round is not asked) gives the board's own id of the match. The board results pass
+  (`scrape_board_odds.event_id`, the same two teams in the same order - or one of them by B1 below: a
+  board listing them the other way round is not asked) gives the board's own id of the match. The board results pass
   (`runBoardResults`, every 2 minutes) asks for those matches' final scores by that id (pissbett1's
   finished-events through mr-p, in the same read as for its own matches; meribets' results through
   mr-r) and writes each **confirmed** score as a result observation of the board's source
@@ -715,6 +715,24 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     one does. Code: `ourEventsOnBoards` (packages/db), `recordOurBoardResults`
     (`apps/scraper/src/tasks/board-our-results.ts`). The Feed page never calls such a pushed source
     stale for time alone (it writes only when a board has a score of ours); its failures still show.
+
+- **B1 One-team links** (owner, 13 Dec 2026: "why linked to nahubet matches are small, fix gaps").
+  The board readers (mr-p, mr-r) link a match to our event with the same two teams, in the same
+  order, within `MARKET_ODDS_LINK_WINDOW_MS`; a name of one side that resolves to nothing (N2) left
+  the match unlinked for good - 94 of mr-p's 462 upcoming matches linked to nothing on 13 Dec, about
+  40 over one name: "AC Milan v Como Calcio" (ours "Como 1907"), "SV Elversberg 07 v Hamburger SV"
+  ("SV 07 Elversberg"), "Benfica v Sporting Braga" ("Braga"), "Lyon v Olympique Marseille". Now, when
+  ONE side resolved and the other did not resolve at all, the match links to our event when exactly
+  one event of ours has that team on the same side within `ONE_TEAM_LINK_WINDOW_MS` (3 h) of the
+  kickoff - a team does not play twice within hours - and the board's other name is that event's
+  other team: `sameTeamName` (as the results use) or N3 similarity of at least 0.6, with no reserve,
+  youth, women's or national mark on one side only (`variantConflict`). The row then takes our
+  event's two teams. Never home against away, never when the other side resolved to another team,
+  never with two candidate events: all of it fails closed. It writes no alias and opens no item.
+  Code: `oneTeamLink` (packages/scraper), `eventsWithTeamOnSide` (packages/db), `linkByOneTeam`
+  (`apps/scraper/src/pipeline/board-link.ts`); each read logs `linkedByOneTeam`. The rest of the 94
+  were matches we do not list (cups, other leagues, kickoffs beyond our own fixtures' horizon): job 2
+  of `docs/plans/handover-2026-12-13-mr-r.md`.
 
 #### Trust and the result ladder in shadow
 

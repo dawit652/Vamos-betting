@@ -5,7 +5,11 @@ import { sweepPissbettEvents } from '../src/pipeline/board-events';
 import { betterBoard, priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { readMrpResults, runBoardResults } from '../src/tasks/board-results';
-import { pissbettReadWanted, readPissbettBoard } from '../src/tasks/pissbett';
+import {
+  newPissbettReaderState,
+  pissbettReadWanted,
+  readPissbettBoard,
+} from '../src/tasks/pissbett';
 import {
   ARSENAL_CHELSEA_JSON,
   ARSENAL_CHELSEA_OF,
@@ -61,8 +65,11 @@ const market = (code: string, prices: Record<string, number>, handicap = '') => 
   prices: Object.entries(prices).map(([c, rate]) => ({ code: c, rate, blocked: 0 })),
 });
 
-/** mr-p's messages: the menu, then a snapshot of two top events (ours, and an unknown one). */
-function serveMrp(sentAt: Date) {
+/**
+ * mr-p's messages: the menu, then a snapshot of two top events (ours, and an unknown one). `names`
+ * renames pissbett1's teams by id (1 Arsenal, 2 Chelsea).
+ */
+function serveMrp(sentAt: Date, names: Record<number, string> = {}) {
   const seen: string[] = [];
   const event = (id: number, team1: number, team2: number, league = 52, country = 47) => ({
     id,
@@ -107,8 +114,8 @@ function serveMrp(sentAt: Date) {
         action: 'subscribeToTopEvents',
         serverSentAt: sentAt.getTime(),
         teams: [
-          { id: 1, name: 'Arsenal' },
-          { id: 2, name: 'Chelsea' },
+          { id: 1, name: names[1] ?? 'Arsenal' },
+          { id: 2, name: names[2] ?? 'Chelsea' },
           { id: 3, name: 'Nobody United' },
           { id: 4, name: 'Nowhere Town' },
         ],
@@ -174,6 +181,37 @@ describe('pissbett1 odds through mr-p', () => {
       ]);
       await readPissbettBoard(h.ctx, fetchImpl);
       expect(seen).toEqual([`${MRP}/api/ws/messages`, `${MRP}/api/ws/messages?since=4&session=7`]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'links a match whose one name does not resolve by its other team (B1), and only when the name is our team',
+    async () => {
+      const eventId = await createdEvent();
+      const sentAt = new Date(h.now().getTime() - 2 * MINUTE);
+      const renamed = await readPissbettBoard(
+        h.ctx,
+        serveMrp(sentAt, { 2: 'Chelsea London' }).fetchImpl,
+      );
+      expect(renamed).toMatchObject({ matches: 2, linked: 1, unresolved: 2, linkedByOneTeam: 1 });
+      const stored = await rows<{ event_id: string | null; home: boolean; away: boolean }>(
+        `SELECT event_id, home_team_id IS NOT NULL AS home, away_team_id IS NOT NULL AS away
+           FROM scrape_board_odds WHERE source_key = 'pissbett:8001'`,
+      );
+      // The row takes our event's two teams.
+      expect(stored).toEqual([{ event_id: eventId, home: true, away: true }]);
+
+      // Another club in Chelsea's place: not ours, nothing is linked.
+      const other = await readPissbettBoard(
+        h.ctx,
+        serveMrp(new Date(sentAt.getTime() + MINUTE), { 2: 'Nobody Rovers' }).fetchImpl,
+        newPissbettReaderState(),
+      );
+      expect(other).toMatchObject({ linked: 0, linkedByOneTeam: 0 });
+      expect(
+        await rows(`SELECT event_id FROM scrape_board_odds WHERE source_key = 'pissbett:8001'`),
+      ).toEqual([{ event_id: null }]);
     },
     TEST_TIMEOUT,
   );

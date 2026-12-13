@@ -28,6 +28,7 @@ import {
   type BoardEntry,
   type BoardPassSummary,
 } from '../pipeline/board-events';
+import { linkByOneTeam } from '../pipeline/board-link';
 import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run-source';
 
 /**
@@ -43,7 +44,9 @@ import { aliasIndexCache, resolveNames, type UnknownName } from '../pipeline/run
  * their own (board-events.ts, phase 2 of the plan).
  *
  * Team names resolve as every source's do (rule N2: aliases, catalogue names, the name without its
- * legal form); a name that does not resolve leaves the match unlinked.
+ * legal form). A match whose one name does not resolve links by its other team when exactly one of
+ * our events has that team on the same side at that kickoff and the name is that event's other team
+ * (linkByOneTeam, 13 Dec 2026); otherwise it stays unlinked.
  */
 
 const FETCH_TIMEOUT_MS = 30_000;
@@ -74,6 +77,8 @@ export interface PissbettReadSummary {
   linked: number;
   /** Matches whose team names did not both resolve. */
   unresolved: number;
+  /** Of them, linked by their one resolved team (linkByOneTeam). */
+  linkedByOneTeam: number;
   /** Matches without markets, live, blocked or past their kickoff: not stored. */
   skipped: number;
   /** Matches whose teams or league the menu does not name yet. */
@@ -99,6 +104,7 @@ export async function readPissbettBoard(
     matches: 0,
     linked: 0,
     unresolved: 0,
+    linkedByOneTeam: 0,
     skipped: 0,
     unnamed: 0,
     pages: 0,
@@ -168,24 +174,25 @@ export async function readPissbettBoard(
       unknown,
     );
     let eventId: string | null = null;
-    if (ids.homeTeamId !== null && ids.awayTeamId !== null && ids.homeTeamId !== ids.awayTeamId) {
+    const sameTeam = ids.homeTeamId !== null && ids.homeTeamId === ids.awayTeamId;
+    let homeTeamId = sameTeam ? null : ids.homeTeamId;
+    let awayTeamId = sameTeam ? null : ids.awayTeamId;
+    if (homeTeamId !== null && awayTeamId !== null) {
       eventId = await findEventByTeams(
         ctx.db,
-        { homeTeamId: ids.homeTeamId, awayTeamId: ids.awayTeamId, kickoff: match.kickoff },
+        { homeTeamId, awayTeamId, kickoff: match.kickoff },
         MARKET_ODDS_LINK_WINDOW_MS,
       );
     } else {
       summary.unresolved += 1;
+      const link = await linkByOneTeam(ctx, index, match, { homeTeamId, awayTeamId });
+      if (link !== null) {
+        ({ eventId, homeTeamId, awayTeamId } = link);
+        summary.linkedByOneTeam += 1;
+      }
     }
     if (eventId !== null) summary.linked += 1;
-    const sameTeam = ids.homeTeamId !== null && ids.homeTeamId === ids.awayTeamId;
-    entries.push({
-      match,
-      competitionId: ids.competitionId,
-      homeTeamId: sameTeam ? null : ids.homeTeamId,
-      awayTeamId: sameTeam ? null : ids.awayTeamId,
-      eventId,
-    });
+    entries.push({ match, competitionId: ids.competitionId, homeTeamId, awayTeamId, eventId });
     rows.push({
       sourceKey: `${PISSBETT_BOARD}:${match.id}`,
       board: 'pissbett',
@@ -193,8 +200,8 @@ export async function readPissbettBoard(
       homeRaw: match.home,
       awayRaw: match.away,
       kickoff: match.kickoff,
-      homeTeamId: sameTeam ? null : ids.homeTeamId,
-      awayTeamId: sameTeam ? null : ids.awayTeamId,
+      homeTeamId,
+      awayTeamId,
       eventId,
       markets: match.markets.map((m) => ({ type: m.type, line: m.line, prices: m.prices })),
       pricesAt: match.pricesAt,
