@@ -2,7 +2,7 @@
 
 Written 13 December 2026. Status: **phases 1 and 2 built** (tests, typecheck, lint green) on branch
 `claude/mr-r-board` (on the server's `claude/mr-p-results`, `85bbd9fb`; worktree `../vamos-mr-p-results`),
-pushed, not deployed; the compose and env-example lines wait for the owner's yes (below). Phase 3 left. Before every push:
+pushed, not deployed (the compose and env-example lines done with the owner's yes, 13 Dec). Phase 3 left. Before every push:
 `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`.
 
 ## The owner's request (13 Dec 2026)
@@ -77,14 +77,6 @@ finishedAt, corrections, seq }`, polled with `?since=<next>`. Checked on 52 real
    **Left:** one league both boards list can still show twice (each board's own competition).
 3. **mr-r's results**: `/api/results` read with its cursor; R16 for mr-r-only matches; board agreement
    (mr-p and mr-r) settles shared board matches in 5 minutes.
-
-## Waiting for the owner's yes (the auto-mode classifier stops these edits)
-
-`infra/docker-compose.prod.yml`: drop the four `SCRAPER_NAROBET_*` lines of the scraper settings and
-`SCRAPER_NAROBET_TOKEN`; add `SCRAPER_MERIBETS_URL: '${SCRAPER_MERIBETS_URL:-}'` and
-`SCRAPER_MERIBETS_INTERVAL_SECONDS: '${SCRAPER_MERIBETS_INTERVAL_SECONDS:-120}'` after the
-`SCRAPER_PISSBETT_*` ones, and `SCRAPER_MERIBETS_TOKEN: '${SCRAPER_MERIBETS_TOKEN:-}'` after
-`SCRAPER_PISSBETT_TOKEN` (scraper service only). `infra/env.prod.example`: the same three as comments.
 
 ## Deploy (by the owner; never by a session)
 
