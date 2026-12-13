@@ -1,4 +1,12 @@
-# Remaining tasks (read this first; updated 10 Dec 2026)
+# Remaining tasks (read this first; updated 13 Dec 2026)
+
+**13 Dec: mr-r (meribets) replaces mr-z (owner: "remove mr-z and integrate mr-r in place of it").**
+Branch `claude/mr-r-board` (on the server's `claude/mr-p-results`), pushed, not deployed: phases 1
+and 2 of docs/plans/mr-r-board.md (mr-r reader, prices, mr-r-only matches, panel, agent tools, mr-z
+removed, takeover when a board is off or down). **Waiting:** the owner's yes to edit
+`infra/docker-compose.prod.yml` and `infra/env.prod.example` (the plan lists the lines), then
+install-mr-r.sh and the deploy. **Next:** phase 3 (mr-r's results); one league both boards list
+still shows twice. Everything about mr-z below is history.
 
 **HANDOVER, 10 Dec: mr-z1 replaces mr-z (owner: "remove mr-z and integrate mr-z1 in place of
 it").** Pushed as branch `claude/mr-z1-in-place-of-mr-z` (on the server's
