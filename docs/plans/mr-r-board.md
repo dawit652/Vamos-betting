@@ -94,9 +94,18 @@ finishedAt, corrections, seq }`, polled with `?since=<next>`. Checked on 52 real
      person (and with API-Football still answering, it is weighed as now). The board scores of our
      match: its linked rows (`scrape_board_odds.event_id`) give each board's ref; mr-p's
      finished-events by id, mr-r's results by id.
+   - Where: our matches' results are decided by `decideResult` in `packages/scraper/src/gates/result.ts`
+     (R4 two agreeing upstreams, R5a score basis, R6a one upstream that may decide alone, "any other
+     lone source waits 45 minutes"): feed mr-p's and mr-r's final scores of our matches in as two more
+     upstreams (each board's own match id from `scrape_board_odds` rows linked by `event_id`), allow
+     each to decide alone after 10 minutes like API-Football (R6a), mr-r's score being its two halves
+     (no extra time); keep R5a for cups (mr-p's FT may include extra time: per-match basis only).
    - **Board matches in our leagues are listed** (until now "never in our league or with our
      team"): a board match in one of our leagues that we do not list ourselves becomes our match in
-     our competition, with our teams (names resolved as now), priced by the boards.
+     our competition, with our teams (names resolved as now), priced by the boards. Where: `syncBoard` in
+     `apps/scraper/src/pipeline/board-events.ts` skips a league in `ours` and a match with a team of
+     ours (`sideOf` 'ours'); such a match should become a scraped event of ours instead (our
+     competition and teams), only when no source of ours lists it (findEventByTeams finds none).
 3. One league both boards list can still show twice (each board's own competition).
 
 ## Deploy (by the owner; never by a session)
