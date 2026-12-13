@@ -3,10 +3,10 @@
 **13 Dec: mr-r (meribets) replaces mr-z (owner: "remove mr-z and integrate mr-r in place of it").**
 Branch `claude/mr-r-board` (on the server's `claude/mr-p-results`), pushed, not deployed: phases 1
 and 2 of docs/plans/mr-r-board.md (mr-r reader, prices, mr-r-only matches, panel, agent tools, mr-z
-removed, takeover when a board is off or down). **Waiting:** the owner's yes to edit
-`infra/docker-compose.prod.yml` and `infra/env.prod.example` (the plan lists the lines), then
-install-mr-r.sh and the deploy. **Next:** phase 3 (mr-r's results); one league both boards list
-still shows twice. Everything about mr-z below is history.
+removed, takeover when a board is off or down). Phase 3 too (mr-r's own results, mr-p and mr-r compared on shared matches, results without
+API-Football). The owner has the three deploy commands. **Next:** team logos for new teams from
+API-Football, mr-p or mr-r, stored for good; our own leagues without API-Football (owner to decide).
+See the plan's "Next". Everything about mr-z below is history.
 
 **HANDOVER, 10 Dec: mr-z1 replaces mr-z (owner: "remove mr-z and integrate mr-z1 in place of
 it").** Pushed as branch `claude/mr-z1-in-place-of-mr-z` (on the server's

@@ -1,8 +1,6 @@
 # mr-r (meribets) in place of mr-z (Narobet)
 
-Written 13 December 2026. Status: **phases 1 and 2 built** (tests, typecheck, lint green) on branch
-`claude/mr-r-board` (on the server's `claude/mr-p-results`, `85bbd9fb`; worktree `../vamos-mr-p-results`),
-pushed, not deployed (the compose and env-example lines done with the owner's yes, 13 Dec). Phase 3 left. Before every push:
+Written 13 December 2026. Status: **phases 1 to 3 built** (tests, typecheck, lint green) on branch `claude/mr-r-board` (on the server's `claude/mr-p-results`, `85bbd9fb`; worktree `../vamos-mr-p-results`), pushed, not deployed (the compose and env-example lines done with the owner's yes, 13 Dec). Before every push:
 `git fetch origin live/nahubet-new-2026-11-15 && git merge-base --is-ancestor FETCH_HEAD HEAD`.
 
 ## The owner's request (13 Dec 2026)
@@ -75,8 +73,24 @@ finishedAt, corrections, seq }`, polled with `?since=<next>`. Checked on 52 real
    never a second copy. A league named like another board's is no longer taken for ours. mr-z's
    upcoming matches nobody takes over are suspended every pass (`sweepRetiredBoardEvents`).
    **Left:** one league both boards list can still show twice (each board's own competition).
-3. **mr-r's results**: `/api/results` read with its cursor; R16 for mr-r-only matches; board agreement
-   (mr-p and mr-r) settles shared board matches in 5 minutes.
+3. **Results** (built 13 Dec): mr-r's `/api/results` read from its cursor (90-minute score = `1H` +
+   `2H`). Each board's own score settles its own matches after 10 minutes (owner: "mr-r-only matches
+   get their result from its own"); where API-Football has no match, the other board's score of the
+   same match (names and kickoff) is compared: the same score settles after 5 minutes, different
+   scores go to a person, either alone after 10. **API-Football ends** (owner, 13 Dec): the results
+   task runs without its key (then API-Football has no match at all); mr-z's leftover matches
+   (fixture ids) then wait for a person.
+
+## Next (owner, 13 Dec 2026)
+
+1. **Team logos for new teams, stored for good**: the team-logos task (docs/plans/team-logos.md)
+   keeps 64 px PNGs in `team_logos` for teams with an API-Football id. Wanted: logos of new teams
+   (board teams too) from API-Football while it lasts, and from mr-p (finished-events' `team1.logo`,
+   the board's team data) or mr-r. Run a full pass before the subscription ends.
+2. **Without API-Football, our own leagues** need another source: their fixtures (apifootball-bydate),
+   prices (apifootball-odds-*) and results (R5a/R6a) come from it. Owner to decide: board results for
+   our matches too (mr-p and mr-r agreeing), and board matches listed in our leagues.
+3. One league both boards list can still show twice (each board's own competition).
 
 ## Deploy (by the owner; never by a session)
 
