@@ -200,7 +200,7 @@ export type BoardResultDecision =
   | {
       kind: 'apply';
       /** Whose score is applied. */
-      source: 'api-football' | 'mr-p';
+      source: 'api-football' | 'mr-p' | 'mr-r';
       score: Score;
       halfTime: Score | null;
       /** How long the score must have stood before it settles. */
@@ -230,9 +230,14 @@ export function decideBoardResult(input: {
   startTime: Date;
   closeLeadMs: number;
   fixture: ApiFootballFixture | null | 'unknown';
+  /** The board's own result (pissbett1's for mr-p's matches, meribets' for mr-r's). */
   mrp: PissbettFinished | null | 'unknown';
   singleMs: number;
   twoMs: number;
+  /** Whose own result it is (default mr-p). */
+  board?: 'mr-p' | 'mr-r';
+  /** True when the board's score is the 90-minute score by construction (mr-r's two halves). */
+  scoreIs90?: boolean;
 }): BoardResultDecision {
   const { fixture, singleMs, twoMs } = input;
   const mrp = input.mrp === 'unknown' ? null : input.mrp;
@@ -280,11 +285,11 @@ export function decideBoardResult(input: {
   if (fixture === 'unknown' || mrp === null) return { kind: 'wait' };
   const closesAt = input.startTime.getTime() - input.closeLeadMs;
   if (mrp.kickoff.getTime() < closesAt - LATE_KICKOFF_TOLERANCE_MS) return { kind: 'late_kickoff' };
-  const why = pissbettResultDoubt(mrp);
+  const why = input.scoreIs90 === true ? null : pissbettResultDoubt(mrp);
   if (why !== null) return { kind: 'doubtful', why };
   return {
     kind: 'apply',
-    source: 'mr-p',
+    source: input.board ?? 'mr-p',
     score: mrp.fullTime,
     halfTime: mrp.halfTime,
     confirmMs: singleMs,

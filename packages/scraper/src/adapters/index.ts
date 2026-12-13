@@ -86,6 +86,8 @@ export {
   parseMrrTopPage,
 } from './meribets';
 export type { MrrTopMatch, MrrTopPage, MrrTopState } from './meribets';
+export { meribetsFinished, mrrResultsPath, parseMrrResultsPage } from './meribets-results';
+export type { MrrResult, MrrResultsPage } from './meribets-results';
 export {
   API_FOOTBALL_FINISHED,
   API_FOOTBALL_HOST,

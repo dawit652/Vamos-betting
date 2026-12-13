@@ -22,6 +22,9 @@ import {
   HOUR_MS,
   MARKET_CLOSE_LEAD_MS,
   matchApiFootballFixture,
+  meribetsFinished,
+  mrrResultsPath,
+  parseMrrResultsPage,
   MIN_MATCH_DURATION_MS,
   parseApiFootballFixtures,
   parsePissbettFinished,
@@ -31,12 +34,14 @@ import {
   RESULTS_WINDOW_END_MS,
   SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
+  type MrrResult,
   type PissbettFinished,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import { publishAfterCommit } from '../lib/publish';
 import { auditScraper } from '../pipeline/common';
+import { mrrGet } from './meribets';
 import { mrpGet, type FetchLike } from './pissbett';
 
 /**
@@ -87,11 +92,18 @@ export const MRP_RESULTS_MAX_AGE_MS = DAY_MS;
 export const MRP_ONLY_FIXTURE_ID = 0;
 /** The status recorded for a score that only pissbett1 gave. */
 export const MRP_ONLY_STATUS = 'mr-p';
+/** The status recorded for a score that only meribets gave. */
+export const MRR_ONLY_STATUS = 'mr-r';
 
 /** Which pending matches a pass asks about: by default all of BOARD_RESULT_WINDOW_MS. */
 export interface BoardResultsPassOptions {
   /** Only matches that kicked off at most this long ago (the 2-minute pass: the result window). */
   readonly maxAgeMs?: number;
+  /**
+   * False without API-Football's key (owner, 13 Dec 2026: the subscription ends): it is not asked,
+   * and has no match at all, so each board's own score decides. Default true.
+   */
+  apiFootball?: boolean;
 }
 /** Kickoff days asked per pass (each is one request). */
 const MAX_DAYS_PER_PASS = 4;
@@ -108,11 +120,15 @@ export interface BoardResultsSummary {
   matched: number;
   /** With a result pissbett1 confirmed (mr-p). */
   mrp: number;
+  /** With a final score meribets gave (mr-r). */
+  mrr: number;
   /** A finished score seen, waiting to stand long enough. */
   confirming: number;
   applied: number;
   /** Of them, on pissbett1's score alone (API-Football does not have the match). */
   appliedFromMrp: number;
+  /** Of them, on meribets' score alone. */
+  appliedFromMrr: number;
   /** Left to a person: the two disagree, a kickoff before our betting closed, a doubtful score. */
   held: number;
   /** Requests that did not give fixtures (key missing or refused, limit, network). */
@@ -129,6 +145,54 @@ export interface MrpResultRef {
 export type MrpResultsReader = (
   refs: readonly MrpResultRef[],
 ) => Promise<readonly PissbettFinished[] | null>;
+
+/** Reads meribets' final scores (by its match id); null when mr-r is not configured or did not answer. */
+export type MrrResultsReader = () => Promise<ReadonlyMap<string, PissbettFinished> | null>;
+
+/** mr-r's results read so far (its cursor and every result it kept), per scraper context. */
+const mrrStates = new WeakMap<object, { next: number | null; results: Map<string, MrrResult> }>();
+/** Results older than this (by kickoff) are forgotten (mr-r keeps them 48 hours). */
+const MRR_RESULTS_KEEP_MS = 4 * DAY_MS;
+
+/**
+ * meribets' confirmed final scores through mr-r (`/api/results`, read on from its cursor; a reset
+ * starts over), as meribetsFinished makes them: the 90-minute score of its two halves.
+ */
+export async function readMrrResults(
+  ctx: ScraperContext,
+  fetchImpl?: FetchLike,
+): Promise<ReadonlyMap<string, PissbettFinished> | null> {
+  if (ctx.config.scraper.meribets.url === null) return null;
+  let state = mrrStates.get(ctx);
+  if (state === undefined) {
+    state = { next: null, results: new Map() };
+    mrrStates.set(ctx, state);
+  }
+  try {
+    for (let pages = 0; pages < 5; pages++) {
+      const page = parseMrrResultsPage(await mrrGet(ctx, mrrResultsPath(state.next), fetchImpl));
+      if (page === null) throw new Error('mr-r: the answer is not its results');
+      if (state.next === null || page.reset) state.results = new Map();
+      for (const result of page.results) state.results.set(result.id, result);
+      state.next = page.next;
+      if (!page.more) break;
+    }
+  } catch (error) {
+    ctx.logger.warn({ err: (error as Error).message }, 'mr-r results not read');
+    return null;
+  }
+  const oldest = ctx.clock().getTime() - MRR_RESULTS_KEEP_MS;
+  const out = new Map<string, PissbettFinished>();
+  for (const [id, result] of state.results) {
+    if (result.kickoff !== null && result.kickoff.getTime() < oldest) {
+      state.results.delete(id);
+      continue;
+    }
+    const finished = meribetsFinished(result);
+    if (finished !== null && finished.confirmed) out.set(id, finished);
+  }
+  return out;
+}
 
 /** The kickoff ranges that cover `kickoffs` (ms, sorted), MRP_RANGE_GAP_MS apart at most. */
 export function mrpRanges(kickoffs: readonly number[]): Array<{ from: number; to: number }> {
@@ -192,15 +256,18 @@ export async function runBoardResults(
   ctx: ScraperContext,
   options: BoardResultsPassOptions = {},
   readMrp: MrpResultsReader = (refs) => readMrpResults(ctx, refs),
+  readMrr: MrrResultsReader = () => readMrrResults(ctx),
 ): Promise<BoardResultsSummary> {
   const now = ctx.clock();
   const summary: BoardResultsSummary = {
     pending: 0,
     matched: 0,
     mrp: 0,
+    mrr: 0,
     confirming: 0,
     applied: 0,
     appliedFromMrp: 0,
+    appliedFromMrr: 0,
     held: 0,
     failedRequests: 0,
   };
@@ -215,7 +282,10 @@ export async function runBoardResults(
 
   /** Each day's fixtures; `complete`: the answer had no errors (a match missing is not listed). */
   const fixturesByDay = new Map<string, { fixtures: ApiFootballFixture[]; complete: boolean }>();
-  for (const day of [...new Set(pending.map((e) => dayOf(e.kickoff)))].slice(
+  // Without API-Football's key (owner, 13 Dec 2026: the subscription ends) it has no match at all:
+  // each board's own score decides, as for a match API-Football does not have.
+  const apiFootball = options.apiFootball ?? true;
+  for (const day of (apiFootball ? [...new Set(pending.map((e) => dayOf(e.kickoff)))] : []).slice(
     0,
     MAX_DAYS_PER_PASS,
   )) {
@@ -250,22 +320,35 @@ export async function runBoardResults(
     fixturesByDay.set(day, { fixtures: parsed.fixtures, complete: parsed.errors.length === 0 });
   }
 
-  const mrpFinished = await readMrp(pending);
+  // Each board's own scores, for its own matches only (asked only when it has some pending).
+  const mrpRefs = pending.filter((e) => e.feedProvider === 'pissbett');
+  const mrpFinished = mrpRefs.length === 0 ? null : await readMrp(mrpRefs);
+  const mrrFinished = pending.some((e) => e.feedProvider === 'meribets') ? await readMrr() : null;
   for (const event of pending) {
     const day = fixturesByDay.get(dayOf(event.kickoff));
     const found = day === undefined ? null : matchApiFootballFixture(event, day.fixtures);
     if (found !== null) summary.matched += 1;
     // A day not read, or read with errors, cannot say API-Football lacks the match.
-    const fixture = found ?? (day?.complete === true ? null : 'unknown');
-    const mrp = mrpFinished === null ? 'unknown' : pissbettResultFor(event.feedRef, mrpFinished);
-    if (mrp !== 'unknown' && mrp !== null) summary.mrp += 1;
+    const fixture = !apiFootball ? null : (found ?? (day?.complete === true ? null : 'unknown'));
+    const board = event.feedProvider === 'meribets' ? 'mr-r' : 'mr-p';
+    const own =
+      board === 'mr-r'
+        ? mrrFinished === null
+          ? 'unknown'
+          : (mrrFinished.get(event.feedRef) ?? null)
+        : mrpFinished === null
+          ? 'unknown'
+          : pissbettResultFor(event.feedRef, mrpFinished);
+    if (own !== 'unknown' && own !== null) summary[board === 'mr-r' ? 'mrr' : 'mrp'] += 1;
     const decision = decideBoardResult({
       startTime: event.kickoff,
       closeLeadMs: MARKET_CLOSE_LEAD_MS,
       fixture,
-      mrp,
+      mrp: own,
       singleMs: BOARD_RESULT_CONFIRM_MS,
       twoMs: BOARD_RESULT_AGREED_MS,
+      board,
+      scoreIs90: board === 'mr-r',
     });
     if (decision.kind === 'wait') continue;
     if (decision.kind !== 'apply') {
@@ -283,11 +366,11 @@ export async function runBoardResults(
       continue;
     }
     const seen: ResultSighting =
-      decision.source === 'mr-p'
+      decision.source !== 'api-football'
         ? {
-            source: 'mr-p',
+            source: decision.source,
             fixtureId: MRP_ONLY_FIXTURE_ID,
-            status: MRP_ONLY_STATUS,
+            status: decision.source === 'mr-r' ? MRR_ONLY_STATUS : MRP_ONLY_STATUS,
             score: decision.score,
             halfTime: decision.halfTime,
           }
@@ -297,13 +380,16 @@ export async function runBoardResults(
       event.eventId,
       seen,
       now,
-      { mrp: decision.mrp, mrpId: event.feedRef },
+      board === 'mr-r'
+        ? { mrr: decision.mrp, mrrId: event.feedRef }
+        : { mrp: decision.mrp, mrpId: event.feedRef },
       decision.confirmMs,
     );
     if (done === 'confirming') summary.confirming += 1;
     if (done === 'applied') {
       summary.applied += 1;
       if (decision.source === 'mr-p') summary.appliedFromMrp += 1;
+      if (decision.source === 'mr-r') summary.appliedFromMrr += 1;
     }
   }
   ctx.logger.info(
@@ -315,7 +401,7 @@ export async function runBoardResults(
 
 /** A final score as the results tasks record it (scrape_board_results) before it settles. */
 interface ResultSighting {
-  source: 'api-football' | 'mr-p';
+  source: 'api-football' | 'mr-p' | 'mr-r';
   /** API-Football's fixture id; MRP_ONLY_FIXTURE_ID for pissbett1's score alone. */
   fixtureId: number;
   status: string;
@@ -568,8 +654,12 @@ export function stuckBoardEventsTask(ctx: ScraperContext): IntervalTask {
   });
 }
 
+/**
+ * The board matches' results every BOARD_RESULTS_INTERVAL_MS. Also without API-Football's key (owner,
+ * 13 Dec 2026: the subscription ends): each board's own score then decides its matches, and mr-z's
+ * matches left (looked up by API-Football's fixture id) wait for a person.
+ */
 export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
-  if ((process.env[API_FOOTBALL_SECRET] ?? '').trim() === '') return null;
   /** When the last full pass started (per process: a restart begins with one). */
   let lastFullAt: number | null = null;
   return intervalTask({
@@ -579,8 +669,13 @@ export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
       const nowMs = ctx.clock().getTime();
       const full = lastFullAt === null || nowMs - lastFullAt >= BOARD_RESULTS_FULL_PASS_MS;
       if (full) lastFullAt = nowMs;
-      const pass: BoardResultsPassOptions = full ? {} : { maxAgeMs: RESULTS_WINDOW_END_MS };
+      const apiFootball = (process.env[API_FOOTBALL_SECRET] ?? '').trim() !== '';
+      const pass: BoardResultsPassOptions = {
+        ...(full ? {} : { maxAgeMs: RESULTS_WINDOW_END_MS }),
+        apiFootball,
+      };
       const named = await runBoardResults(ctx, pass);
+      if (!apiFootball) return;
       const narobet = await runNarobetResults(ctx, pass);
       // API-Football's health (service-health task, G7): failed requests, or a pass that asked.
       const failed = named.failedRequests + narobet.failedRequests;

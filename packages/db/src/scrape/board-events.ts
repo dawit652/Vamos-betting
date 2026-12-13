@@ -456,6 +456,8 @@ export async function boardEventsSummary(
 
 export interface BoardEventPendingResult {
   eventId: string;
+  /** Its board: 'pissbett' (mr-p) or 'meribets' (mr-r). */
+  feedProvider: string;
   /** The board's own ref of the match. */
   feedRef: string;
   home: string;
@@ -465,8 +467,8 @@ export interface BoardEventPendingResult {
 
 /**
  * Board events that should have a result by now: kickoff between `now - maxAgeMs` and
- * `now - lagMs`, not resulted, soonest first: pissbett1's (mr-p), matched to API-Football by names
- * and kickoff (Narobet's carry API-Football's ids and go apart).
+ * `now - lagMs`, not resulted, soonest first: pissbett1's (mr-p) and meribets' (mr-r), matched to
+ * API-Football by names and kickoff (Narobet's carry API-Football's ids and go apart).
  */
 export async function boardEventsWithoutResult(
   exec: DbExecutor,
@@ -477,6 +479,7 @@ export async function boardEventsWithoutResult(
   return exec
     .select({
       eventId: events.id,
+      feedProvider: events.feedProvider,
       feedRef: events.feedRef,
       home,
       away,
@@ -485,7 +488,7 @@ export async function boardEventsWithoutResult(
     .from(events)
     .where(
       and(
-        eq(events.feedProvider, 'pissbett'),
+        inArray(events.feedProvider, ['pissbett', 'meribets']),
         inArray(events.status, ['scheduled', 'live']),
         isNull(events.resultedAt),
         lt(events.startTime, new Date(options.now.getTime() - options.lagMs)),

@@ -124,6 +124,17 @@ async function mrrBody(
   return body;
 }
 
+/** mr-r's answer to `path` (an error answer throws). */
+export async function mrrGet(
+  ctx: Pick<ScraperContext, 'config'>,
+  path: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<string> {
+  const { url: base, token } = ctx.config.scraper.meribets;
+  if (base === null) throw new Error('SCRAPER_MERIBETS_URL is not set');
+  return mrrBody(base, token, path, fetchImpl);
+}
+
 /** One read of mr-r (a failed read throws; the interval task logs it and carries on). */
 export async function readMeribetsBoard(
   ctx: ScraperContext,
