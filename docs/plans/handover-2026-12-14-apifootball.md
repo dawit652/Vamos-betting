@@ -37,6 +37,29 @@ Branch `claude/apifootball-modes` (worktree `../vamos-mr-p-results`), on top of 
    price our matches). Recommended to the owner: switch them off unless API-Football prices are wanted.
 5. Left for later (plan doc): a half-time-only disagreement should settle the full-time markets.
 
+## Owner's request for the next deploy (14 Dec 2026)
+
+"i want as much more leagues are possible accurate result settlement review admin dashboard and
+configure a default setting by switching on and off buttons you can fix it the coming deploy".
+Proposed (check each with `admin_feed_health`, `admin_feed_competitions`, `admin_board_leagues`):
+
+1. **Switch defaults** (agent key `admin_switch_set`, or a seed/migration so a fresh install starts
+   the same): `apifootball-bydate` on; the 25 `apifootball-odds-*` off (the boards price; they cost
+   API-Football requests); football-data.org sources on; openfootball only where it adds a league;
+   The Odds API sources off; `mrp_pricing`, `mrr_pricing`, `mrp_events`, `mrr_events` on.
+2. **More leagues, more matches** (owner, 14 Dec 2026: "also include on handover more league more
+   matches"): every competition API-Football or a board covers with results: enabled, auto open and
+   auto results on, extra time on for cups. Map the open unknown names (28 competitions, 46 teams:
+   `admin_feed_review_resolve_many`, map_alias / add_team) so their matches list. Look at why board
+   matches stay off the site (`admin_board_matches` filter unlinked: mr-p 47, mr-r 262 on 14 Dec:
+   duplicates of the other board's match, no main 1X2 price from mr-r, unknown names, a league we
+   list without that match) and list every one that can be priced; extend the board events'
+   horizon if more days ahead are wanted (30 days now). Goal: the most leagues and matches open
+   for betting, each with a result source.
+3. **Accurate settlement:** keep two-source agreement; check after each change that results settle
+   within 20 minutes (`admin_board_results`, result items in `admin_feed_review`).
+4. Report to the owner in plain words what is on and off and why.
+
 ## Server
 
 - Three freezes (12 Dec 20:17, 13 Dec 12:00, 14 Dec 11:02 UTC); kernel warnings before the last:
