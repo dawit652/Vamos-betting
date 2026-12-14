@@ -60,6 +60,30 @@ Proposed (check each with `admin_feed_health`, `admin_feed_competitions`, `admin
    within 20 minutes (`admin_board_results`, result items in `admin_feed_review`).
 4. Report to the owner in plain words what is on and off and why.
 
+## Why board matches settle late (owner, 14 Dec 2026: "why it failed to settle on time include it on handover")
+
+Owner's slip (14 Dec, kickoffs 09:30-10:45 UTC): Ukraine U21 Premier League 2 (Kolos Kovalivka v
+Zorya, Polissya v Chornomorets, Veres v Kharkiv, 10:00 UTC), Armenia FC Van v Alashkert, HK
+Rangers U22: still open at 12:14 UTC. `admin_board_results` mr-r, last 4 hours, at 12:15 UTC: 15
+matches, 1 resulted, 1 confirming, 13 waiting, **no API-Football score seen for any of them**
+although API-Football was on since about 11:10.
+
+- **API-Football is not finding mr-r's matches** (my claim that it follows the boards' new matches
+  holds in the code path, not in practice): check the board results pass's log/summary (matched
+  fixtures), `matchApiFootballFixture` with mr-r's names ("FC Van Charencavan", "FC Kolos
+  Kovalivka U21", leagues named "Vbet Premier League", "U21 Premier League 2") and the day lists.
+  Fix the matching (names, U21/W suffixes, sponsor league names) so API-Football settles them.
+- **mr-r's own score comes late:** Polissya U21 4-0 was first seen 12:11 UTC, about 20 minutes after
+  the final whistle, then it still waits before settling (Kickstart v Nita: seen 9 minutes after
+  the whistle, settled 12 minutes later). mr-r reads results from its live socket only; a match it
+  did not follow live never gets a score (Kolos, Veres: none 2 h 14 min after kickoff).
+- **SRL (simulated) matches** (Hull City SRL, Atalanta SRL...): no source has their scores; stop
+  listing them or find a source.
+- **One match, two events:** Kickstart Karnataka FC (W) v Nita FA (W) (mr-p "League 2 Women") and
+  Kickstart FC India (Wom) v Nita FA (Wom) (mr-r "Indian League - Women") are the same match listed
+  twice: the cross-board duplicate check misses renamed teams. Two prices on one match, two
+  results that could differ.
+
 ## Server
 
 - Three freezes (12 Dec 20:17, 13 Dec 12:00, 14 Dec 11:02 UTC); kernel warnings before the last:
