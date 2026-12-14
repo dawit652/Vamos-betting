@@ -21,13 +21,15 @@ const row = (over: {
   ft?: [number, number] | null;
   ht?: [number, number] | null;
   ids?: [unknown, unknown];
+  league?: string;
+  country?: string;
 }) => ({
   fixture: {
     id: over.id ?? 1,
     date: over.date ?? '2026-11-14T16:00:00+00:00',
     status: { short: over.status ?? 'FT' },
   },
-  league: { name: 'Czech Liga', country: 'Czech-Republic' },
+  league: { name: over.league ?? 'Czech Liga', country: over.country ?? 'Czech-Republic' },
   teams: {
     home: { id: (over.ids ?? [574, 571])[0], name: over.home ?? 'Mlada Boleslav' },
     away: { id: (over.ids ?? [574, 571])[1], name: over.away ?? 'Plzen' },
@@ -175,6 +177,116 @@ describe('matchApiFootballFixture', () => {
     expect(matchApiFootballFixture(match({ home: 'Banik Ostrava' }), fixtures)).toBeNull();
     const doubled: ApiFootballFixture[] = [...fixtures, { ...fixtures[0]!, id: 9 }];
     expect(matchApiFootballFixture(match(), doubled)).toBeNull();
+  });
+});
+
+describe("matchApiFootballFixture: the boards' names (owner, 14 Dec 2026)", () => {
+  const at = '2026-12-13T15:00:00+00:00';
+  const kickoff = new Date('2026-12-13T15:00:00Z');
+  const fixtures = parseApiFootballFixtures(
+    doc([
+      row({
+        id: 11,
+        date: at,
+        home: 'Real Betis II',
+        away: 'Puente Genil',
+        league: 'Segunda División RFEF - Group 4',
+        country: 'Spain',
+      }),
+      row({
+        id: 12,
+        date: at,
+        home: 'Espanyol W',
+        away: 'Sevilla W',
+        league: 'Primera División Femenina',
+        country: 'Spain',
+      }),
+      row({
+        id: 13,
+        date: at,
+        home: 'Malaga City',
+        away: 'Málaga II',
+        league: 'Tercera División RFEF - Group 9',
+        country: 'Spain',
+      }),
+      row({
+        id: 14,
+        date: at,
+        home: 'Al Ahli',
+        away: 'Al Ittihad',
+        league: 'Pro League',
+        country: 'Saudi-Arabia',
+      }),
+      row({
+        id: 15,
+        date: at,
+        home: 'Al Ahli',
+        away: 'Al Ittihad',
+        league: 'Premier League',
+        country: 'Bahrain',
+      }),
+      row({
+        id: 16,
+        date: at,
+        home: 'Tainan City',
+        away: 'Tatung',
+        league: 'Premier League',
+        country: 'Chinese-Taipei',
+      }),
+    ]),
+  )!.fixtures;
+
+  it("reads reserve and women's marks, club forms and the league's marks", () => {
+    expect(
+      matchApiFootballFixture(
+        { home: 'Real Betis B', away: 'AD San Fermin Puente Genil', kickoff },
+        fixtures,
+      )?.id,
+    ).toBe(11);
+    expect(
+      matchApiFootballFixture(
+        {
+          home: 'Espanyol (Wom)',
+          away: 'Sevilla (Wom)',
+          kickoff,
+          league: 'Primera Division - Women',
+        },
+        fixtures,
+      )?.id,
+    ).toBe(12);
+    // The men's sides are not the women's.
+    expect(
+      matchApiFootballFixture({ home: 'Espanyol', away: 'Sevilla', kickoff }, fixtures),
+    ).toBeNull();
+  });
+
+  it('takes one team the same and the other alike when no fixture has both', () => {
+    expect(
+      matchApiFootballFixture(
+        { home: 'FC Malaga City', away: 'Atletico Malagueno', kickoff },
+        fixtures,
+      )?.id,
+    ).toBe(13);
+    expect(
+      matchApiFootballFixture(
+        { home: 'Tainan City', away: 'Taiwan Leopard Cat', kickoff },
+        fixtures,
+      ),
+    ).toBeNull();
+  });
+
+  it("keeps to the board league's country: one club name in two countries is never guessed", () => {
+    const query = { home: 'Al Ahli', away: 'Al Ittihad', kickoff };
+    expect(matchApiFootballFixture(query, fixtures)).toBeNull();
+    expect(matchApiFootballFixture({ ...query, country: 'SA' }, fixtures)?.id).toBe(14);
+    expect(matchApiFootballFixture({ ...query, country: 'BH' }, fixtures)?.id).toBe(15);
+    expect(matchApiFootballFixture({ ...query, country: 'EG' }, fixtures)).toBeNull();
+    expect(
+      matchApiFootballFixture(
+        { home: 'Real Betis B', away: 'Puente Genil', kickoff, country: 'PT' },
+        fixtures,
+      ),
+    ).toBeNull();
   });
 });
 

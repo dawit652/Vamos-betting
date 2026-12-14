@@ -756,6 +756,36 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     (`apps/scraper/src/tasks/board-our-results.ts`). The Feed page never calls such a pushed source
     stale for time alone (it writes only when a board has a score of ours); its failures still show.
 
+- **R18 API-Football finds the boards' matches under their own names** (owner, 14 Dec 2026: "why
+  your slip's matches settled late"). The board results pass matched a board-only match to
+  API-Football's fixture of the day only with both names the same by `sameTeamName`, so 111 of mr-r's
+  and 60 of mr-p's 200 matches of 13 Dec found nothing and waited for the board's own score, which
+  mr-r gives only for matches it followed live (about 20 minutes after the whistle, or never). Now
+  (`matchApiFootballFixture` over `sameMatchTeams`, `packages/scraper/src/normalize/fixture-teams.ts`)
+  a name is read as its side marks - women ("(W)", "(Wom)", "W", or the league's name: "League 2
+  Women", "Primera División Femenina"), an age group ("U21", or "U21 Premier League 2"), a reserve
+  side ("B", "II", "(R)") - and its base, without club forms at either end (FC, AD, GD, KS, SSD,
+  Calcio, ...), founding years or small words (de, al). Two names are one team when the marks agree
+  and the bases share every word of the shorter, or two thirds of all words, a word also counting as
+  the other's initials ("HK" / "Hong Kong") or one letter apart (6+ letters: "Olympiacos" /
+  "Olympiakos"); initials alone only when they are both whole names ("LME"). A fixture is the match
+  when both teams are the same; only when no fixture is, when one team is the same and the other
+  alike (a telling word in common, close words, or one name written together inside the other),
+  except two clubs of one city ("Manchester City" / "Manchester United": each keeps a word of its
+  own, one of them common). Exactly one candidate within 15 minutes, never in another country than
+  the board league's (its category's flag) when both are known. Measured on 13 Dec 2026: mr-r 89 → 146
+  of 200, mr-p 140 → 167, none of the earlier pairs lost, every new pair checked by hand. Matches
+  API-Football does not have at all (Ukraine's U21 league, India's women's and third division, Japan's
+  U21 league on 14 Dec) still wait for the board's own score. The same test catches one match two
+  boards list under other names (`sameMatchLikely`, "Kickstart Karnataka FC (W) v Nita FA (W)" and
+  "Kickstart FC India (Wom) v Nita FA (Wom)"), and pairs the other board's score in the results.
+
+- **R19 No simulated matches** (owner, 14 Dec 2026: "SRL matches have no score source at all"). A
+  board match in a league named "... SRL" (Simulated Reality League), or with both teams so named, is
+  never listed (`isSimulatedMatch`, `apps/scraper/src/pipeline/board-events.ts`); one listed before is
+  suspended at the board's next read. Bets already on one wait for a person; one nobody bet on is
+  cancelled after 3 days (O-F1).
+
 - **B1 One-team links** (owner, 13 Dec 2026: "why linked to nahubet matches are small, fix gaps").
   The board readers (mr-p, mr-r) link a match to our event with the same two teams, in the same
   order, within `MARKET_ODDS_LINK_WINDOW_MS`; a name of one side that resolves to nothing (N2) left

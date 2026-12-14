@@ -1,4 +1,6 @@
+import { countryCodeOfName } from '@vamos/core';
 import { legalFormStripped, normalizeName } from '../normalize';
+import { sameMatchTeams } from '../normalize/fixture-teams';
 
 /**
  * Final scores from API-Football (API-Sports v3) for the Hulusport-only matches (owner's decision of
@@ -150,21 +152,53 @@ export function sameTeamName(a: string, b: string): boolean {
   return shared * 3 >= (setX.size + setY.size - shared) * 2;
 }
 
+/** A board match as matchApiFootballFixture reads it. */
+export interface FixtureQuery {
+  home: string;
+  away: string;
+  kickoff: Date;
+  /** The board's league name: its side marks ("League 2 Women", "U21 Premier League 2") count. */
+  league?: string | null;
+  /** The board league's country (countryCodeOfName's code), or null when not known. */
+  country?: string | null;
+}
+
+/** API-Football's country ("Hong-Kong", "Saudi-Arabia") as countryCodeOfName's code, or null. */
+export function fixtureCountryCode(fixture: ApiFootballFixture): string | null {
+  return fixture.country === null ? null : countryCodeOfName(fixture.country.replace(/-/g, ' '));
+}
+
 /**
- * The API-Football fixture of a board match: kickoff within RESULT_MATCH_KICKOFF_MS and both names
- * the same team, home as home. Exactly one candidate, or none (nothing is guessed).
+ * The API-Football fixture of a board match (owner, 14 Dec 2026: board matches settled late because
+ * API-Football's names were not recognised): kickoff within RESULT_MATCH_KICKOFF_MS, not in another
+ * country when both are known, home as home, and
+ *  1. both teams the same (`sameMatchTeams` 'both': side marks of the names and leagues alike,
+ *     "Real Betis B" / "Real Betis II", "HK Rangers FC U22" / "Hong Kong Rangers U22"); or, when no
+ *     fixture is,
+ *  2. one team the same and the other alike ('one': "Polissya Zhytomyr" / "Polessya" against
+ *     "Chornomorets"; a team does not play twice at once).
+ * Exactly one candidate at the first step that has any, or none (nothing is guessed).
  */
 export function matchApiFootballFixture(
-  match: { home: string; away: string; kickoff: Date },
+  match: FixtureQuery,
   fixtures: readonly ApiFootballFixture[],
 ): ApiFootballFixture | null {
-  const candidates = fixtures.filter(
-    (f) =>
-      Math.abs(f.kickoff.getTime() - match.kickoff.getTime()) <= RESULT_MATCH_KICKOFF_MS &&
-      sameTeamName(match.home, f.home) &&
-      sameTeamName(match.away, f.away),
-  );
-  return candidates.length === 1 ? candidates[0]! : null;
+  const near = fixtures.filter((f) => {
+    if (Math.abs(f.kickoff.getTime() - match.kickoff.getTime()) > RESULT_MATCH_KICKOFF_MS) {
+      return false;
+    }
+    const country = fixtureCountryCode(f);
+    return !match.country || country === null || country === match.country;
+  });
+  const verdicts = near.map((f) => ({
+    fixture: f,
+    verdict: sameMatchTeams(match, { home: f.home, away: f.away, league: f.league }),
+  }));
+  for (const step of ['both', 'one'] as const) {
+    const candidates = verdicts.filter((v) => v.verdict === step);
+    if (candidates.length > 0) return candidates.length === 1 ? candidates[0]!.fixture : null;
+  }
+  return null;
 }
 
 /** At most this many fixture ids per `/fixtures?ids=` request (API-Football's limit). */

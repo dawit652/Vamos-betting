@@ -464,6 +464,10 @@ export interface BoardEventPendingResult {
   home: string;
   away: string;
   kickoff: Date;
+  /** Its competition's name (the board's league), for the side marks it carries ("League 2 Women"). */
+  league: string | null;
+  /** Its competition's country (the category's flag code), or null when not known. */
+  country: string | null;
 }
 
 /**
@@ -484,6 +488,11 @@ export async function boardEventsWithoutResult(
 ): Promise<BoardEventPendingResult[]> {
   const home = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.homeTeamId})`;
   const away = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.awayTeamId})`;
+  const league = sql<
+    string | null
+  >`(SELECT c.name->>'en' FROM competitions c WHERE c.id = ${events.competitionId})`;
+  const country = sql<string | null>`(SELECT g.country_code FROM competitions c
+    JOIN categories g ON g.id = c.category_id WHERE c.id = ${events.competitionId})`;
   return exec
     .select({
       eventId: events.id,
@@ -492,6 +501,8 @@ export async function boardEventsWithoutResult(
       home,
       away,
       kickoff: events.startTime,
+      league,
+      country,
     })
     .from(events)
     .where(

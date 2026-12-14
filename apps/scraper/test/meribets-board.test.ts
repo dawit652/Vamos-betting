@@ -11,7 +11,11 @@ import { sweepMeribetsEvents, sweepRetiredBoardEvents } from '../src/pipeline/bo
 import { priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
 import { readMrrResults, runBoardResults } from '../src/tasks/board-results';
-import { meribetsReadWanted, readMeribetsBoard } from '../src/tasks/meribets';
+import {
+  meribetsReadWanted,
+  newMeribetsReaderState,
+  readMeribetsBoard,
+} from '../src/tasks/meribets';
 import {
   ARSENAL_CHELSEA_JSON,
   ARSENAL_CHELSEA_OF,
@@ -97,8 +101,15 @@ const markets = (home: string, away: string) => [
   },
 ];
 
-/** mr-r's feed: our match (Arsenal v Chelsea) and one in a league we do not list. */
-function serveMrr(oddsAt: Date) {
+/**
+ * mr-r's feed: our match (Arsenal v Chelsea) and one in a league we do not list (`theirsAs` renames
+ * that one; `everyRead`: it is in every read, as a change, not only in the whole first one).
+ */
+function serveMrr(
+  oddsAt: Date,
+  theirsAs?: { home: string; away: string; league: string },
+  everyRead = false,
+) {
   const seen: string[] = [];
   const match = (
     id: number,
@@ -124,7 +135,14 @@ function serveMrr(oddsAt: Date) {
     markets: markets(home, away),
   });
   const ours = match(31000001, 'Arsenal', 'Chelsea', 538, 'Premier League', 'England');
-  const theirs = match(31000002, 'Nobody United', 'Nowhere Town', 9001, 'Super League', 'Kenya');
+  const theirs = match(
+    31000002,
+    theirsAs?.home ?? 'Nobody United',
+    theirsAs?.away ?? 'Nowhere Town',
+    9001,
+    theirsAs?.league ?? 'Super League',
+    'Kenya',
+  );
   let next = 100;
   const fetchImpl = async (url: string) => {
     seen.push(url);
@@ -141,7 +159,7 @@ function serveMrr(oddsAt: Date) {
         more: false,
         // The whole feed first; after that only what changed (here: nothing).
         removed: [],
-        matches: since === null ? [ours, theirs] : [],
+        matches: since === null ? [ours, theirs] : everyRead ? [theirs] : [],
       }),
       { headers: { 'content-type': 'application/json' } },
     );
@@ -282,6 +300,45 @@ describe('meribets odds through mr-r', () => {
       expect(await sweepMeribetsEvents(h.ctx, h.now())).toBe(0);
       await h.pool.query(`UPDATE scrape_board_odds SET prices_at = prices_at - interval '6 hours'`);
       expect(await sweepMeribetsEvents(h.ctx, h.now())).toBe(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'simulated matches (SRL, owner 14 Dec 2026: no score source) are never listed; one listed before is suspended',
+    async () => {
+      await createdEvent();
+      await h.ctx.db.transaction((tx) => setMeribetsEvents(tx, { enabled: true }, actor));
+      const oddsAt = new Date(h.now().getTime() - 2 * MINUTE);
+      const srl = serveMrr(oddsAt, {
+        home: 'Hull City SRL',
+        away: 'Tottenham Hotspur SRL',
+        league: 'England Premier League SRL',
+      });
+      expect(
+        (await readMeribetsBoard(h.ctx, srl.fetchImpl, newMeribetsReaderState())).boardEvents,
+      ).toMatchObject({ created: 0 });
+      expect(
+        await h.count(`SELECT count(*) AS n FROM events WHERE feed_provider = 'meribets'`),
+      ).toBe(0);
+
+      // Listed while its league was not named so; the board renames it: closed for betting.
+      const state = newMeribetsReaderState();
+      const plain = serveMrr(oddsAt);
+      expect((await readMeribetsBoard(h.ctx, plain.fetchImpl, state)).boardEvents).toMatchObject({
+        created: 1,
+      });
+      const open = `SELECT count(*) AS n FROM markets m JOIN events e ON e.id = m.event_id
+                     WHERE e.feed_provider = 'meribets' AND m.status = 'open'`;
+      expect(await h.count(open)).toBeGreaterThanOrEqual(3);
+      const renamed = serveMrr(
+        new Date(h.now().getTime() - MINUTE),
+        { home: 'Nobody United', away: 'Nowhere Town', league: 'Super League SRL' },
+        true,
+      );
+      await readMeribetsBoard(h.ctx, renamed.fetchImpl, state); // the whole feed (renamed)
+      await readMeribetsBoard(h.ctx, renamed.fetchImpl, state); // a change: still simulated
+      expect(await h.count(open)).toBe(0);
     },
     TEST_TIMEOUT,
   );

@@ -200,6 +200,17 @@ async function takeOverWhy(
 /** A league of friendlies (club or national): never listed from pissbett1 or meribets (fail closed). */
 export const isFriendlyLeague = (name: string): boolean => /friendl/i.test(name);
 
+const SRL = /(^|[^\p{L}\p{N}])srl($|[^\p{L}\p{N}])/iu;
+
+/**
+ * A simulated match ("Simulated Reality League": "Serie A SRL", "Hull City SRL v Tottenham Hotspur
+ * SRL"): no source has its score, so it would wait for a person (owner, 14 Dec 2026: "SRL matches have
+ * no score source at all"). Never listed; one already listed is suspended. A league named so, or both
+ * teams (a club's legal form "S.r.l." is not written "SRL").
+ */
+export const isSimulatedMatch = (m: { leagueName: string | null; home: string; away: string }) =>
+  (m.leagueName !== null && SRL.test(m.leagueName)) || (SRL.test(m.home) && SRL.test(m.away));
+
 /** A board match as the generic pass sees it. */
 interface Listed {
   id: string;
@@ -222,6 +233,8 @@ interface ListedEntry {
   reprice: boolean;
   /** Not listed whatever else holds (a friendly, a match listed twice in one read, past its kickoff). */
   excluded: boolean;
+  /** A simulated match (isSimulatedMatch): not listed, and its event, if any, suspended. */
+  simulated?: boolean;
 }
 
 type Side = { kind: 'board'; id: string } | { kind: 'new' } | { kind: 'ours' };
@@ -315,6 +328,20 @@ async function syncBoard(
     if (e.eventId !== null) continue; // our own event: boardRule prices it
     const m = e.match;
     const key = m.leagueKey;
+    if (e.simulated === true) {
+      // Listed before this rule: no source settles it, so it is closed for betting now.
+      const listed = own.get(m.id);
+      if (listed !== undefined && listed.openMarkets > 0) {
+        const change = await ctx.db.transaction((tx) => suspendEvent(tx, listed.eventId));
+        if (change.changed) {
+          listed.openMarkets = 0;
+          await publishAfterCommit(ctx.redis, change.messages, ctx.channel, ctx.logger);
+          ctx.logger.info({ eventId: listed.eventId }, 'simulated board match suspended');
+        }
+      }
+      summary.skipped += 1;
+      continue;
+    }
     const fresh =
       m.pricesAt !== null && now.getTime() - m.pricesAt.getTime() <= spec.maxAgeMs(m.kickoff, now);
     if (
@@ -499,6 +526,7 @@ async function syncBoardEntries(
       e.match.expired ||
       isFriendlyLeague(e.match.leagueName) ||
       (seen.get(e.match.id) ?? 0) > 1,
+    simulated: isSimulatedMatch(e.match),
   }));
   return syncBoard(ctx, spec, listed, now, {
     horizonMs: enabled.horizonDays * 24 * 60 * 60_000,

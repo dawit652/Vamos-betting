@@ -12,9 +12,10 @@ import { normalizeName } from './name';
  */
 export type TeamVariant = 'reserve' | 'youth' | 'women' | 'national';
 
-/** Words (after N1 normalisation) that mark a women's side. */
-const WOMEN = new Set([
+/** Words (after N1 normalisation) that mark a women's side ("wom": mr-r's "Nita FA (Wom)"). */
+export const WOMEN = new Set([
   'w',
+  'wom',
   'women',
   'womens',
   'woman',
@@ -40,7 +41,7 @@ const WOMEN = new Set([
 ]);
 
 /** Words that mark a youth side anywhere in the name; "u19", "sub 20" are matched separately. */
-const YOUTH = new Set([
+export const YOUTH = new Set([
   'youth',
   'junior',
   'juniors',
@@ -51,10 +52,10 @@ const YOUTH = new Set([
 ]);
 
 /** Words that mark a reserve side anywhere in the name. */
-const RESERVE = new Set(['ii', 'iii', 'reserve', 'reserves', 'jong', 'amateure']);
+export const RESERVE = new Set(['ii', 'iii', 'reserve', 'reserves', 'jong', 'amateure']);
 
 /** Words that mark a reserve side only as the last word of a longer name ("Sparta Prague B"). */
-const RESERVE_LAST = new Set(['b', 'c', '2', '3']);
+export const RESERVE_LAST = new Set(['b', 'c', '2', '3']);
 
 const AGE = /^(1[5-9]|2[0-3])$/;
 const AGE_TOKEN = /^(u|sub)(1[5-9]|2[0-3])$/;
@@ -100,7 +101,7 @@ export function variantConflict(raw: string, targetNames: readonly string[]): Te
 }
 
 /** Words too common in club names to tell two clubs apart. */
-const GENERIC = new Set([
+export const GENERIC = new Set([
   'athletic',
   'atletico',
   'athletico',
@@ -128,7 +129,7 @@ const GENERIC = new Set([
   'wanderers',
 ]);
 
-function editDistanceAtMostOne(a: string, b: string): boolean {
+export function editDistanceAtMostOne(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0;
   let j = 0;
@@ -152,7 +153,7 @@ function editDistanceAtMostOne(a: string, b: string): boolean {
 }
 
 /** Two words name the same thing: equal, a shared start of 5+ letters, or one letter apart. */
-function close(a: string, b: string): boolean {
+export function close(a: string, b: string): boolean {
   if (a === b) return true;
   if (a.length < 5 || b.length < 5) return false;
   let n = 0;
