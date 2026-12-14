@@ -8,6 +8,7 @@ import {
   apiFootballSwitchedOn,
   reportServiceFailure,
   reportServiceOk,
+  halfTimeMarketsOf,
   resultEvent,
   stuckBoardEventsWithoutBets,
 } from '@vamos/db';
@@ -528,15 +529,27 @@ async function settleBoardResult(
         seenAt: now,
       });
       if (now.getTime() - sighting.firstSeenAt.getTime() < confirmMs) return null;
-      const result = await resultEvent(tx, eventId, {
-        status: 'finished',
-        score: {
-          home: score.home,
-          away: score.away,
-          htHome: half?.home ?? null,
-          htAway: half?.away ?? null,
+      // R21: no source gave the half-time score. The half-time markets nobody bet on are void and
+      // the rest settles; a bet on one leaves the match to a person (resultEvent refuses).
+      const halfTimeOnly = half === null ? await halfTimeMarketsOf(tx, eventId, score) : [];
+      const voidMarketIds =
+        halfTimeOnly.length > 0 && halfTimeOnly.every((m) => !m.bets)
+          ? new Set(halfTimeOnly.map((m) => m.marketId))
+          : undefined;
+      const result = await resultEvent(
+        tx,
+        eventId,
+        {
+          status: 'finished',
+          score: {
+            home: score.home,
+            away: score.away,
+            htHome: half?.home ?? null,
+            htAway: half?.away ?? null,
+          },
         },
-      });
+        voidMarketIds === undefined ? {} : { voidMarketIds },
+      );
       await markBoardResultApplied(tx, eventId, now);
       await auditScraper(tx, {
         action: 'scrape.board.result_applied',
@@ -549,6 +562,7 @@ async function settleBoardResult(
             : {}),
           score,
           halfTime: half,
+          ...(voidMarketIds === undefined ? {} : { halfTimeMarketsVoided: voidMarketIds.size }),
           firstSeenAt: sighting.firstSeenAt.toISOString(),
           outcome: result.outcome,
           ...audit,

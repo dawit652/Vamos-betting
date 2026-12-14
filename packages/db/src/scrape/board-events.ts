@@ -735,6 +735,59 @@ export async function cancelStuckBoardEvent(
   return resultEvent(tx, eventId, { status: 'cancelled' });
 }
 
+/** A board-only match whose result the results tasks did not apply this long after kickoff: a miss (R20). */
+export const BOARD_RESULT_DUE_MS = 3 * 60 * 60_000;
+/** How far back R20 weighs a board league's matches. */
+export const BOARD_LEAGUE_RECORD_MS = 14 * 24 * 60 * 60_000;
+/** A league is held back once at least this share of its matches in the record missed (R20). */
+export const BOARD_LEAGUE_MISSED_SHARE = 0.1;
+
+export interface BoardLeagueRecord {
+  competitionId: string;
+  /** Its board-only matches that kicked off within the record, at least BOARD_RESULT_DUE_MS ago. */
+  matches: number;
+  /** Those the results tasks gave no result (a person's, a cancellation, or none yet). */
+  missed: number;
+}
+
+/** Whether a league's record holds it back (R20): a miss, on at least BOARD_LEAGUE_MISSED_SHARE. */
+export const leagueMissesResults = (record: { matches: number; missed: number }): boolean =>
+  record.missed >= 1 && record.missed >= record.matches * BOARD_LEAGUE_MISSED_SHARE;
+
+/**
+ * R20 (owner, 14 Dec 2026: "fix unsettled issues permanently"; "make nahubet adaptable: issues that
+ * frequently occur, learn and handle them"): the board competitions whose board-only matches went
+ * without the result the results tasks apply. A match kicked off between `recordMs` and `dueMs`
+ * ago (any board, any state) is a miss unless a board results pass applied its score
+ * (scrape_board_results.applied_at): no source had it, it waited for a person, or it was cancelled
+ * with no result (O-F1). A result applied late is no miss once applied (a pass after a scraper
+ * outage catches up). Only the leagues leagueMissesResults holds back are returned, with their
+ * counts. Pure read.
+ */
+export async function boardLeaguesMissingResults(
+  exec: DbExecutor,
+  options: { now: Date; recordMs?: number; dueMs?: number },
+): Promise<BoardLeagueRecord[]> {
+  const now = options.now.getTime();
+  const rows = await exec
+    .select({
+      competitionId: events.competitionId,
+      matches: sql<number>`count(*)`.mapWith(Number),
+      missed: sql<number>`count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM scrape_board_results r
+        WHERE r.event_id = "events"."id" AND r.applied_at IS NOT NULL))`.mapWith(Number),
+    })
+    .from(events)
+    .where(
+      and(
+        inArray(events.feedProvider, [...BOARD_FEED_PROVIDERS]),
+        gt(events.startTime, new Date(now - (options.recordMs ?? BOARD_LEAGUE_RECORD_MS))),
+        lte(events.startTime, new Date(now - (options.dueMs ?? BOARD_RESULT_DUE_MS))),
+      ),
+    )
+    .groupBy(events.competitionId);
+  return rows.filter(leagueMissesResults);
+}
+
 /**
  * G2 (4 Dec 2026): cancels one scraped event (feed_provider `scraped`) that no running source ever
  * listed (the caller's F5 `never_listed`: typically created by a source switched off since, or a twin

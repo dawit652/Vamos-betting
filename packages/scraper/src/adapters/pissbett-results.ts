@@ -277,6 +277,24 @@ export function pissbettResultDoubt(
   return null;
 }
 
+/**
+ * The half-time score of a board's confirmed result with the same full-time score as `score`, or
+ * null (R21: API-Football has no half-time score for many lower leagues; a score at the break that
+ * does not fit the full-time score is never taken).
+ */
+export function agreeingHalfTime(
+  score: Score,
+  results: ReadonlyArray<PissbettFinished | null>,
+): Score | null {
+  for (const r of results) {
+    if (r === null || !r.confirmed || r.halfTime === null) continue;
+    if (!sameScore(r.fullTime, score)) continue;
+    if (r.halfTime.home > score.home || r.halfTime.away > score.away) continue;
+    return r.halfTime;
+  }
+  return null;
+}
+
 /** API-Football's statuses of a match that did not end normally. */
 const NOT_PLAYED = ['PST', 'CANC', 'ABD', 'AWD', 'WO', 'SUSP', 'INT'] as const;
 /** API-Football's statuses before a kickoff (it has the fixture but follows no live data). */
@@ -356,12 +374,15 @@ export function decideBoardResult(input: {
       fixture.fullTime !== null;
     if (finished) {
       const score = fixture.fullTime!;
+      // Without API-Football's half-time score (lower leagues), a board's of the same score (R21).
+      const halfTime =
+        fixture.halfTime ?? agreeingHalfTime(score, [mrp, input.other?.result ?? null]);
       if (fixture.status !== 'FT') {
         return {
           kind: 'apply',
           source: 'api-football',
           score,
-          halfTime: fixture.halfTime,
+          halfTime,
           confirmMs: singleMs,
           mrp: mrp === null ? 'absent' : 'not compared',
         };
@@ -371,7 +392,7 @@ export function decideBoardResult(input: {
           kind: 'apply',
           source: 'api-football',
           score,
-          halfTime: fixture.halfTime,
+          halfTime,
           confirmMs: singleMs,
           mrp: 'absent',
         };
@@ -381,7 +402,7 @@ export function decideBoardResult(input: {
         kind: 'apply',
         source: 'api-football',
         score,
-        halfTime: fixture.halfTime,
+        halfTime,
         confirmMs: twoMs,
         mrp: 'agrees',
       };

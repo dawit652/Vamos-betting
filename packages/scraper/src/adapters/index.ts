@@ -66,6 +66,7 @@ export {
 } from './pissbett';
 export type { MrpPage, MrpState } from './pissbett';
 export {
+  agreeingHalfTime,
   decideBoardResult,
   mrpFetchPath,
   parsePissbettFinished,

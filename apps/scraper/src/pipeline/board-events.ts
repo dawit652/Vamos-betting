@@ -1,5 +1,6 @@
 import { anyMarketKey, type FactoryPricingPlan } from '@vamos/core';
 import {
+  boardLeaguesMissingResults,
   boardOddsTimes,
   ensureBoardCompetition,
   ensureBoardTeam,
@@ -296,6 +297,12 @@ async function syncBoard(
     takenOver: 0,
   };
   const catalog = await loadBoardCatalog(ctx.db, spec.board);
+  // R20: a league whose board-only matches go without their result gets no new ones, and those
+  // listed are closed for betting (feed-suspended: they reopen once the league's record recovers).
+  const missing = new Set(
+    (await boardLeaguesMissingResults(ctx.db, { now })).map((l) => l.competitionId),
+  );
+  let heldBack = 0;
   const switches = new Map<string, boolean>();
   const factoryPlan = ctx.config.scraper.factoryMarkets
     ? await loadFactoryPricingPlan(ctx.db)
@@ -339,6 +346,20 @@ async function syncBoard(
           ctx.logger.info({ eventId: listed.eventId }, 'simulated board match suspended');
         }
       }
+      summary.skipped += 1;
+      continue;
+    }
+    const league = key === null ? undefined : catalog.competitionByLeague.get(key);
+    if (league !== undefined && missing.has(league)) {
+      const listed = own.get(m.id);
+      if (listed !== undefined && listed.openMarkets > 0) {
+        const change = await ctx.db.transaction((tx) => suspendEvent(tx, listed.eventId));
+        if (change.changed) {
+          listed.openMarkets = 0;
+          await publishAfterCommit(ctx.redis, change.messages, ctx.channel, ctx.logger);
+        }
+      }
+      heldBack += 1;
       summary.skipped += 1;
       continue;
     }
@@ -486,6 +507,12 @@ async function syncBoard(
       summary.updated += 1;
     }
     await publishAfterCommit(ctx.redis, messages, ctx.channel, ctx.logger);
+  }
+  if (heldBack > 0) {
+    ctx.logger.info(
+      { board: spec.board, leagues: missing.size, matches: heldBack },
+      'board leagues without results held back (R20)',
+    );
   }
   return summary;
 }

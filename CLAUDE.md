@@ -43,11 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 14 Dec the server runs
-   `6beefc57` (API-Football switch). Branch `claude/happy-keller-i7cvrh` = `claude/apifootball-modes`
-   (cf116dd) + the 14 Dec handover fixes (R18 names, R19 no SRL, duplicates, migration 0097 switch on),
-   pushed, not deployed. Open (owner): switch "API-Football by date" on now (found off 12:45 UTC); a
-   write key to map 46 teams / 28 competitions and enter the 8 old results; "never with our team" rule
-   (about 30 board matches). Casino lobby uncommitted on `claude/casino-on-live`; next migration 0098.
+   `50c8d5dc`. Branch `claude/happy-keller-i7cvrh`: last commit is WORK IN PROGRESS (R20 leagues that
+   miss results held back, R21 no half-time score): **do not deploy** until it passes; read
+   `docs/plans/handover-2026-12-14-results.md` (state, the failing test, next steps). Done by agent key:
+   74 names mapped, the 8 results of 7 Dec entered (no open bets left). Open (owner): auto-void policy
+   for postponed or late-kickoff matches with bets; duplicate women's matches; "never with our team".
 
 ## Overview
 

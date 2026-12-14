@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { ApiFootballFixture } from './apifootball-results';
 import {
+  agreeingHalfTime,
   decideBoardResult,
   mrpFetchPath,
   parsePissbettFinished,
@@ -375,5 +376,51 @@ describe('decideBoardResult (R16)', () => {
         },
       ),
     );
+  });
+});
+
+describe('half time from a board when API-Football has none (R21)', () => {
+  const mrp = parsedOne(); // FT 2-1, HT 1-0, confirmed
+  const noHalf = fixture({ halfTime: null });
+
+  it("takes the board's half time of the same full-time score", () => {
+    expect(decide(noHalf, mrp)).toMatchObject({
+      kind: 'apply',
+      source: 'api-football',
+      score: { home: 2, away: 1 },
+      halfTime: { home: 1, away: 0 },
+      mrp: 'agrees',
+    });
+    // After extra time too (the first half is the same): API-Football's 90 minutes, the board's half.
+    expect(decide(fixture({ status: 'AET', halfTime: null }), mrp)).toMatchObject({
+      kind: 'apply',
+      halfTime: { home: 1, away: 0 },
+      mrp: 'not compared',
+    });
+    // The other board's, when the match's own board has no result.
+    expect(
+      decideBoardResult({
+        startTime: KICKOFF,
+        closeLeadMs: 5 * 60_000,
+        fixture: noHalf,
+        mrp: null,
+        singleMs: 600_000,
+        twoMs: 300_000,
+        board: 'mr-r',
+        other: { result: mrp, board: 'mr-p', scoreIs90: false },
+      }),
+    ).toMatchObject({ kind: 'apply', halfTime: { home: 1, away: 0 }, mrp: 'absent' });
+  });
+
+  it("keeps API-Football's half time, and never takes one that does not fit", () => {
+    const otherHalf = { ...mrp, halfTime: { home: 0, away: 0 } };
+    expect(decide(fixture(), otherHalf)).toMatchObject({ halfTime: { home: 1, away: 0 } });
+    expect(decide(noHalf, null)).toMatchObject({ kind: 'apply', halfTime: null });
+    const score = { home: 2, away: 1 };
+    expect(agreeingHalfTime(score, [null, mrp])).toEqual({ home: 1, away: 0 });
+    expect(agreeingHalfTime(score, [{ ...mrp, confirmed: false }])).toBeNull();
+    expect(agreeingHalfTime(score, [{ ...mrp, fullTime: { home: 2, away: 2 } }])).toBeNull();
+    expect(agreeingHalfTime(score, [{ ...mrp, halfTime: { home: 3, away: 0 } }])).toBeNull();
+    expect(agreeingHalfTime(score, [{ ...mrp, halfTime: null }])).toBeNull();
   });
 });

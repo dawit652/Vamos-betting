@@ -29,17 +29,22 @@ mr-p: 7 of 175 past matches unresolved; mr-r: 16 of 183. Causes:
    it after 3 days when nobody bet.
 5. SRL matches listed before R19: no source (R19 now suspends them).
 
-## In progress: code (see the commits after 8f5a988)
+## State at handover (94 % of the limit): last commit is WORK IN PROGRESS, do not deploy
 
-- **R20, learn which leagues leave matches without a result**: per board competition, over the
-  last 14 days, a board-only match without its result 3 hours after kickoff is a miss; a league
-  with misses on at least a tenth of its matches gets no new board-only matches and its listed
-  ones are closed for betting (feed-suspended: they reopen by themselves once the misses age out).
-  Query in `packages/db/src/scrape/board-events.ts`, used by `syncBoard` in
-  `apps/scraper/src/pipeline/board-events.ts`.
-- **Half time from the board**: when API-Football's finished score has no HT, the board's own HT
-  of the same score is used (`decideBoardResult`); with no HT anywhere, half-time markets nobody bet
-  on are voided and the rest settles (`settleBoardResult`); with a bet on one, a person (as now).
+- **R20** (leagues that miss results are held back): `boardLeaguesMissingResults` and
+  `leagueMissesResults` in `packages/db/src/scrape/board-events.ts` (record 14 days; a miss = a
+  board-only match kicked off over 3 h ago whose score no board results pass applied; held back
+  once misses >= 1 and >= 10 %); `syncBoard` (`apps/scraper/src/pipeline/board-events.ts`) skips
+  new matches of such a league and feed-suspends its listed ones. db tests pass
+  (`packages/db/test/scrape-board-league-record.test.ts`, first describe).
+- **R21** (no half-time score): `agreeingHalfTime` + `decideBoardResult` use a board's HT of the
+  same FT (unit tests pass); `halfTimeMarketsOf` and `resultEvent(..., { voidMarketIds })` in
+  `packages/db/src/catalog/results.ts`; `settleBoardResult` voids the HT markets nobody bet on.
+  **Failing:** the db test "no half-time score anywhere (R21)": `halfTimeMarketsOf` returns []
+  for an `ht_1x2` market (core does throw without HT: check the rows the query returns).
+- Next: fix that test; scraper app tests for the R20 gate and the R21 void; docs/scraper.md R20,
+  R21 and the CLAUDE.md rule line; `pnpm lint`, `typecheck`, `test`, `format:check`; push; then
+  tell the owner the branch is ready to deploy.
 
 ## Owner's open questions (ask, do not decide)
 

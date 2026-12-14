@@ -8,7 +8,7 @@ import {
   type ResolutionInput,
   type SelectionResult,
 } from '@vamos/core';
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import type { DbTransaction } from '../ledger/types';
 import { enqueueOutbox } from '../platform/outbox';
 import { events, markets, selections } from '../schema/catalog';
@@ -48,6 +48,73 @@ export interface ResultEventOutcome {
   marketsVoided: number;
   /** Deltas (the match, each market); publish after COMMIT. */
   messages: LiveMessage[];
+}
+
+export interface ResultEventOptions {
+  /**
+   * Markets resolved void whatever the result (every selection void): the half-time markets of a
+   * board match no source gave a half-time score for, nobody having bet on them (docs/scraper.md
+   * R21). The caller checks that nobody bet on them; a later correction resolves them normally.
+   */
+  voidMarketIds?: ReadonlySet<string>;
+}
+
+export interface HalfTimeMarket {
+  marketId: string;
+  /** A bet has a leg on the market (online or shop, whatever its state). */
+  bets: boolean;
+}
+
+/**
+ * The markets of an event still to be resulted that only a half-time score settles (docs/scraper.md
+ * R21), each with whether a bet has a leg on it: those whose first selection cannot be resolved with
+ * `score` alone but can with a half-time score added (0-0, always possible). Pure reads.
+ */
+export async function halfTimeMarketsOf(
+  tx: DbTransaction,
+  eventId: string,
+  score: { home: number; away: number },
+): Promise<HalfTimeMarket[]> {
+  const rows = await tx
+    .select({
+      id: markets.id,
+      type: markets.type,
+      line: markets.line,
+      code: sql<
+        string | null
+      >`(SELECT s.code FROM selections s WHERE s.market_id = ${markets.id} ORDER BY s.id LIMIT 1)`,
+      bets: sql<boolean>`EXISTS (SELECT 1 FROM bet_legs l WHERE l.market_id = ${markets.id})`,
+    })
+    .from(markets)
+    .where(
+      and(
+        eq(markets.eventId, eventId),
+        isNull(markets.voidedAt),
+        notInArray(markets.status, ['settled', 'void']),
+      ),
+    )
+    .orderBy(asc(markets.id));
+  const resolves = (type: string, line: string | null, code: string, half: boolean): boolean => {
+    try {
+      resolveMarketSelection({ type, line }, code, {
+        status: 'finished',
+        score: half
+          ? { home: score.home, away: score.away, htHome: 0, htAway: 0 }
+          : { home: score.home, away: score.away },
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return rows
+    .filter(
+      (r) =>
+        r.code !== null &&
+        !resolves(r.type, r.line, r.code, false) &&
+        resolves(r.type, r.line, r.code, true),
+    )
+    .map((r) => ({ marketId: r.id, bets: r.bets === true }));
 }
 
 const RESULT_STATUSES: ReadonlySet<string> = new Set([
@@ -97,6 +164,7 @@ export async function resultEvent(
   tx: DbTransaction,
   eventId: string,
   input: ResolutionInput,
+  options: ResultEventOptions = {},
 ): Promise<ResultEventOutcome> {
   const resolution = checkedResolution(input);
   const score = resolution.status === 'finished' ? scoreOf(resolution.score) : null;
@@ -193,9 +261,9 @@ export async function resultEvent(
     for (const selection of selectionsByMarket.get(market.id) ?? []) {
       let result: SelectionResult;
       try {
-        // A selection a trader voided stays void.
+        // A selection a trader voided stays void, and so does a market the caller voids.
         result =
-          selection.voidedAt !== null
+          selection.voidedAt !== null || options.voidMarketIds?.has(market.id) === true
             ? 'void'
             : resolveMarketSelection({ type, line: market.line }, selection.code, resolution);
       } catch (error) {
