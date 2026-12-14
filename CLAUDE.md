@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 13 Dec the server runs
-   `claude/mr-p-results` (`85bbd9fb`). Branch `claude/mr-r-board` (worktree `../vamos-mr-p-results`):
-   mr-r board (0095) + job 1 of docs/plans/handover-2026-12-13-mr-r.md done: board results settle our
-   own leagues (R17, migration 0096). Next: job 2 (board matches in our leagues listed), job 3 (team
-   logos before API-Football ends, 13 Dec). Open: did the owner deploy? Persijap U20 waits for a person.
-   Casino lobby uncommitted on `claude/casino-on-live`; next migration 0097.
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 14 Dec the server runs
+   `6beefc57` (API-Football switch). Branch `claude/happy-keller-i7cvrh` = `claude/apifootball-modes`
+   (cf116dd) + the 14 Dec handover fixes (R18 names, R19 no SRL, duplicates, migration 0097 switch on),
+   pushed, not deployed. Open (owner): switch "API-Football by date" on now (found off 12:45 UTC); a
+   write key to map 46 teams / 28 competitions and enter the 8 old results; "never with our team" rule
+   (about 30 board matches). Casino lobby uncommitted on `claude/casino-on-live`; next migration 0098.
 
 ## Overview
 
@@ -97,7 +97,7 @@ Node 22 and pnpm 10. Run these from the repository root.
 - API input is validated with zod contracts from `packages/contracts` via `parseInput`.
 - Integration tests use a real Postgres (`createTestDatabase` from `@vamos/db/testing`).
 - **Scraper.** Scraped data and automated feeds may update results, void/cancel events, or adjust markets directly when configured. Results (owner, 3 Dec 2026: settled within 20 minutes of the final whistle; docs/scraper.md R5a, R6a): API-Football is read every 3 minutes after a match; two agreeing sources settle after 5 minutes unchanged; API-Football alone after 10 minutes unchanged with nothing against it (after extra time or penalties on its 90-minute score); in cups only per-match scores vote; any other lone source waits 45 minutes, then a person; no score 3 hours after kickoff asks a person. Owner's D1 (4 Dec 2026): a match nobody bet on (no bet, no jackpot game) never asks a person about its result (docs/scraper.md R13).
-- **API-Football switch** (owner, 14 Dec 2026; docs/plans/apifootball-modes.md): the source `apifootball-bydate` on means subscribed (fixtures, kickoffs, results, the boards' matches cross-checked every 2 minutes); off means no API-Football request and no API-Football Telegram alert, mr-p and mr-r run the feed (a match a board prices counts as listed). New key: `infra/scripts/set-apifootball-key.sh` on the server. Result questions go to a person only when something is at stake (an open bet or a jackpot game: `nothingAtStakeOn`).
+- **API-Football switch** (owner, 14 Dec 2026; docs/plans/apifootball-modes.md): the source `apifootball-bydate` on means subscribed (fixtures, kickoffs, results, the boards' matches cross-checked every 2 minutes); off means no API-Football request and no API-Football Telegram alert, mr-p and mr-r run the feed (a match a board prices counts as listed). New key: `infra/scripts/set-apifootball-key.sh` on the server. Migration 0097 switched it on (found off by mistake); Back office → Feed asks before switching it off. Result questions go to a person only when something is at stake (an open bet or a jackpot game: `nothingAtStakeOn`).
 - **Hulusport (mr-x, mr-hulu1) removed** (owner, 11 Dec 2026: "mr-x (mr-hulu1) will stop working from now on delete it"): its reader, switch, panel, results check, O1h rule and settings are gone (migration 0094); its finished matches, competitions and teams stay. Boards now: mr-z1 (Narobet) and mr-p (pissbett1); of two boards quoting one of our matches the better one wins (more of our markets, then fresher).
 - **mr-p results** (owner, 12 Dec 2026: "use mr-p as a result source"; docs/scraper.md R16): an mr-p-only match API-Football does not have settles on pissbett1's confirmed finished score (finished-events through mr-p) after 10 minutes unchanged; a kickoff before our betting closed, goal minutes that do not add up, extra time, or a disagreement with API-Football goes to a person.
 - **Board results for our own leagues** (owner, 13 Dec 2026: "use board results for our leagues too"; "100% accurate and less than 20 minutes"; docs/scraper.md R17): mr-p's and mr-r's confirmed scores of our matches (linked board rows) are observations of the sources `board-mrp-results` / `board-mrr-results` (adapter `board`, migration 0096; the results task makes each switched on when missing; Back office → Feed switches them off for good); `decideResult` settles: both agreeing 5 min, one board alone 10 min, any disagreement or kickoff difference a person; with extra time only mr-r (its halves) decides.

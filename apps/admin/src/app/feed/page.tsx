@@ -38,9 +38,28 @@ import {
 import { formatDateTime, humanize } from '@/lib/format';
 import { boardAlias } from '@/lib/board-alias';
 
+/**
+ * The owner's API-Football switch (API_FOOTBALL_SWITCH_SOURCE in @vamos/db,
+ * docs/plans/apifootball-modes.md): off, nothing asks API-Football. It is listed among the
+ * "API-Football odds" sources, so switching it off asks first (14 Dec 2026: found off by mistake).
+ */
+const API_FOOTBALL_SWITCH = 'apifootball-bydate';
+
 function SourceRow({ source, onChanged }: { source: SourceHealthView; onChanged: () => void }) {
   const { can } = useSession();
+  const isSwitch = source.id === API_FOOTBALL_SWITCH;
   const toggle = async () => {
+    if (
+      isSwitch &&
+      source.enabled &&
+      !window.confirm(
+        'Switch API-Football off? Nothing then asks API-Football: board matches wait for the ' +
+          "boards' own scores (often 20 minutes or more), mr-z's matches wait for a person and our " +
+          'leagues get no new fixtures. Switch it off only when the subscription has ended.',
+      )
+    ) {
+      return;
+    }
     await api<SetSourceEnabledResponse>(`/admin/feed/sources/${source.id}`, {
       method: 'PUT',
       body: { enabled: !source.enabled },
@@ -50,10 +69,15 @@ function SourceRow({ source, onChanged }: { source: SourceHealthView; onChanged:
   return (
     <tr>
       <td>
-        {boardAlias(source.name)}
+        {isSwitch ? <strong>{boardAlias(source.name)}</strong> : boardAlias(source.name)}
         <div className="muted small">
           {source.adapter} · {source.upstream}
         </div>
+        {isSwitch && (
+          <div className="small">
+            The API-Football switch: results, fixtures and team logos. Keep it on while subscribed.
+          </div>
+        )}
       </td>
       <td>
         <Badge value={SOURCE_STATE_LABELS[source.state]} tone={sourceStateTone(source.state)} />

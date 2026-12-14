@@ -59,6 +59,11 @@ key (`SCRAPER_SECRET_API_FOOTBALL`) may stay in place either way.
   (and nothing else). The next passes use API-Football again; its health starts clean.
 - **Unsubscribing:** turn `apifootball-bydate` off before or on the end date. From then on nothing
   calls API-Football and nothing about it reaches Telegram.
+- **Found off by mistake (14 Dec 2026, 12:45 UTC, last run 11:38 UTC)**, an hour after the renewal,
+  about when most "API-Football odds" sources listed under it were switched off: every board match
+  then waited for the board's own score. Migration 0097 switches it on once at the next deploy (the
+  owner's "default setting", nothing else changed), and Back office → Feed now shows it in bold as
+  "the API-Football switch" and asks before switching it off.
 
 ## Left for later
 

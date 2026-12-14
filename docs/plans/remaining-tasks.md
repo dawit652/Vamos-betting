@@ -1,4 +1,14 @@
-# Remaining tasks (read this first; updated 13 Dec 2026)
+# Remaining tasks (read this first; updated 14 Dec 2026)
+
+**14 Dec: handover of docs/plans/handover-2026-12-14-apifootball.md fixed** on
+`claude/happy-keller-i7cvrh` (on top of `claude/apifootball-modes`, which holds cf116dd, the 14-day
+look-back): API-Football finds the boards' matches under their own names (R18), no simulated SRL
+matches (R19), cross-board duplicates with renamed teams, migration 0097 (API-Football switch on;
+it was found off at 12:45 UTC) and the Feed page asks before switching it off. **Needs the owner:**
+switch "API-Football by date" on now (Back office → Feed); a key with `feed_write` /
+`results_write` to map the 46 unknown teams and 28 competitions and to enter the 8 old results;
+decide whether board matches of our teams in leagues we do not list may be listed (about 30, rule
+"never with our team" of 21 Nov). Next migration 0098.
 
 **13 Dec: mr-r (meribets) replaces mr-z (owner: "remove mr-z and integrate mr-r in place of it").**
 Branch `claude/mr-r-board` (on the server's `claude/mr-p-results`), pushed, not deployed: phases 1
