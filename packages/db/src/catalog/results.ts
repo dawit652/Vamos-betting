@@ -82,8 +82,9 @@ export async function halfTimeMarketsOf(
       line: markets.line,
       code: sql<
         string | null
-      >`(SELECT s.code FROM selections s WHERE s.market_id = ${markets.id} ORDER BY s.id LIMIT 1)`,
-      bets: sql<boolean>`EXISTS (SELECT 1 FROM bet_legs l WHERE l.market_id = ${markets.id})`,
+      >`(SELECT s.code FROM selections s WHERE s.market_id = "markets"."id" ORDER BY s.id LIMIT 1)`,
+      // "markets"."id" spelled out: drizzle writes a bare "id" here, which the subquery reads as its own.
+      bets: sql<boolean>`EXISTS (SELECT 1 FROM bet_legs l WHERE l.market_id = "markets"."id")`,
     })
     .from(markets)
     .where(

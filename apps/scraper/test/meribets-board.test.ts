@@ -483,6 +483,54 @@ describe('meribets odds through mr-r', () => {
   );
 
   it(
+    'R21: no half-time score anywhere: the half-time markets nobody bet on are void and the match settles',
+    async () => {
+      await createdEvent({ SCRAPER_SECRET_API_FOOTBALL: 'test-api-football-key' });
+      await h.ctx.db.transaction((tx) => setMeribetsEvents(tx, { enabled: true }, actor));
+      const { fetchImpl } = serveMrr(new Date(h.now().getTime() - 2 * MINUTE));
+      expect((await readMeribetsBoard(h.ctx, fetchImpl)).boardEvents?.created).toBe(1);
+      // A half-time 1X2 on the match, which nobody bet on.
+      await h.pool.query(
+        `WITH m AS (INSERT INTO markets (event_id, type, key)
+                      SELECT id, 'ht_1x2', 'ht_1x2' FROM events WHERE feed_provider = 'meribets'
+                      RETURNING id)
+         INSERT INTO selections (market_id, code, odds_milli)
+         SELECT m.id, c.code, 3000 FROM m, (VALUES ('1'), ('X'), ('2')) AS c(code)`,
+      );
+      h.at(new Date(KICKOFF.getTime() + 2 * 3_600_000 + MINUTE));
+      // API-Football has the full time only (lower leagues often have no half-time score).
+      h.serve(
+        apiFootballFixturesUrl(KICKOFF.toISOString().slice(0, 10)),
+        JSON.stringify({
+          errors: [],
+          response: [
+            {
+              fixture: { id: 4402, date: KICKOFF.toISOString(), status: { short: 'FT' } },
+              league: { name: 'Super League', country: 'Kenya' },
+              teams: { home: { name: 'Nobody United' }, away: { name: 'Nowhere Town' } },
+              goals: { home: 2, away: 1 },
+              score: { halftime: { home: null, away: null }, fulltime: { home: 2, away: 1 } },
+            },
+          ],
+        }),
+      );
+      const read = async () => [];
+      const noMrr = async () => new Map();
+      expect((await runBoardResults(h.ctx, {}, read, noMrr)).confirming).toBe(1);
+      h.advance(11 * MINUTE);
+      expect((await runBoardResults(h.ctx, {}, read, noMrr)).applied).toBe(1);
+      expect(
+        await rows(
+          `SELECT e.status, e.score_home, e.score_away, m.status AS ht_market
+             FROM events e JOIN markets m ON m.event_id = e.id AND m.type = 'ht_1x2'
+            WHERE e.feed_provider = 'meribets'`,
+        ),
+      ).toEqual([{ status: 'finished', score_home: 2, score_away: 1, ht_market: 'void' }]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     "results without API-Football (its subscription ends): an mr-r-only match settles on mr-r's own score, its two halves, 10 minutes after it stood",
     async () => {
       await createdEvent();
