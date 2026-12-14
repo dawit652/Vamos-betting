@@ -1,5 +1,5 @@
 import { SCRAPED_FEED_PROVIDER } from '@vamos/core';
-import { closeReviewItemsBySubject, nobodyBetOn } from '@vamos/db';
+import { closeReviewItemsBySubject, nothingAtStakeOn } from '@vamos/db';
 import { betLegs, events as eventsTable, scrapeReviewItems, scrapeSources } from '@vamos/db/schema';
 import { and, asc, eq, inArray, like, lt, sql } from 'drizzle-orm';
 import type { ScraperContext } from '../context';
@@ -46,7 +46,10 @@ export interface MatchFacts {
   startTime: Date;
   /** At least one bet (any status) has a leg on the match. */
   hasBets: boolean;
-  /** Q2d: no bet leg of any status and no jackpot game on the match (`nobodyBetOn`). */
+  /**
+   * Q2d: nothing at stake on the match: no bet still open on it and no jackpot game
+   * (`nothingAtStakeOn`; widened 14 Dec 2026 from "no bet leg of any status").
+   */
   nobodyBet?: boolean;
 }
 
@@ -79,7 +82,6 @@ export function matchItemReason(
 ): MatchSweepReason | null {
   if (NOBODY_BET_QUIET_KINDS.has(kind)) {
     return event !== undefined &&
-      !event.hasBets &&
       event.nobodyBet === true &&
       event.startTime.getTime() <= now.getTime()
       ? 'nobody_bet'
@@ -381,10 +383,7 @@ async function sweepMatchItem(ctx: ScraperContext, itemId: string, now: Date): P
       facts = {
         ...event,
         hasBets: leg !== undefined,
-        nobodyBet:
-          NOBODY_BET_QUIET_KINDS.has(kind) &&
-          leg === undefined &&
-          (await nobodyBetOn(tx, event.id)),
+        nobodyBet: NOBODY_BET_QUIET_KINDS.has(kind) && (await nothingAtStakeOn(tx, event.id)),
       };
     }
     const reason = matchItemReason(kind, facts, feedRef, now);

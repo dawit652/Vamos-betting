@@ -5,6 +5,7 @@ import {
   narobetEventsWithoutResult,
   ourEventsOnBoards,
   recordBoardResultSighting,
+  apiFootballSwitchedOn,
   reportServiceFailure,
   reportServiceOk,
   resultEvent,
@@ -747,7 +748,11 @@ export function boardResultsTask(ctx: ScraperContext): IntervalTask | null {
       const nowMs = ctx.clock().getTime();
       const full = lastFullAt === null || nowMs - lastFullAt >= BOARD_RESULTS_FULL_PASS_MS;
       if (full) lastFullAt = nowMs;
-      const apiFootball = (process.env[API_FOOTBALL_SECRET] ?? '').trim() !== '';
+      // The key, and the owner's switch on (docs/plans/apifootball-modes.md): off, nothing asks
+      // API-Football and its health is not reported (no outage message once unsubscribed).
+      const apiFootball =
+        (process.env[API_FOOTBALL_SECRET] ?? '').trim() !== '' &&
+        (await apiFootballSwitchedOn(ctx.db));
       const pass: BoardResultsPassOptions = {
         ...(full ? {} : { maxAgeMs: RESULTS_WINDOW_END_MS }),
         apiFootball,

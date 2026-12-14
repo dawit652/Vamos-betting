@@ -601,6 +601,11 @@ export interface StuckBoardEvent {
 const NOBODY_BET = sql`NOT EXISTS (SELECT 1 FROM bet_legs l WHERE l.event_id = "events"."id")
   AND NOT EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id")`;
 
+/** Something is at stake (owner, 14 Dec 2026): an open bet has a leg on the event, or a jackpot game. */
+const AT_STAKE = sql`(EXISTS (SELECT 1 FROM bet_legs l JOIN bets b ON b.id = l.bet_id
+    WHERE l.event_id = "events"."id" AND b.status IN ('open', 'pending_acceptance'))
+  OR EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id"))`;
+
 export interface OverdueBoardEvent {
   eventId: string;
   feedProvider: string;
@@ -612,7 +617,7 @@ export interface OverdueBoardEvent {
 }
 
 /**
- * Board-only matches (mr-p's, mr-r's, mr-z's left) with a bet or a jackpot game and still no result
+ * Board-only matches (mr-p's, mr-r's, mr-z's left) with an open bet or a jackpot game (AT_STAKE) and still no result
  * `olderThanMs` after kickoff (and at most `maxAgeMs`), oldest first (owner, 13 Dec 2026: "for more
  * than 1 hours unsettle results should be alerted through telegram bot").
  */
@@ -640,7 +645,7 @@ export async function overdueBoardEventsWithBets(
         isNull(events.resultedAt),
         lte(events.startTime, new Date(options.now.getTime() - options.olderThanMs)),
         gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
-        sql`NOT (${NOBODY_BET})`,
+        AT_STAKE,
       ),
     )
     .orderBy(asc(events.startTime))

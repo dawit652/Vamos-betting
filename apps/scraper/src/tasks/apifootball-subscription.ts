@@ -1,5 +1,5 @@
 import { renewalReminder, type RenewalReminder } from '@vamos/core';
-import { enqueueOwnerAlert } from '@vamos/db';
+import { apiFootballSwitchedOn, enqueueOwnerAlert } from '@vamos/db';
 import {
   API_FOOTBALL_HOST,
   API_FOOTBALL_KEY_HEADER,
@@ -69,7 +69,9 @@ export function subscriptionCheckTask(ctx: ScraperContext): IntervalTask | null 
   return intervalTask({
     name: 'apifootball-subscription',
     intervalMs: SUBSCRIPTION_CHECK_INTERVAL_MS,
-    run: () => runSubscriptionCheck(ctx),
+    // Only while the owner's API-Football switch is on (docs/plans/apifootball-modes.md): once
+    // unsubscribed and switched off, no payment reminder reaches Telegram.
+    run: async () => ((await apiFootballSwitchedOn(ctx.db)) ? runSubscriptionCheck(ctx) : null),
     logger: ctx.logger,
   });
 }

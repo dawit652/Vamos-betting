@@ -12,6 +12,8 @@ export {
   type ScrapeActor,
 } from './common';
 export {
+  API_FOOTBALL_SWITCH_SOURCE,
+  apiFootballSwitchedOn,
   ensurePushedSource,
   getSource,
   listSources,
@@ -259,6 +261,7 @@ export {
   eventInJackpot,
   nothingAtStakeLocked,
   nobodyBetOn,
+  nothingAtStakeOn,
   listScrapedEvents,
   type EventExposure,
   type ListScrapedEventsQuery,

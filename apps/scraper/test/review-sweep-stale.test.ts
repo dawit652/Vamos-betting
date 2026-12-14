@@ -289,7 +289,7 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
     ).toBeNull();
   });
 
-  it('Q2d (D1): a result question about a match nobody bet on is not asked once it kicked off', () => {
+  it('Q2d (D1): a result question about a match with nothing at stake is not asked once it kicked off', () => {
     const off = (over = {}) => facts({ nobodyBet: true, ...over });
     for (const kind of [
       'result_ready',
@@ -300,7 +300,8 @@ describe('Q2c: questions the match has answered (owner, 23 Nov 2026)', () => {
     ] as const) {
       expect(matchItemReason(kind, off(), ref, after)).toBe('nobody_bet');
       expect(matchItemReason(kind, off(), ref, before)).toBeNull();
-      expect(matchItemReason(kind, off({ hasBets: true }), ref, after)).toBeNull();
+      // Widened 14 Dec 2026: bets that all settled already leave nothing at stake.
+      expect(matchItemReason(kind, off({ hasBets: true }), ref, after)).toBe('nobody_bet');
       expect(matchItemReason(kind, facts(), ref, after)).toBeNull();
       expect(matchItemReason(kind, undefined, ref, at10Days())).toBeNull();
     }

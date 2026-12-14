@@ -74,7 +74,9 @@ export async function listScrapedEvents(
       htScoreAway: events.htScoreAway,
       hasBets: sql<boolean>`EXISTS (SELECT 1 FROM bet_legs bl WHERE bl.event_id = events.id)`,
       needsHalfTimeScore: sql<boolean>`EXISTS (SELECT 1 FROM markets m WHERE m.event_id = events.id AND m.type IN (${halfTimeTypes}))`,
-      lastListedAt: sql<Date | string | null>`(
+      // Owner, 14 Dec 2026 (docs/plans/apifootball-modes.md): a board linking the match (mr-p, mr-r)
+      // lists it too, so a match a board prices is neither missing (F5) nor retired as unlisted (G2).
+      lastListedAt: sql<Date | string | null>`GREATEST((
         SELECT max(o.last_seen_at)
         FROM scrape_observations o
         JOIN scrape_sources s ON s.id = o.source_id
@@ -85,7 +87,11 @@ export async function listScrapedEvents(
           AND abs(extract(epoch FROM (o.kickoff - events.start_time))) * 1000 <= ${windowMs}
           AND (SELECT r.status FROM scrape_runs r
                WHERE r.source_id = s.id AND r.status NOT IN ('running', 'skipped')
-               ORDER BY r.started_at DESC, r.id DESC LIMIT 1) = 'ok')`,
+               ORDER BY r.started_at DESC, r.id DESC LIMIT 1) = 'ok'), (
+        SELECT max(b.observed_at)
+        FROM scrape_board_odds b
+        WHERE b.event_id = events.id
+          AND abs(extract(epoch FROM (b.kickoff - events.start_time))) * 1000 <= ${windowMs}))`,
     })
     .from(events)
     .where(
@@ -186,4 +192,20 @@ export async function nothingAtStakeLocked(tx: DbTransaction, eventId: string): 
   }
   const exposure = await getEventExposure(tx, eventId);
   return exposure.openBets === 0 && !(await eventInJackpot(tx, eventId));
+}
+
+/**
+ * Nothing is at stake on the event: no bet still open (or awaiting acceptance) has a leg on it and
+ * it is no jackpot game. Owner, 14 Dec 2026 (docs/plans/apifootball-modes.md: "matches not betted
+ * but have issues not closed automatically"): D1 widened from "nobody ever bet" (nobodyBetOn) to
+ * this for result questions, so a match whose bets all settled already (an accumulator lost on
+ * another match) asks nobody either. Never used to cancel or void anything.
+ */
+export async function nothingAtStakeOn(exec: DbExecutor, eventId: string): Promise<boolean> {
+  const result = await exec.execute<{ nothing: boolean }>(sql`
+    SELECT NOT EXISTS (
+             SELECT 1 FROM bet_legs l JOIN bets b ON b.id = l.bet_id
+              WHERE l.event_id = ${eventId} AND b.status IN ('open', 'pending_acceptance'))
+       AND NOT EXISTS (SELECT 1 FROM jackpot_games WHERE event_id = ${eventId}) AS nothing`);
+  return result.rows[0]?.nothing === true;
 }

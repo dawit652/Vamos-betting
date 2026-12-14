@@ -9,8 +9,8 @@ import {
   listScrapedEvents,
   lockEvent,
   markRawKeep,
-  nobodyBetOn,
   nothingAtStakeLocked,
+  nothingAtStakeOn,
   openReviewItem,
   overdueBoardEventsWithBets,
   closeReviewItemsBySubject,
@@ -216,8 +216,9 @@ export async function promoteResults(
         if (done.applied) summary.applied += 1;
         summary.published += done.published;
       } else if (decision.action === 'hold') {
-        // D1 (owner, 4 Dec 2026): a match nobody bet on asks nobody about its result.
-        const quiet = !event.hasBets && (await nobodyBetOn(ctx.db, event.eventId));
+        // D1 (owner, 4 Dec 2026), widened 14 Dec 2026: a match with nothing at stake (no open bet,
+        // no jackpot game) asks nobody about its result.
+        const quiet = await nothingAtStakeOn(ctx.db, event.eventId);
         const reviews = reviewsOf(decision).filter(
           (review) => !(quiet && NOBODY_BET_QUIET_KINDS.has(review.kind)),
         );
@@ -243,9 +244,9 @@ export async function promoteResults(
 }
 
 /**
- * Owner's decision D1 (4 Dec 2026): the result questions never asked about a match nobody bet on
- * (`nobodyBetOn`: no bet leg of any status, online or shop ticket, and no jackpot game), as no money
- * depends on its result. The gates still apply a result by themselves when the sources agree, so
+ * Owner's decision D1 (4 Dec 2026), widened 14 Dec 2026 (docs/plans/apifootball-modes.md): the
+ * result questions never asked about a match with nothing at stake (`nothingAtStakeOn`: no bet still
+ * open on it, online or shop ticket, and no jackpot game), as no money depends on its result. The gates still apply a result by themselves when the sources agree, so
  * team ratings keep learning; a disagreement, a lone source, an unknown score basis or no score at
  * all is left alone (Q2d closes the items opened before). A cancellation proposal still asks (R7).
  */
@@ -341,7 +342,8 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
     try {
       // Q2d (G2): nobody bet on it and only a switched-off source has its result.
       // D1 (owner, 4 Dec 2026): nobody bet on it, so nobody is asked for its score.
-      if (!event.hasBets && (await nobodyBetOn(ctx.db, event.eventId))) continue;
+      // Widened 14 Dec 2026: nothing at stake (no open bet, no jackpot game), nobody asked.
+      if (await nothingAtStakeOn(ctx.db, event.eventId)) continue;
       await ctx.db.transaction(async (tx) => {
         const names = await teamNames(tx, [event.homeTeamId, event.awayTeamId]);
         const home = names.get(event.homeTeamId) ?? event.homeTeamId;

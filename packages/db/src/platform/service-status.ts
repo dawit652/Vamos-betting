@@ -3,6 +3,7 @@ import type { DbExecutor } from '../ledger/types';
 import { serviceStatus } from '../schema/platform';
 import { scrapeRuns, scrapeSources } from '../schema/scrape';
 import { getBoardPricing, getMeribetsEvents, getPissbettEvents } from '../scrape/board-odds';
+import { apiFootballSwitchedOn } from '../scrape/sources';
 
 /**
  * The health of the services Nahubet depends on (table service_status, docs/plans/
@@ -92,6 +93,8 @@ export async function listServiceStatus(exec: DbExecutor): Promise<ServiceStatus
  *
  * - `mrp` while both `pissbett_pricing` and `pissbett_events` are off (nor mr-p's board);
  * - `mrr` while both `meribets_pricing` and `meribets_events` are off (nor mr-r's board);
+ * - `api-football` while the owner's API-Football switch (the source `apifootball-bydate`) is off
+ *   (docs/plans/apifootball-modes.md: no outage or renewal message once unsubscribed);
  * - `source:<id>` while that feed source is switched off;
  * - `payments:<name>` while the provider is not in PAYMENT_PROVIDERS (`paymentProviders`).
  */
@@ -114,6 +117,9 @@ export async function servicesSwitchedOff(
     !(await getMeribetsEvents(exec)).enabled
   ) {
     off.add('mrr');
+  }
+  if (services.includes('api-football') && !(await apiFootballSwitchedOn(exec))) {
+    off.add('api-football');
   }
   const sourceIds = services
     .filter((service) => service.startsWith('source:'))

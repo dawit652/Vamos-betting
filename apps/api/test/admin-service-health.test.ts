@@ -27,6 +27,14 @@ describe('GET /admin/service-health', () => {
     await ctx.deps.db.transaction((tx) =>
       setBoardPricing(tx, 'meribets', true, { system: 'test' }),
     );
+    // API-Football is watched while the owner's switch (its source apifootball-bydate) is on.
+    await ctx.deps.db.insert(schema.scrapeSources).values({
+      id: 'apifootball-bydate',
+      name: 'API-Football by date',
+      adapter: 'apifootball',
+      upstream: 'api-sports',
+      enabled: true,
+    });
     await ctx.deps.db.insert(schema.serviceStatus).values([
       { service: 'api-football', lastOkAt: minutes(1), updatedAt: now },
       {

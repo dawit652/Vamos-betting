@@ -1,4 +1,9 @@
-import { eventsNeedingTeamLogos, markTeamLogosChecked, storeTeamLogo } from '@vamos/db';
+import {
+  apiFootballSwitchedOn,
+  eventsNeedingTeamLogos,
+  markTeamLogosChecked,
+  storeTeamLogo,
+} from '@vamos/db';
 import {
   API_FOOTBALL_HOST,
   API_FOOTBALL_KEY_HEADER,
@@ -174,7 +179,8 @@ export function teamLogosTask(ctx: ScraperContext): IntervalTask | null {
   return intervalTask({
     name: 'team-logos',
     intervalMs: TEAM_LOGOS_INTERVAL_MS,
-    run: () => runTeamLogos(ctx),
+    // Only while the owner's API-Football switch is on (docs/plans/apifootball-modes.md).
+    run: async () => ((await apiFootballSwitchedOn(ctx.db)) ? runTeamLogos(ctx) : null),
     logger: ctx.logger,
   });
 }

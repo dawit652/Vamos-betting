@@ -11,7 +11,7 @@ import {
   type GameSettings,
 } from '../src/index';
 import { birr } from '@vamos/core';
-import { markets, selections } from '../src/schema/index';
+import { markets, scrapeBoardOdds, selections } from '../src/schema/index';
 import { place } from './betting-fixtures';
 import { createUser, dropTestDatabase, fund } from './helpers';
 import {
@@ -217,6 +217,33 @@ describe('listScrapedEvents', () => {
       await listScrapedEvents(db, { from: FROM, to: TO, listedWindowMs: H / 2 })
     ).find((e) => e.eventId === ev.eventId)!;
     expect(narrow.lastListedAt).toBeNull();
+  });
+
+  it('lastListedAt counts a board linking the match (owner, 14 Dec 2026: apifootball-modes)', async () => {
+    const db = ctx.handle.db;
+    const ev = await createScrapedEvent(ctx, { home: 'Chelsea', away: 'Liverpool' });
+    const find = async () =>
+      (await listScrapedEvents(db, { from: FROM, to: TO })).find((e) => e.eventId === ev.eventId)!;
+    expect((await find()).lastListedAt).toBeNull();
+    const row = (sourceKey: string, eventId: string | null, kickoff: Date, hours: number) => ({
+      sourceKey,
+      board: 'pissbett',
+      competitionRaw: 'England - Premier League',
+      homeRaw: 'Chelsea',
+      awayRaw: 'Liverpool',
+      kickoff,
+      eventId,
+      markets: [],
+      pricesAt: new Date(T0.getTime() + hours * H),
+      observedAt: new Date(T0.getTime() + hours * H),
+    });
+    await db.insert(scrapeBoardOdds).values([
+      row('pissbett:ll-1', ev.eventId, new Date(KICKOFF.getTime() + H), 7),
+      // Another match of the board, or a link far from this kickoff, does not count.
+      row('pissbett:ll-2', null, KICKOFF, 30),
+      row('pissbett:ll-3', ev.eventId, new Date(KICKOFF.getTime() + 400 * H), 30),
+    ]);
+    expect((await find()).lastListedAt).toEqual(new Date(T0.getTime() + 7 * H));
   });
 });
 

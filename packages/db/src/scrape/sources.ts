@@ -154,3 +154,20 @@ export async function setSourceEnabled(
   });
   return toSource(row!);
 }
+
+/**
+ * The owner's API-Football switch (docs/plans/apifootball-modes.md, 14 Dec 2026): the feed source
+ * `apifootball-bydate`. On while subscribed. Off, nothing asks API-Football (board results, team
+ * logos, the payment reminder), Service health shows it off with no Telegram alert, and the boards
+ * run the feed.
+ */
+export const API_FOOTBALL_SWITCH_SOURCE = 'apifootball-bydate';
+
+/** Whether the owner's API-Football switch is on: its source exists and is enabled. */
+export async function apiFootballSwitchedOn(exec: DbExecutor): Promise<boolean> {
+  const [row] = await exec
+    .select({ enabled: scrapeSources.enabled })
+    .from(scrapeSources)
+    .where(eq(scrapeSources.id, API_FOOTBALL_SWITCH_SOURCE));
+  return row?.enabled === true;
+}

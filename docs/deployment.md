@@ -729,6 +729,16 @@ Saudi matches come from the mr-z board (`nb-307`, at most ETB 20,000 per match).
 the board adds no Saudi matches and stops re-pricing them, so they are suspended when their prices
 go stale; bets already on them settle as before.
 
+## API-Football on or off, and a new key (owner, 14 Dec 2026)
+
+The source `apifootball-bydate` (Back office → Feed) is the API-Football switch
+(docs/plans/apifootball-modes.md). On while subscribed. Off, nothing asks API-Football (board
+results, team logos, this reminder), Service health shows it off and nothing about it reaches
+Telegram; mr-p and mr-r then list our leagues' matches and give the results. A new key: on the
+server `cd /opt/nahubet && bash infra/scripts/set-apifootball-key.sh` (asks for the key without
+showing it, checks it with API-Football, writes `SCRAPER_SECRET_API_FOOTBALL` in the env file with
+a backup, restarts the scraper); then switch the source on.
+
 ## API-Football payment reminder (owner, 1 Dec 2026)
 
 The owner wanted a Telegram warning 5 days before the API-Football subscription payment, with no

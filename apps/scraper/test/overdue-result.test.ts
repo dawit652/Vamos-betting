@@ -328,6 +328,23 @@ describe('result_overdue (F-04)', () => {
   );
 
   it(
+    'asks nobody once every bet on the match has settled (nothing at stake, 14 Dec 2026)',
+    async () => {
+      const { eventId } = await createdEvent();
+      await h.pool.query(
+        `UPDATE bets SET status = 'lost', settled_gross_payout = 0, settled_tax = 0, settled_net_payout = 0,
+                settled_at = now()
+          WHERE id IN (SELECT bet_id FROM bet_legs WHERE event_id = $1)`,
+        [eventId],
+      );
+      h.at(OVERDUE_AT);
+      expect(await flagOverdueResults(withTelegram())).toEqual({ opened: 0, closed: 0 });
+      expect(await ownerAlerts()).toHaveLength(0);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'leaves a board match nobody bet on alone (D1)',
     async () => {
       h = await createHarness();
