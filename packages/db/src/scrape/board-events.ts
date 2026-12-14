@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { countryCodeOfName, SCRAPED_FEED_PROVIDER } from '@vamos/core';
-import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { categories, competitions, events, teams } from '../schema/catalog';
 import {
@@ -473,7 +473,14 @@ export interface BoardEventPendingResult {
  */
 export async function boardEventsWithoutResult(
   exec: DbExecutor,
-  options: { now: Date; lagMs: number; maxAgeMs: number; limit: number },
+  options: {
+    now: Date;
+    lagMs: number;
+    maxAgeMs: number;
+    /** Owner, 14 Dec 2026: a match with something at stake (AT_STAKE) is looked for this far back. */
+    atStakeMaxAgeMs?: number;
+    limit: number;
+  },
 ): Promise<BoardEventPendingResult[]> {
   const home = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.homeTeamId})`;
   const away = sql<string>`(SELECT t.name->>'en' FROM teams t WHERE t.id = ${events.awayTeamId})`;
@@ -493,7 +500,7 @@ export async function boardEventsWithoutResult(
         inArray(events.status, ['scheduled', 'live']),
         isNull(events.resultedAt),
         lt(events.startTime, new Date(options.now.getTime() - options.lagMs)),
-        gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
+        lookBack(options),
       ),
     )
     .orderBy(asc(events.startTime))
@@ -605,6 +612,17 @@ const NOBODY_BET = sql`NOT EXISTS (SELECT 1 FROM bet_legs l WHERE l.event_id = "
 const AT_STAKE = sql`(EXISTS (SELECT 1 FROM bet_legs l JOIN bets b ON b.id = l.bet_id
     WHERE l.event_id = "events"."id" AND b.status IN ('open', 'pending_acceptance'))
   OR EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id"))`;
+
+/**
+ * How far back a results pass looks: `maxAgeMs`, and `atStakeMaxAgeMs` for a match an open bet or a
+ * jackpot game depends on (owner, 14 Dec 2026: such a match is settled from API-Football even days later).
+ */
+function lookBack(options: { now: Date; maxAgeMs: number; atStakeMaxAgeMs?: number }) {
+  const since = (ms: number) => gt(events.startTime, new Date(options.now.getTime() - ms));
+  return options.atStakeMaxAgeMs === undefined || options.atStakeMaxAgeMs <= options.maxAgeMs
+    ? since(options.maxAgeMs)
+    : or(since(options.maxAgeMs), and(since(options.atStakeMaxAgeMs), AT_STAKE));
+}
 
 export interface OverdueBoardEvent {
   eventId: string;
@@ -752,7 +770,14 @@ export interface NarobetEventPendingResult {
  */
 export async function narobetEventsWithoutResult(
   exec: DbExecutor,
-  options: { now: Date; lagMs: number; maxAgeMs: number; limit: number },
+  options: {
+    now: Date;
+    lagMs: number;
+    maxAgeMs: number;
+    /** Owner, 14 Dec 2026: a match with something at stake (AT_STAKE) is looked for this far back. */
+    atStakeMaxAgeMs?: number;
+    limit: number;
+  },
 ): Promise<NarobetEventPendingResult[]> {
   // Qualified by hand: inside a subquery drizzle prints bare column names.
   const fixtureId = sql<number | null>`(SELECT o.fixture_id FROM scrape_board_odds o
@@ -766,7 +791,7 @@ export async function narobetEventsWithoutResult(
         inArray(events.status, ['scheduled', 'live']),
         isNull(events.resultedAt),
         lt(events.startTime, new Date(options.now.getTime() - options.lagMs)),
-        gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
+        lookBack(options),
       ),
     )
     .orderBy(asc(events.startTime))

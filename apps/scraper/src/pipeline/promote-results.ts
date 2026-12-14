@@ -468,7 +468,10 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
             ? 'the kickoff moved later'
             : asked.has(eventId)
               ? 'another item asks for the result'
-              : null;
+              : // Owner, 14 Dec 2026: no open bet or jackpot game depends on it any more.
+                (await nothingAtStakeOn(ctx.db, eventId))
+                ? 'nothing at stake (no open bet, no jackpot game)'
+                : null;
       if (reason === null) continue;
       const closed = await ctx.db.transaction((tx) =>
         closeReviewItemsBySubject(tx, item.subjectKey, {

@@ -91,6 +91,8 @@ export const BOARD_RESULTS_FULL_PASS_MS = 15 * 60_000;
 export const BOARD_RESULT_LAG_MS = MIN_MATCH_DURATION_MS;
 /** Stop asking after this long: what is still open is left to a person. */
 export const BOARD_RESULT_WINDOW_MS = 3 * DAY_MS;
+/** A match an open bet or a jackpot game depends on is looked for this far back (owner, 14 Dec 2026). */
+export const BOARD_RESULT_AT_STAKE_WINDOW_MS = 14 * DAY_MS;
 /** A reported score must stand this long before it settles (R6a's wait; it was 15 minutes). */
 export const BOARD_RESULT_CONFIRM_MS = SINGLE_SOURCE_CONFIRM_MS;
 /** API-Football's score that pissbett1 confirmed: two sources wait R4's 5 minutes (R14, R16). */
@@ -299,6 +301,8 @@ export async function runBoardResults(
     now,
     lagMs: BOARD_RESULT_LAG_MS,
     maxAgeMs: options.maxAgeMs ?? BOARD_RESULT_WINDOW_MS,
+    // A full pass also looks for older matches an open bet depends on (owner, 14 Dec 2026).
+    ...(options.maxAgeMs === undefined ? { atStakeMaxAgeMs: BOARD_RESULT_AT_STAKE_WINDOW_MS } : {}),
     limit: 500,
   });
   summary.pending = pending.length;
@@ -601,6 +605,8 @@ export async function runNarobetResults(
     now,
     lagMs: BOARD_RESULT_LAG_MS,
     maxAgeMs: options.maxAgeMs ?? BOARD_RESULT_WINDOW_MS,
+    // A full pass also looks for older matches an open bet depends on (owner, 14 Dec 2026).
+    ...(options.maxAgeMs === undefined ? { atStakeMaxAgeMs: BOARD_RESULT_AT_STAKE_WINDOW_MS } : {}),
     limit: 500,
   });
   summary.pending = pending.length;

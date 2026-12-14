@@ -345,6 +345,29 @@ describe('result_overdue (F-04)', () => {
   );
 
   it(
+    'closes an open item once every bet on the match has settled (14 Dec 2026)',
+    async () => {
+      const { eventId } = await createdEvent();
+      h.at(OVERDUE_AT);
+      expect((await flagOverdueResults(h.ctx)).opened).toBe(1);
+      await h.pool.query(
+        `UPDATE bets SET status = 'lost', settled_gross_payout = 0, settled_tax = 0, settled_net_payout = 0,
+                settled_at = now()
+          WHERE id IN (SELECT bet_id FROM bet_legs WHERE event_id = $1)`,
+        [eventId],
+      );
+      h.advance(MINUTE);
+      expect(await flagOverdueResults(h.ctx)).toEqual({ opened: 0, closed: 1 });
+      const [item] = await overdueItems();
+      expect(item).toMatchObject({
+        status: 'resolved',
+        resolution: 'nothing at stake (no open bet, no jackpot game)',
+      });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'leaves a board match nobody bet on alone (D1)',
     async () => {
       h = await createHarness();
