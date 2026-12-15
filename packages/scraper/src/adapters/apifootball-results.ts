@@ -1,6 +1,12 @@
 import { countryCodeOfName } from '@vamos/core';
 import { legalFormStripped, normalizeName } from '../normalize';
-import { sameMatchTeams } from '../normalize/fixture-teams';
+import {
+  leagueMarks,
+  nameSide,
+  sameMatchTeams,
+  sameSide,
+  sameSideBySound,
+} from '../normalize/fixture-teams';
 
 /**
  * Final scores from API-Football (API-Sports v3) for the Hulusport-only matches (owner's decision of
@@ -198,7 +204,18 @@ export function matchApiFootballFixture(
     const candidates = verdicts.filter((v) => v.verdict === step);
     if (candidates.length > 0) return candidates.length === 1 ? candidates[0]!.fixture : null;
   }
-  return null;
+  // Last: the same kickoff to the minute and each team the same or the same by sound (Arabic
+  // spellings): "Al Wej" / "Al-Wajj". Exactly one candidate, or none.
+  const sound = near.filter((f) => {
+    if (f.kickoff.getTime() !== match.kickoff.getTime()) return false;
+    const marks = leagueMarks(f.league);
+    const pairs = [
+      [nameSide(match.home), nameSide(f.home, marks)],
+      [nameSide(match.away), nameSide(f.away, marks)],
+    ] as const;
+    return pairs.every(([a, b]) => sameSide(a, b) || sameSideBySound(a, b));
+  });
+  return sound.length === 1 ? sound[0]! : null;
 }
 
 /** At most this many fixture ids per `/fixtures?ids=` request (API-Football's limit). */

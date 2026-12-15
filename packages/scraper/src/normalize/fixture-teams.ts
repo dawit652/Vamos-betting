@@ -350,6 +350,26 @@ function siblings(x: readonly string[], y: readonly string[]): boolean {
   return restX.length > 0 && restY.length > 0 && [...restX, ...restY].some((t) => GENERIC.has(t));
 }
 
+/** A name's consonant skeleton: vowels and "h" dropped, repeats merged, without "al"/"el". */
+function skeleton(side: NamedSide): string {
+  return side.base
+    .filter((t) => t !== 'al' && t !== 'el')
+    .join('')
+    .replace(/[aeiouyh]/g, '')
+    .replace(/(.)\1+/g, '$1');
+}
+
+/**
+ * The same team by sound, for a result looked up at an identical kickoff only: the consonants
+ * agree ("Al Wej" / "Al-Wajj", "Al Ghota" / "Al Gottah", "Al Qala" / "Al Qalah"). Marks must agree.
+ */
+export function sameSideBySound(a: NamedSide, b: NamedSide): boolean {
+  if (!sameMarks(a, b)) return false;
+  const x = skeleton(a);
+  const y = skeleton(b);
+  return x.length >= 2 && x === y;
+}
+
 /** A listing's teams and league, as each source writes them. */
 export interface TeamsListing {
   home: string;

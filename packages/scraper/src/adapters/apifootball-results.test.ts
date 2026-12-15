@@ -164,6 +164,25 @@ describe('matchApiFootballFixture', () => {
     ).toBe(1);
   });
 
+  it('finds Arabic spellings at the identical kickoff only (sound)', () => {
+    const saudi = parseApiFootballFixtures(
+      doc([
+        row({ id: 7, date: '2026-12-14T12:25:00+00:00', home: 'Afif', away: 'Al-Wajj' }),
+        row({ id: 8, date: '2026-12-14T12:25:00+00:00', home: 'Al Qalah', away: 'Al Gottah' }),
+      ]),
+    )!.fixtures;
+    const at = (home: string, away: string, k = '2026-12-14T12:25:00Z') => ({
+      home,
+      away,
+      kickoff: new Date(k),
+    });
+    expect(matchApiFootballFixture(at('Afif FC', 'Al Wej SC'), saudi)?.id).toBe(7);
+    expect(matchApiFootballFixture(at('Al Qala FC', 'Al Ghota SC'), saudi)?.id).toBe(8);
+    expect(
+      matchApiFootballFixture(at('Al Qala FC', 'Al Ghota SC', '2026-12-14T12:30:00Z'), saudi),
+    ).toBeNull();
+  });
+
   it('finds nothing for a swapped, distant, unknown or doubled match', () => {
     expect(
       matchApiFootballFixture(
