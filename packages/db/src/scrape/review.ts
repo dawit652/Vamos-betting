@@ -5,7 +5,7 @@ import {
   type ScrapeReviewStatus,
   type ScrapeSeverity,
 } from '@vamos/core';
-import { and, desc, eq, getTableColumns, gte, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, gte, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { domainNotFound } from '../errors';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { toJsonSafe } from '../platform/json';
@@ -107,6 +107,40 @@ async function priorDismissals(
     lastNote: dismissalNote(last?.resolution ?? null),
     lastAt: (last?.resolvedAt ?? new Date(0)).toISOString(),
   };
+}
+
+/**
+ * Whether an earlier item of the same (kind, subject) exists, whatever became of it (resolved,
+ * dismissed), with the same values of the `samePayload` fields (scalars, compared as text; a
+ * missing one matches a missing one). An alert sent when the first item opened is not sent again
+ * when the subject is re-raised: owner, 13 Dec 2026, an overdue result reaches the owner's Telegram
+ * once; 15 Dec 2026, 50 overdue matches dismissed the day before were all announced again when
+ * their snooze ended.
+ */
+export async function reviewItemRaisedBefore(
+  exec: DbExecutor,
+  item: Pick<ScrapeReviewItem, 'id' | 'kind' | 'subjectKey' | 'payload'>,
+  options: { samePayload?: readonly string[] } = {},
+): Promise<boolean> {
+  const same = (options.samePayload ?? []).map((field) => {
+    const value = item.payload[field];
+    return value === undefined || value === null
+      ? sql`(${scrapeReviewItems.payload} ->> ${field}::text) IS NULL`
+      : sql`(${scrapeReviewItems.payload} ->> ${field}::text) = ${String(value)}::text`;
+  });
+  const rows = await exec
+    .select({ id: scrapeReviewItems.id })
+    .from(scrapeReviewItems)
+    .where(
+      and(
+        eq(scrapeReviewItems.kind, item.kind),
+        eq(scrapeReviewItems.subjectKey, item.subjectKey),
+        ne(scrapeReviewItems.id, item.id),
+        ...same,
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 /**

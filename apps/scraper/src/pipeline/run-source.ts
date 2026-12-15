@@ -17,6 +17,7 @@ import {
   startRun,
   touchMarketOddsOfRaw,
   touchObservationsOfRaw,
+  unresultedDaysOfOurLeagues,
   upsertMarketOdds,
   upsertObservation,
   type DbTransaction,
@@ -46,7 +47,9 @@ import {
   PAGES_MISSING_ISSUE,
   SHAPE_BASELINE_RUNS,
   type AliasIndex,
+  OVERDUE_AFTER_KICKOFF_MS,
   type FetchPlanItem,
+  type SourceAdapter,
   type FetchResult,
   type MarketOddsObservation,
   type Observation,
@@ -79,6 +82,58 @@ import {
 
 /** A source run holds its lock this long at most (a crashed holder blocks others no longer). */
 export const SOURCE_LOCK_TTL_MS = 15 * 60_000;
+
+/** A past day is read again at most this often while a match of our leagues on it has no result. */
+export const READ_AGAIN_EVERY_MS = 60 * 60_000;
+/** At most this many past days are added to one run. */
+export const READ_AGAIN_MAX_DAYS = 3;
+/** How far back: as far as results are looked for (promote-results' RESULT_LOOK_BACK_MS). */
+export const READ_AGAIN_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+/** When each source last read each past day again (`source|day`); a restart reads them once more. */
+const readAgainAt = new Map<string, number>();
+
+/**
+ * The requests that read past days again (owner, 15 Dec 2026): for a by-date source (`planDays`),
+ * the days before its plan's window that still have a match of our leagues without a result 3
+ * hours after kickoff, newest first, each at most once an hour, at most READ_AGAIN_MAX_DAYS a run.
+ * The days missed while API-Football's subscription had lapsed were otherwise never read again.
+ * A failure here never stops the run: it goes on with its own plan.
+ */
+async function readAgainItems(
+  ctx: ScraperContext,
+  sourceId: string,
+  adapter: SourceAdapter,
+  plan: readonly FetchPlanItem[],
+  now: Date,
+): Promise<FetchPlanItem[]> {
+  if (adapter.planDays === undefined) return [];
+  try {
+    const planned = new Set(plan.map((item) => item.url));
+    const days = await unresultedDaysOfOurLeagues(ctx.db, {
+      now,
+      olderThanMs: OVERDUE_AFTER_KICKOFF_MS,
+      maxAgeMs: READ_AGAIN_MAX_AGE_MS,
+    });
+    const out: FetchPlanItem[] = [];
+    for (const day of days) {
+      if (out.length >= READ_AGAIN_MAX_DAYS) break;
+      const key = `${sourceId}|${day}`;
+      const last = readAgainAt.get(key);
+      if (last !== undefined && now.getTime() - last < READ_AGAIN_EVERY_MS) continue;
+      const items = adapter.planDays([day]).filter((item) => !planned.has(item.url));
+      if (items.length === 0) continue;
+      readAgainAt.set(key, now.getTime());
+      out.push(...items);
+    }
+    if (out.length > 0) {
+      ctx.logger.info({ sourceId, urls: out.length }, 'past days read again for missing results');
+    }
+    return out;
+  } catch (error) {
+    ctx.logger.warn({ err: error, sourceId }, 'past days not read again');
+    return [];
+  }
+}
 
 export interface RunSourceResult {
   /** 'locked': another instance is running this source; nothing was done. */
@@ -503,7 +558,9 @@ async function execute(
           remaining: null as number | null,
         };
 
-  const plan = adapter.plan(ctx.clock());
+  const plannedAt = ctx.clock();
+  const ownPlan = adapter.plan(plannedAt);
+  const plan = [...ownPlan, ...(await readAgainItems(ctx, source.id, adapter, ownPlan, plannedAt))];
   /** The key whose guard and alarms this source shares (rule G1); only for metered APIs. */
   const creditKey = adapter.usage === undefined ? null : creditKeyOf(source.id, plan);
   /**

@@ -202,6 +202,45 @@ describe('result_overdue (F-04)', () => {
   );
 
   it(
+    "a match raised again after a dismissal is not announced again (owner's Telegram, 15 Dec 2026)",
+    async () => {
+      const { eventId } = await createdEvent();
+      const ctx = withTelegram();
+      h.at(OVERDUE_AT);
+      expect((await flagOverdueResults(ctx)).opened).toBe(1);
+      expect(await ownerAlerts()).toHaveLength(1);
+      const [first] = await overdueItems('open');
+      await h.ctx.db.transaction((tx) =>
+        resolveReviewItem(tx, first!.id, {
+          status: 'dismissed',
+          resolution: JSON.stringify({ decision: 'dismiss', note: 'no open bet' }),
+          actor: { system: 'test' },
+          now: h.now(),
+        }),
+      );
+
+      // The snooze ends: the item is raised again, but the owner heard of the match already.
+      h.advance(25 * HOUR);
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 1, closed: 0 });
+      expect((await overdueItems()).map((i) => i.status)).toEqual(['dismissed', 'open']);
+      expect(await ownerAlerts()).toHaveLength(1);
+
+      // Moved two days later and overdue again at the new kickoff: that is news, announced once.
+      await h.pool.query(
+        `UPDATE events SET start_time = start_time + interval '2 days' WHERE id = $1`,
+        [eventId],
+      );
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 0, closed: 1 });
+      h.advance(48 * HOUR);
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 1, closed: 0 });
+      expect(await ownerAlerts()).toHaveLength(2);
+      expect(await flagOverdueResults(ctx)).toEqual({ opened: 0, closed: 0 });
+      expect(await ownerAlerts()).toHaveLength(2);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'closes by itself when the event is resulted by a person',
     async () => {
       const { eventId } = await createdEvent();
@@ -361,7 +400,7 @@ describe('result_overdue (F-04)', () => {
       const [item] = await overdueItems();
       expect(item).toMatchObject({
         status: 'resolved',
-        resolution: 'nothing at stake (no open bet, no jackpot game)',
+        resolution: 'nothing at stake (no open bet, no jackpot round depends on it)',
       });
     },
     TEST_TIMEOUT,

@@ -13,6 +13,7 @@ import {
 import { resultEvent, type ResultEventOutcome } from '../catalog/results';
 import type { BoardName } from './board-odds';
 import { clampLimit } from './common';
+import { jackpotDependsOn } from './events';
 
 /**
  * Matches of a competitor board (Narobet, docs/plans/narobet-events.md; pissbett1, docs/plans/
@@ -619,10 +620,13 @@ export interface StuckBoardEvent {
 const NOBODY_BET = sql`NOT EXISTS (SELECT 1 FROM bet_legs l WHERE l.event_id = "events"."id")
   AND NOT EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id")`;
 
-/** Something is at stake (owner, 14 Dec 2026): an open bet has a leg on the event, or a jackpot game. */
+/**
+ * Something is at stake (owner, 14 Dec 2026): an open bet has a leg on the event, or a jackpot round
+ * depends on it (`jackpotDependsOn`: still taking entries, or with an open entry; 15 Dec 2026).
+ */
 const AT_STAKE = sql`(EXISTS (SELECT 1 FROM bet_legs l JOIN bets b ON b.id = l.bet_id
     WHERE l.event_id = "events"."id" AND b.status IN ('open', 'pending_acceptance'))
-  OR EXISTS (SELECT 1 FROM jackpot_games j WHERE j.event_id = "events"."id"))`;
+  OR ${jackpotDependsOn(sql`"events"."id"`)})`;
 
 /**
  * How far back a results pass looks: `maxAgeMs`, and `atStakeMaxAgeMs` for a match an open bet or a

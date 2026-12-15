@@ -12,6 +12,7 @@ import {
   nothingAtStakeLocked,
   nothingAtStakeOn,
   openReviewItem,
+  reviewItemRaisedBefore,
   overdueBoardEventsWithBets,
   closeReviewItemsBySubject,
   resultEvent,
@@ -217,7 +218,7 @@ export async function promoteResults(
         summary.published += done.published;
       } else if (decision.action === 'hold') {
         // D1 (owner, 4 Dec 2026), widened 14 Dec 2026: a match with nothing at stake (no open bet,
-        // no jackpot game) asks nobody about its result.
+        // no jackpot round depending on it: R23) asks nobody about its result.
         const quiet = await nothingAtStakeOn(ctx.db, event.eventId);
         const reviews = reviewsOf(decision).filter(
           (review) => !(quiet && NOBODY_BET_QUIET_KINDS.has(review.kind)),
@@ -246,7 +247,8 @@ export async function promoteResults(
 /**
  * Owner's decision D1 (4 Dec 2026), widened 14 Dec 2026 (docs/plans/apifootball-modes.md): the
  * result questions never asked about a match with nothing at stake (`nothingAtStakeOn`: no bet still
- * open on it, online or shop ticket, and no jackpot game), as no money depends on its result. The gates still apply a result by themselves when the sources agree, so
+ * open on it, online or shop ticket, and no jackpot round depending on it, R23), as no money depends
+ * on its result. The gates still apply a result by themselves when the sources agree, so
  * team ratings keep learning; a disagreement, a lone source, an unknown score basis or no score at
  * all is left alone (Q2d closes the items opened before). A cancellation proposal still asks (R7).
  */
@@ -342,14 +344,15 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
     try {
       // Q2d (G2): nobody bet on it and only a switched-off source has its result.
       // D1 (owner, 4 Dec 2026): nobody bet on it, so nobody is asked for its score.
-      // Widened 14 Dec 2026: nothing at stake (no open bet, no jackpot game), nobody asked.
+      // Widened 14 Dec 2026: nothing at stake (no open bet, no jackpot round depending on it:
+      // R23, 15 Dec 2026), nobody asked.
       if (await nothingAtStakeOn(ctx.db, event.eventId)) continue;
       await ctx.db.transaction(async (tx) => {
         const names = await teamNames(tx, [event.homeTeamId, event.awayTeamId]);
         const home = names.get(event.homeTeamId) ?? event.homeTeamId;
         const away = names.get(event.awayTeamId) ?? event.awayTeamId;
         const exposure = await getEventExposure(tx, event.eventId);
-        const { created } = await openReviewItem(tx, {
+        const { item, created } = await openReviewItem(tx, {
           kind: 'result_overdue',
           subjectKey: event.feedRef,
           severity: 'warning',
@@ -365,9 +368,11 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
           },
           now,
         });
-        if (created) {
-          summary.opened += 1;
-          // Owner, 13 Dec 2026: an hour past due, the owner's Telegram hears of it once.
+        if (created) summary.opened += 1;
+        // Owner, 13 Dec 2026: an hour past due, the owner's Telegram hears of it once. Raised
+        // again on the same kickoff (after a dismissal or a close) it is not announced again; moved
+        // to a later kickoff and overdue again, it is (15 Dec 2026, R25).
+        if (created && !(await reviewItemRaisedBefore(tx, item, { samePayload: ['kickoff'] }))) {
           await enqueueOwnerAlert(
             tx,
             ctx.config.ownerAlerts,
@@ -403,7 +408,7 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
       await ctx.db.transaction(async (tx) => {
         const exposure = await getEventExposure(tx, event.eventId);
         const hoursSinceKickoff = Math.floor((now.getTime() - event.kickoff.getTime()) / HOUR_MS);
-        const { created } = await openReviewItem(tx, {
+        const { item, created } = await openReviewItem(tx, {
           kind: 'result_overdue',
           subjectKey,
           severity: 'warning',
@@ -421,6 +426,8 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
         });
         if (!created) return;
         summary.opened += 1;
+        // R25: announced once per kickoff (see above).
+        if (await reviewItemRaisedBefore(tx, item, { samePayload: ['kickoff'] })) return;
         await enqueueOwnerAlert(
           tx,
           ctx.config.ownerAlerts,
@@ -468,9 +475,9 @@ export async function flagOverdueResults(ctx: ScraperContext): Promise<OverdueRe
             ? 'the kickoff moved later'
             : asked.has(eventId)
               ? 'another item asks for the result'
-              : // Owner, 14 Dec 2026: no open bet or jackpot game depends on it any more.
+              : // Owner, 14 Dec 2026: no open bet or jackpot round depends on it any more (R23).
                 (await nothingAtStakeOn(ctx.db, eventId))
-                ? 'nothing at stake (no open bet, no jackpot game)'
+                ? 'nothing at stake (no open bet, no jackpot round depends on it)'
                 : null;
       if (reason === null) continue;
       const closed = await ctx.db.transaction((tx) =>
@@ -544,7 +551,7 @@ export interface ApplyConfirmedInput {
   reviewItemId?: string;
   /**
    * R1b (G5): the result was accepted on another kickoff because nothing was at stake (no open bet,
-   * no jackpot game). Re-checked under the event's lock: a bet that came in meanwhile, while
+   * no jackpot round depending on it: R23). Re-checked under the event's lock: a bet that came in meanwhile, while
    * betting was still open, holds the result (the next pass asks a person).
    */
   nothingAtStake?: boolean;

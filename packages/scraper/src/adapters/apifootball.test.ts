@@ -102,6 +102,18 @@ describe('apifootball config', () => {
     });
     expect(JSON.stringify(plan)).not.toMatch(/[0-9a-f]{16,}/);
   });
+
+  it('reads past days again on request, as its own day requests (owner, 15 Dec 2026)', () => {
+    const days = build().planDays!(['2026-12-05', 'not a day', '2026-12-06']);
+    expect(days.map((p) => p.url)).toEqual([
+      'https://v3.football.api-sports.io/fixtures?date=2026-12-05&timezone=UTC',
+      'https://v3.football.api-sports.io/fixtures?date=2026-12-06&timezone=UTC',
+    ]);
+    expect(days[0]).toMatchObject({
+      purpose: 'both',
+      auth: { header: 'x-apisports-key', secret: 'SCRAPER_SECRET_API_FOOTBALL' },
+    });
+  });
   it('has capabilities and the shipped draft source file builds', () => {
     const row: SourceRow & { enabled?: unknown } = JSON.parse(
       readFileSync(

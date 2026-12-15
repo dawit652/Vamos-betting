@@ -243,6 +243,13 @@ export function createApiFootballAdapter(
     });
   }
   const wanted = config.leagueIds === undefined ? null : new Set(config.leagueIds);
+  /** One day's fixtures and results. */
+  const dayItem = (day: string): FetchPlanItem => ({
+    url: apiFootballUrl(day),
+    purpose: 'both',
+    // A reference only: the fetcher reads the value when it fetches.
+    auth: { header: APIFOOTBALL_AUTH_HEADER, secret: config.secret },
+  });
 
   return {
     descriptor,
@@ -253,14 +260,12 @@ export function createApiFootballAdapter(
       const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
       const items: FetchPlanItem[] = [];
       for (let offset = -config.daysBack; offset <= config.daysAhead; offset += 1) {
-        items.push({
-          url: apiFootballUrl(isoDay(today + offset * DAY_MS)),
-          purpose: 'both',
-          // A reference only: the fetcher reads the value when it fetches.
-          auth: { header: APIFOOTBALL_AUTH_HEADER, secret: config.secret },
-        });
+        items.push(dayItem(isoDay(today + offset * DAY_MS)));
       }
       return items;
+    },
+    planDays(days: readonly string[]): FetchPlanItem[] {
+      return days.filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)).map(dayItem);
     },
     parse(doc: RawDocument): ParseOutcome {
       const { collector, usable } = startParse(descriptor.id, doc);

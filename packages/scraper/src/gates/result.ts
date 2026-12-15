@@ -94,7 +94,10 @@ export interface ResultExposure {
   readonly openBets: number;
   /** Total stake of the open bets, santim. */
   readonly totalStake: bigint;
-  /** The event is a game of a jackpot round (R1b); absent means unknown, never "no". */
+  /**
+   * A jackpot round depends on the event (R1b; R23: a round still taking entries or with an entry
+   * open); absent means unknown, never "no".
+   */
   readonly inJackpot?: boolean;
 }
 
@@ -183,9 +186,10 @@ type ResultObs = ResolvedObservation<ResultObservation>;
  * MIN_INDEPENDENT_SOURCES independent upstreams give it (it is the same match), or with nothing at
  * stake. When it is EARLIER only an event with nothing at stake is safe (bets taken after the real
  * kickoff would settle). Nothing at stake: no open bet (online or shop ticket) and, known for sure,
- * no jackpot game (a jackpot settles from the result too). Returns the real kickoff, or null when the
- * mismatch stays a question for a person (R1). With nothing at stake the result only completes the
- * record; the caller re-checks that under the event's lock (`ResultApply.kickoffMovedTo`).
+ * no jackpot round depending on it (R23; a jackpot settles from the result too). Returns the real
+ * kickoff, or null when the mismatch stays a question for a person (R1). With nothing at stake the
+ * result only completes the record; the caller re-checks that under the event's lock
+ * (`ResultApply.kickoffMovedTo`).
  */
 export function resultKickoffMove(
   observations: readonly {
@@ -204,7 +208,8 @@ export function resultKickoffMove(
   if (Math.abs(shift) <= KICKOFF_TOLERANCE_MS || Math.abs(shift) > RESULT_KICKOFF_SHIFT_MAX_MS) {
     return null;
   }
-  // Nothing at stake: no open bet (online or shop ticket) and no jackpot game; unknown is not nothing.
+  // Nothing at stake: no open bet (online or shop ticket) and no jackpot round depending on it
+  // (R23); unknown is not nothing.
   const nothingAtStake =
     exposure !== null && exposure.openBets === 0 && exposure.inJackpot === false;
   if (nothingAtStake) return earliest;

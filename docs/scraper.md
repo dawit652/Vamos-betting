@@ -541,8 +541,8 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   on a scraped event closes at its start, so a LATER real kickoff is safe when
   `MIN_INDEPENDENT_SOURCES` independent upstreams give it (it is the same match), or with nothing
   at stake; an EARLIER one only with nothing at stake (bets taken after the real kickoff would
-  settle). Nothing at stake means no open bet (online or shop ticket) and no jackpot game
-  (`eventInJackpot`; a jackpot settles from the result too); `nothingAtStakeLocked` checks it again
+  settle). Nothing at stake means no open bet (online or shop ticket) and no jackpot round
+  depending on it (`eventInJackpot`, R23; a jackpot settles from the result too); `nothingAtStakeLocked` checks it again
   when the result is applied, with the event, its markets and its selections locked in
   `resultEvent`'s order (a bet being placed holds its selections until it commits), so a bet taken
   meanwhile holds the result. A lone source with open bets, sources split, or a larger move stays a
@@ -801,6 +801,31 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   no source has one, the half-time markets nobody bet on are voided and the rest settles
   (`halfTimeMarketsOf`, `resultEvent(..., { voidMarketIds })`, `settleBoardResult`). A bet on a
   half-time market leaves the match to a person. A later correction resolves those markets normally.
+
+- **R22 Arabic spellings at the same kickoff** (15 Dec 2026). mr-r's "Afif FC v Al Wej SC" and "Al
+  Qala FC v Al Ghota SC" waited 20 hours while API-Football had them finished as "Afif v Al-Wajj" and
+  "Al Qalah v Al Gottah". The last step of `matchApiFootballFixture` takes a fixture at the very
+  same kickoff whose two teams are each the same, or the same by their consonants (vowels and "h"
+  dropped, repeats merged, without "al"/"el": `sameSideBySound`); exactly one candidate or none.
+
+- **R23 A jackpot game is at stake only while a round depends on it** (owner, 15 Dec 2026). The
+  worker builds the daily and weekly rounds by itself; twelve rounds that closed with no entry kept
+  their 50 unresulted games "at stake", so the owner was asked about them every day. Now a jackpot
+  game counts (`jackpotDependsOn`: `nothingAtStakeOn`, `eventInJackpot`, `AT_STAKE`) only while its
+  round takes entries (scheduled, open) or has an entry still open. `nobodyBetOn` (O-F1) is
+  unchanged.
+
+- **R24 Past days read again** (owner, 15 Dec 2026). The by-date source reads yesterday to two days
+  ahead, so the days missed while API-Football's subscription had lapsed were never read again. A
+  run of a by-date source (`planDays`) now adds the past days, up to 14 days back, that still have a
+  match of our leagues without a result 3 hours after kickoff (`unresultedDaysOfOurLeagues`),
+  newest first, at most 3 a run and each at most once an hour (`readAgainItems`, run-source.ts).
+
+- **R25 An overdue match reaches the owner's Telegram once** (owner, 15 Dec 2026). A dismissed
+  `result_overdue` item comes back after its 24-hour snooze as a new item; the alert was sent again
+  for every one (50 at 14:35 Addis on 15 Dec). Now the alert goes out only with a match's first item
+  for its kickoff (`reviewItemRaisedBefore` on `payload.kickoff`, `flagOverdueResults`): a match moved
+  to a later kickoff and overdue again then is announced again.
 
 - **B1 One-team links** (owner, 13 Dec 2026: "why linked to nahubet matches are small, fix gaps").
   The board readers (mr-p, mr-r) link a match to our event with the same two teams, in the same

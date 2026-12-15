@@ -281,6 +281,13 @@ export interface SourceAdapter {
   /** The requests of one run. */
   plan(now: Date): FetchPlanItem[];
   /**
+   * The requests that read these past UTC days (YYYY-MM-DD) again, for a by-date source whose plan
+   * covers only the last few days: a run adds the days that still have a match of our leagues
+   * without a result (owner, 15 Dec 2026: the days missed while API-Football's subscription had
+   * lapsed were never read again). Only by-date sources have it.
+   */
+  planDays?(days: readonly string[]): FetchPlanItem[];
+  /**
    * Owner, 3 Dec 2026 (results within 20 minutes): while a match is in its result window the
    * scheduler runs this source every RESULTS_HOT_INTERVAL_MS. Every run is a full run: kickoff
    * evidence (K2) and a source's freshness read only what it listed in its latest ok run, so a

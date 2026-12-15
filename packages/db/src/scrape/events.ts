@@ -1,8 +1,9 @@
 import { HALF_TIME_MARKET_TYPES, SCRAPED_FEED_PROVIDER } from '@vamos/core';
-import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { bets } from '../schema/betting';
 import { events, markets, selections } from '../schema/catalog';
+import { scrapeCompetitionPolicy } from '../schema/scrape';
 
 /** Kickoff proximity within which an observation counts as listing an event (rule F5). */
 export const DEFAULT_LISTED_WINDOW_MS = 36 * 3_600_000;
@@ -142,14 +143,28 @@ export async function getEventExposure(exec: DbExecutor, eventId: string): Promi
 }
 
 /**
- * Whether the event is a game of a jackpot round (any round, any status): a jackpot settles from the
+ * SQL: a jackpot round depends on the event's result. A round still taking entries (scheduled or
+ * open), or a closed one with an entry still open. A closed round nobody entered, a settled round and
+ * a cancelled one have nothing at stake: owner, 15 Dec 2026 (twelve closed rounds without a single
+ * entry had the owner asked about their 50 games again every day).
+ */
+export function jackpotDependsOn(eventId: SQL): SQL {
+  return sql`EXISTS (SELECT 1 FROM jackpot_games jg JOIN jackpot_rounds jr ON jr.id = jg.round_id
+    WHERE jg.event_id = ${eventId}
+      AND (jr.status IN ('scheduled', 'open')
+           OR EXISTS (SELECT 1 FROM jackpot_entries je
+                       WHERE je.round_id = jr.id AND je.status = 'open')))`;
+}
+
+/**
+ * Whether a jackpot round depends on the event (`jackpotDependsOn`): a jackpot settles from the
  * event's result, so it is money on the event as much as a bet (R1b, G5).
  */
 export async function eventInJackpot(exec: DbExecutor, eventId: string): Promise<boolean> {
-  const rows = await exec.execute(
-    sql`SELECT 1 FROM jackpot_games WHERE event_id = ${eventId} LIMIT 1`,
+  const result = await exec.execute<{ yes: boolean }>(
+    sql`SELECT ${jackpotDependsOn(sql`${eventId}`)} AS yes`,
   );
-  return rows.rows.length > 0;
+  return result.rows[0]?.yes === true;
 }
 
 /**
@@ -164,7 +179,8 @@ export async function nobodyBetOn(exec: DbExecutor, eventId: string): Promise<bo
 }
 
 /**
- * R1b (G5): nothing is at stake on the event (no open bet, no jackpot game), read with the event's
+ * R1b (G5): nothing is at stake on the event (no open bet, no jackpot round depending on it: R23,
+ * `jackpotDependsOn`), read with the event's
  * markets and selections locked FOR UPDATE in resultEvent's order (call it with the event row
  * locked). A bet being placed holds its selections FOR SHARE until it commits, so once these locks
  * are held every bet on the event is committed and counted, and no new one can be taken before the
@@ -196,16 +212,51 @@ export async function nothingAtStakeLocked(tx: DbTransaction, eventId: string): 
 
 /**
  * Nothing is at stake on the event: no bet still open (or awaiting acceptance) has a leg on it and
- * it is no jackpot game. Owner, 14 Dec 2026 (docs/plans/apifootball-modes.md: "matches not betted
- * but have issues not closed automatically"): D1 widened from "nobody ever bet" (nobodyBetOn) to
- * this for result questions, so a match whose bets all settled already (an accumulator lost on
- * another match) asks nobody either. Never used to cancel or void anything.
+ * no jackpot round depends on it (`jackpotDependsOn`). Owner, 14 Dec 2026
+ * (docs/plans/apifootball-modes.md: "matches not betted but have issues not closed automatically"):
+ * D1 widened from "nobody ever bet" (nobodyBetOn) to this for result questions, so a match whose
+ * bets all settled already (an accumulator lost on another match) asks nobody either. Never used to
+ * cancel or void anything.
  */
 export async function nothingAtStakeOn(exec: DbExecutor, eventId: string): Promise<boolean> {
   const result = await exec.execute<{ nothing: boolean }>(sql`
     SELECT NOT EXISTS (
              SELECT 1 FROM bet_legs l JOIN bets b ON b.id = l.bet_id
               WHERE l.event_id = ${eventId} AND b.status IN ('open', 'pending_acceptance'))
-       AND NOT EXISTS (SELECT 1 FROM jackpot_games WHERE event_id = ${eventId}) AS nothing`);
+       AND NOT ${jackpotDependsOn(sql`${eventId}`)} AS nothing`);
   return result.rows[0]?.nothing === true;
+}
+
+/**
+ * The UTC days (YYYY-MM-DD, newest first) on which a match of our leagues (a scraped event of an
+ * enabled competition) kicked off between `maxAgeMs` and `olderThanMs` ago and is still scheduled
+ * without a result. A by-date source reads them again: owner, 15 Dec 2026 (the days missed while
+ * API-Football's subscription had lapsed were never read again; 50 matches stayed without a result).
+ */
+export async function unresultedDaysOfOurLeagues(
+  exec: DbExecutor,
+  options: { now: Date; olderThanMs: number; maxAgeMs: number },
+): Promise<string[]> {
+  const day = sql<string>`to_char(${events.startTime} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+  const rows = await exec
+    .selectDistinct({ day })
+    .from(events)
+    .innerJoin(
+      scrapeCompetitionPolicy,
+      and(
+        eq(scrapeCompetitionPolicy.competitionId, events.competitionId),
+        eq(scrapeCompetitionPolicy.enabled, true),
+      ),
+    )
+    .where(
+      and(
+        eq(events.feedProvider, SCRAPED_FEED_PROVIDER),
+        eq(events.status, 'scheduled'),
+        isNull(events.resultedAt),
+        lte(events.startTime, new Date(options.now.getTime() - options.olderThanMs)),
+        gt(events.startTime, new Date(options.now.getTime() - options.maxAgeMs)),
+      ),
+    )
+    .orderBy(desc(day));
+  return rows.map((row) => row.day);
 }

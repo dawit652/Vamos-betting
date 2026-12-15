@@ -42,7 +42,7 @@ key (`SCRAPER_SECRET_API_FOOTBALL`) may stay in place either way.
 4. **Results:** a board's final score of our match decides alone after 10 minutes with nothing
    against it (R6a/R17, live); two of mr-p, mr-r and football-data.org agreeing settle after 5.
 5. **Nothing at stake, nobody asked** (both modes): a result question about a match on which no
-   bet is still open (and no jackpot game) never goes to a person and closes by itself (D1 widened
+   bet is still open (and no jackpot round depends on it, R23) never goes to a person and closes by itself (D1 widened
    from "nobody ever bet" to "nothing at stake"; the Telegram overdue alert follows it). Stuck board
    matches are still cancelled only when nobody ever bet (voiding markets of settled bets is never
    done). (Done in this branch.)
