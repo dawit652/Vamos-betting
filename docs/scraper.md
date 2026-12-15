@@ -786,6 +786,22 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   suspended at the board's next read. Bets already on one wait for a person; one nobody bet on is
   cancelled after 3 days (O-F1).
 
+- **R20 Leagues that miss results are held back** (owner, 14 Dec 2026: "why it failed to settle on
+  time"). A board league's record over 14 days: a miss is a board-only match of it that kicked off
+  more than 3 hours ago and that no board results pass settled. Once a league has at least 1 miss
+  and misses make at least 10 % of its matches (`boardLeaguesMissingResults`,
+  `leagueMissesResults`, packages/db/src/scrape/board-events.ts), the board readers list no new
+  match of it and close betting on those listed (feed-suspended, `syncBoard`). It reopens by itself
+  once the misses are older than 14 days. Bets already taken settle as before.
+
+- **R21 No half-time score anywhere** (owner, 14 Dec 2026). API-Football often has no half-time
+  score in lower leagues, and `resultEvent` refuses a score without one while the match has a
+  half-time market, so such a match stayed unsettled for good. Now a board's half-time score is used
+  when that board gives the same full-time score (`agreeingHalfTime`, `decideBoardResult`); when
+  no source has one, the half-time markets nobody bet on are voided and the rest settles
+  (`halfTimeMarketsOf`, `resultEvent(..., { voidMarketIds })`, `settleBoardResult`). A bet on a
+  half-time market leaves the match to a person. A later correction resolves those markets normally.
+
 - **B1 One-team links** (owner, 13 Dec 2026: "why linked to nahubet matches are small, fix gaps").
   The board readers (mr-p, mr-r) link a match to our event with the same two teams, in the same
   order, within `MARKET_ODDS_LINK_WINDOW_MS`; a name of one side that resolves to nothing (N2) left
