@@ -111,8 +111,8 @@ async function priorDismissals(
 
 /**
  * Whether an earlier item of the same (kind, subject) exists, whatever became of it (resolved,
- * dismissed), with the same values of the `samePayload` fields (scalars, compared as text; a
- * missing one matches a missing one). An alert sent when the first item opened is not sent again
+ * dismissed), with the same values of the `samePayload` fields (compared as JSON; a missing one
+ * matches a missing one). An alert sent when the first item opened is not sent again
  * when the subject is re-raised: owner, 13 Dec 2026, an overdue result reaches the owner's Telegram
  * once; 15 Dec 2026, 50 overdue matches dismissed the day before were all announced again when
  * their snooze ended.
@@ -124,9 +124,9 @@ export async function reviewItemRaisedBefore(
 ): Promise<boolean> {
   const same = (options.samePayload ?? []).map((field) => {
     const value = item.payload[field];
-    return value === undefined || value === null
-      ? sql`(${scrapeReviewItems.payload} ->> ${field}::text) IS NULL`
-      : sql`(${scrapeReviewItems.payload} ->> ${field}::text) = ${String(value)}::text`;
+    return value === undefined
+      ? sql`(${scrapeReviewItems.payload} -> ${field}::text) IS NULL`
+      : sql`(${scrapeReviewItems.payload} -> ${field}::text) = ${JSON.stringify(value)}::jsonb`;
   });
   const rows = await exec
     .select({ id: scrapeReviewItems.id })

@@ -289,6 +289,14 @@ function alignWords(
 }
 
 /** The same club's name: every word of the shorter base, or two thirds of all words, shared. */
+/**
+ * A base that names no club by itself: no word, or only words every second club has ("United",
+ * "Real") and small words ("Las", "The"). Such a name is the same as no name, itself included.
+ */
+export function namesNoClub(base: readonly string[]): boolean {
+  return base.every((t) => GENERIC.has(t) || CONNECTORS.has(t));
+}
+
 function sameBase(x: readonly string[], y: readonly string[]): boolean {
   if (x.length === 0 || y.length === 0) return false;
   const { shared, byInitials, nx, ny } = alignWords(x, y);
@@ -298,8 +306,7 @@ function sameBase(x: readonly string[], y: readonly string[]): boolean {
   if (byInitials === shared) return nx === 1 && ny === 1;
   if (shared === Math.min(nx, ny)) {
     // A base of words every second club has ("United", "Real") names no club by itself.
-    const shorter = x.length <= y.length ? x : y;
-    return !shorter.every((t) => GENERIC.has(t) || CONNECTORS.has(t));
+    return !namesNoClub(x.length <= y.length ? x : y);
   }
   return shared * 3 >= (nx + ny - shared) * 2;
 }

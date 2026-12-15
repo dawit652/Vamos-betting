@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { leagueMarks, nameSide, sameMatchTeams, sameSide } from './fixture-teams';
+import { leagueMarks, nameSide, namesNoClub, sameMatchTeams, sameSide } from './fixture-teams';
 
 /** Board (mr-p, mr-r) and API-Football spellings of one match, as listed on 13 and 14 Dec 2026. */
 const same = (a: string, b: string, la?: string, lb?: string) =>
@@ -108,9 +108,15 @@ describe('sameSide: one team under two spellings', () => {
     );
     fc.assert(
       fc.property(fc.stringMatching(/^[A-Za-z]{3,12}( [A-Za-z]{3,12}){0,2}$/), (name) => {
+        // A name of small or common words only names no club, not even itself.
+        fc.pre(!namesNoClub(nameSide(name).base));
         expect(same(name, name)).toBe(true);
       }),
     );
+    // fast-check's counterexample (15 Dec 2026): "Las" alone is a small word, no club.
+    expect(namesNoClub(nameSide('Las').base)).toBe(true);
+    expect(same('Las', 'Las')).toBe(false);
+    expect(same('The United', 'The United')).toBe(false);
   });
 });
 
