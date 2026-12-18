@@ -659,9 +659,21 @@ textarea {
   width: 100%;
 }
 
+/* S3: a match with a pick already on the slip is marked as a whole, not only its odds button. */
+.match-picked {
+  background: var(--ok-soft);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  padding: 8px;
+}
+
 .sell-button {
   width: 100%;
   font-size: 1.15em;
+  /* S2: the print button stays at the foot of the ticket box even when the box scrolls inside. */
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
 }
 
 @media (min-width: 980px) {

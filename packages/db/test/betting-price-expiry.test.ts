@@ -91,7 +91,7 @@ describe('price expiry at bet placement (P7)', () => {
     await expireAt(event.marketIds['1x2'], null);
     const userId = await player();
     const placed = await place(handle.db, userId, {
-      stake: birr(5),
+      stake: birr(10),
       legs: [{ selectionId: event.home, oddsMilli: 2000 }],
       settings,
       now: new Date(),

@@ -216,6 +216,7 @@ export const TEXT = {
   sellHint: 'Sell and print checks the odds first, then sells and prints.',
   sellNeedLegs: 'Add a match: a booking code, a Game ID or a pick from the list.',
   sellNeedStake: 'Type the stake.',
+  sellStakeMin: 'The stake of a shop ticket is at least ETB 20.',
   sellStopped: 'Not sold: see the ticket above, remove or accept what changed, then sell again.',
   sellSlow: 'Still waiting for Nahubet… Keep this page open.',
   sellRetry: 'Press Sell and print again: the same ticket is never sold twice.',

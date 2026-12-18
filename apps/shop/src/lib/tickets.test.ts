@@ -11,6 +11,7 @@ import {
   takePayoutCode,
   ticketPath,
   ticketSellable,
+  stakeBelowShopMinimum,
 } from './tickets';
 
 describe('parsePickText', () => {
@@ -121,5 +122,13 @@ describe('the payout code hand-over', () => {
   it('keeps nothing for a replayed sale without a code', () => {
     handOverPayoutCode('t2', null);
     expect(takePayoutCode('t2')).toBeNull();
+  });
+});
+
+describe('stakeBelowShopMinimum', () => {
+  it('refuses under ETB 20 and accepts 20', () => {
+    expect(stakeBelowShopMinimum('1999')).toBe(true);
+    expect(stakeBelowShopMinimum('2000')).toBe(false);
+    expect(stakeBelowShopMinimum(null)).toBe(false);
   });
 });

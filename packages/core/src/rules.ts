@@ -134,7 +134,8 @@ export interface PaymentRules {
 }
 
 export const DEFAULT_BET_RULES: BetRules = {
-  minStake: birr(5),
+  // Owner, 18 Dec 2026: a logged-in player's minimum bet is ETB 10.
+  minStake: birr(10),
   maxStake: birr(100_000),
   maxPayout: birr(500_000),
   maxLegs: 40,

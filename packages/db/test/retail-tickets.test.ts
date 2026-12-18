@@ -213,6 +213,19 @@ describe('selling a shop ticket', () => {
     expect(await getAgentBalance(handle.db, desk.agentId)).toBe(birr(900));
   });
 
+  it('refuses a shop stake under ETB 20 and sells exactly ETB 20', async () => {
+    const desk = await counter({ balance: birr(1_000) });
+    const event = await createEvent(handle.db, ids);
+    const legs = [{ selectionId: event.home, oddsMilli: 2000 }];
+    expect(await refusal(sell(desk, birr(20) - 1n, legs))).toEqual({
+      status: 422,
+      code: 'slip_invalid',
+    });
+    expect(await getAgentBalance(handle.db, desk.agentId)).toBe(birr(1_000));
+    const sold = await sell(desk, birr(20), legs);
+    expect(sold.ticket.stake).toBe(birr(20));
+  });
+
   it('refuses a stake above the balance, a started match, and limits; nothing is written', async () => {
     const desk = await counter({ balance: birr(200), limits: { maxStake: birr(150) } });
     const event = await createEvent(handle.db, ids);
@@ -706,7 +719,7 @@ describe('the drawer, HQ shops and reconciliation', () => {
   it('any order of sales and cancels keeps the balance and the stakes in step', async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.array(fc.record({ birr: fc.integer({ min: 5, max: 300 }), cancel: fc.boolean() }), {
+        fc.array(fc.record({ birr: fc.integer({ min: 20, max: 300 }), cancel: fc.boolean() }), {
           minLength: 1,
           maxLength: 5,
         }),

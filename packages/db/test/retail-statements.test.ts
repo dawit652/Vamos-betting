@@ -154,9 +154,9 @@ describe("an agent's week", () => {
     const week = businessWeekStartOf(new Date());
     const match = await createEvent(handle.db, ids);
     const other = await createEvent(handle.db, ids);
-    const winner = await sell(desk, birr(10), match.home, 2000);
-    await sell(desk, birr(5), match.away, 3500);
-    const cancelled = await sell(desk, birr(6), other.home, 2000);
+    const winner = await sell(desk, birr(20), match.home, 2000);
+    await sell(desk, birr(20), match.away, 3500);
+    const cancelled = await sell(desk, birr(25), other.home, 2000);
     await handle.db.transaction((tx) =>
       cancelRetailTicket(tx, {
         ticketId: cancelled.ticket.id,
@@ -183,13 +183,13 @@ describe("an agent's week", () => {
     const figures = await computeAgentWeek(handle.db, desk.agentId, week);
     expect(figures).toMatchObject({
       ticketsSold: 3,
-      soldStakes: birr(21),
+      soldStakes: birr(65),
       ticketsCancelled: 1,
-      cancelledStakes: birr(6),
+      cancelledStakes: birr(25),
       ticketsSettled: 2,
-      settledStakes: birr(15),
-      settledPayouts: birr(20),
-      ggr: -birr(5),
+      settledStakes: birr(40),
+      settledPayouts: birr(40),
+      ggr: 0n,
       ticketsPaid: 1,
       paidAmount: net,
       ticketsExpired: 0,
@@ -197,8 +197,8 @@ describe("an agent's week", () => {
       playerDeposits: 0,
       playerCashIn: 0n,
       balanceStart: 0n,
-      // 1000 topped up - 21 sold + 6 cancelled + the winner paid at the counter.
-      balanceEnd: birr(1_000) - birr(21) + birr(6) + net,
+      // 1000 topped up - 65 sold + 25 cancelled + the winner paid at the counter.
+      balanceEnd: birr(1_000) - birr(65) + birr(25) + net,
     });
 
     // The week's statement once it closed: the figures and the commission are fixed then.
@@ -221,8 +221,8 @@ describe("an agent's week", () => {
       ...figures,
       commissionKind: 'stake',
       commissionBps: 500,
-      // (21 - 6) birr x 5% = 75 santim.
-      commission: 75n,
+      // (65 - 25) birr x 5% = 200 santim.
+      commission: 200n,
       paidAt: null,
     });
 
@@ -316,8 +316,8 @@ describe('the live monitor', () => {
   it("lists the newest tickets with their shop and cashier, and each agent's day", async () => {
     const desk = await counter(birr(500));
     const match = await createEvent(handle.db, ids);
-    const first = await sell(desk, birr(10), match.home, 2000);
-    const second = await sell(desk, birr(7), match.away, 3500);
+    const first = await sell(desk, birr(20), match.home, 2000);
+    const second = await sell(desk, birr(25), match.away, 3500);
     await handle.db.transaction((tx) =>
       cancelRetailTicket(tx, {
         ticketId: second.ticket.id,
@@ -330,7 +330,7 @@ describe('the live monitor', () => {
     expect(tickets[1]).toMatchObject({
       number: first.bet.shortId,
       shopLabel: desk.shop.code,
-      stake: birr(10),
+      stake: birr(20),
       possibleWin: first.bet.potentialNetPayout,
       status: 'sold',
     });
@@ -346,9 +346,9 @@ describe('the live monitor', () => {
     expect(days.find((d) => d.agentId === desk.agentId)).toEqual({
       agentId: desk.agentId,
       ticketsSold: 2,
-      soldStakes: birr(17),
+      soldStakes: birr(45),
       ticketsCancelled: 1,
-      cancelledStakes: birr(7),
+      cancelledStakes: birr(25),
       ticketsPaid: 0,
       paidAmount: 0n,
     });

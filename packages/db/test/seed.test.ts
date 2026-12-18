@@ -108,7 +108,7 @@ describe('seed', () => {
   it('stores money as santim strings and plain numbers as numbers', async () => {
     const betRules = await getSetting<Record<string, unknown>>(handle.db, 'bet_rules');
     expect(betRules).toEqual({
-      minStake: '500',
+      minStake: '1000',
       maxStake: '10000000',
       maxPayout: '50000000',
       maxLegs: 40,

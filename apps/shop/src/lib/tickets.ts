@@ -88,6 +88,14 @@ export function takePayoutCode(id: string): string | null {
   return held ?? stored;
 }
 
+/** Owner, 18 Dec 2026: a shop ticket stake is at least ETB 20 (the server enforces it too), santim. */
+export const SHOP_MIN_STAKE_SANTIM = 2000n;
+
+/** True when the typed stake (santim, null when not a number) is under the shop minimum. */
+export function stakeBelowShopMinimum(stake: string | null): boolean {
+  return stake !== null && BigInt(stake) < SHOP_MIN_STAKE_SANTIM;
+}
+
 /** The path of the ticket page; `print` records and prints the original when it opens. */
 export function ticketPath(id: string, print = false): string {
   return print ? `/ticket/${id}?print=1` : `/ticket/${id}`;

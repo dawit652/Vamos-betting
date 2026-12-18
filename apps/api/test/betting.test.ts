@@ -331,6 +331,17 @@ describe('POST /betslip/quote', () => {
     expect(body.errors.map((error) => error.code)).toContain('stake_below_minimum');
   });
 
+  it('the online minimum stake is ETB 10: 9.99 is refused, 10 is accepted', async () => {
+    const low = QuoteResponse.parse(
+      (await quote({ stake: '999', legs: [{ selectionId: sel.aHome }] })).json(),
+    );
+    expect(low.errors.map((error) => error.code)).toContain('stake_below_minimum');
+    const ok = QuoteResponse.parse(
+      (await quote({ stake: '1000', legs: [{ selectionId: sel.aHome }] })).json(),
+    );
+    expect(ok.errors.map((error) => error.code)).not.toContain('stake_below_minimum');
+  });
+
   it('rejects a malformed request', async () => {
     const response = await quote({ stake: '-5', legs: [] });
     expect(response.statusCode).toBe(400);

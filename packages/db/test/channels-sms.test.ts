@@ -255,7 +255,7 @@ describe('SMS bets that are refused', () => {
     );
     expect((await inboundRow(suspended.inboundMessageId)).refusalCode).toBe('pick_unavailable');
     // Another market of the same game is still open.
-    expect((await receiveSms(handle.db, smsFrom(player.phone, `${gameId}#UN25#5`))).outcome).toBe(
+    expect((await receiveSms(handle.db, smsFrom(player.phone, `${gameId}#UN25#10`))).outcome).toBe(
       'bet_placed',
     );
     expect(await betsOf(player.userId)).toHaveLength(1);
@@ -348,8 +348,8 @@ describe('SMS bets that are refused', () => {
   it('applies the bet rules on stakes: minimum and maximum', async () => {
     const { gameId } = await game();
     const player = await channelPlayer(handle.db, { funds: birr(200_000) });
-    const low = await receiveSms(handle.db, smsFrom(player.phone, `${gameId}#1#4`));
-    expect(low.reply).toBe(reply('The minimum stake is ETB 5.00. No bet placed.'));
+    const low = await receiveSms(handle.db, smsFrom(player.phone, `${gameId}#1#9`));
+    expect(low.reply).toBe(reply('The minimum stake is ETB 10.00. No bet placed.'));
     const high = await receiveSms(handle.db, smsFrom(player.phone, `${gameId}#1#100001`));
     expect(high.reply).toBe(reply('The maximum stake is ETB 100,000.00. No bet placed.'));
     // Whole birr too long for a stake still names the maximum, not "use whole birr".
@@ -366,7 +366,7 @@ describe('SMS bets that are refused', () => {
     for (const [stake, expected] of [
       ['050', birr(50)],
       ['20.00', birr(20)],
-      ['7.0', birr(7)],
+      ['10.0', birr(10)],
     ] as const) {
       const result = await receiveSms(handle.db, smsFrom(player.phone, `${gameId}#2#${stake}`));
       expect(result.outcome).toBe('bet_placed');
@@ -378,7 +378,7 @@ describe('SMS bets that are refused', () => {
       expect(result.reply).toContain('is not valid: use whole birr');
       expect((await inboundRow(result.inboundMessageId)).refusalCode).toBe('invalid_stake');
     }
-    expect(await getBalance(handle.db, cash(player.userId))).toBe(birr(1_000 - 50 - 20 - 7));
+    expect(await getBalance(handle.db, cash(player.userId))).toBe(birr(1_000 - 50 - 20 - 10));
   });
 
   it('applies the per-bet stake limit the player set', async () => {

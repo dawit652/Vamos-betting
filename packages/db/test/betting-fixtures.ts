@@ -31,10 +31,13 @@ export async function createBettingDatabase(): Promise<{
 }> {
   const handle = await createTestDatabase();
   await seed(handle.db, { mode: 'demo' });
+  const loaded = await loadGameSettings(handle.db);
   return {
     handle,
     ids: await loadCatalogIds(handle.db),
-    settings: await loadGameSettings(handle.db),
+    // The tests below place stakes of ETB 5 and up: the online minimum (ETB 10 by default) is lowered
+    // here, and betting-place.test.ts checks the real default against `DEFAULT_BET_RULES`.
+    settings: { ...loaded, betRules: { ...loaded.betRules, minStake: 500n } },
   };
 }
 

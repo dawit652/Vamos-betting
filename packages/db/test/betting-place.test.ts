@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { BET_SHORT_ID_LENGTH, birr, isValidCode } from '@vamos/core';
+import { BET_SHORT_ID_LENGTH, birr, DEFAULT_BET_RULES, isValidCode } from '@vamos/core';
 import { and, count, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -524,6 +524,25 @@ describe('placeBet', () => {
       expect(
         (error.details as { errors: Array<{ code: string }> }).errors.map((e) => e.code),
       ).toContain(code);
+    });
+
+    it('the default online minimum is ETB 10: 9.99 is refused, 10 is placed', async () => {
+      const legs = [{ selectionId: event.home, oddsMilli: 2000 }];
+      const realRules: GameSettings = {
+        ...settings,
+        betRules: { ...settings.betRules, minStake: DEFAULT_BET_RULES.minStake },
+      };
+      const userId = await player(birr(200));
+      const error = await domainError(
+        place(handle.db, userId, { stake: birr(10) - 1n, legs, settings: realRules }),
+      );
+      expect(error).toMatchObject({ status: 422, code: 'slip_invalid' });
+      const placed = await place(handle.db, userId, {
+        stake: birr(10),
+        legs,
+        settings: realRules,
+      });
+      expect(placed.bet.stake).toBe(birr(10));
     });
 
     it('odds below the per-leg minimum are refused', async () => {

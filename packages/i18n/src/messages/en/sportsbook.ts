@@ -181,7 +181,7 @@ export const sportsbook = {
       tooManyLegs: 'Too many selections on the betslip.',
       oddsBelowMinimum: 'The odds of a selection are below the minimum.',
       invalidStake: 'Enter a stake.',
-      stakeBelowMinimum: 'The stake is below the minimum.',
+      stakeBelowMinimum: 'The minimum stake is ETB 10.',
       stakeAboveMaximum: 'The stake is above the maximum.',
       totalOddsAboveMaximum: 'The total odds are above the maximum.',
       stakeLimit: 'This bet goes over your stake limit.',

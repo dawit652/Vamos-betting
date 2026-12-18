@@ -73,7 +73,10 @@ nothing, at 5 h void and the multi settles on its other legs).
 ## S1 to S3 Agent shop screen and match lists
 
 - **S1** A shop ticket's stake is at least **ETB 20** (server-side in the shop sale, and the shop
-  screen says so before printing). Online bets keep their own minimum.
+  screen says so before printing). Online bets keep their own minimum. Owner, 18 Dec: a logged-in
+  player's minimum bet is **ETB 10** (core DEFAULT_BET_RULES.minStake 10; an already saved
+  `bet_rules` setting keeps its old value until an admin sets it in Settings) and a shop ticket **ETB 20**
+  (core DEFAULT_RETAIL_TICKET_LIMITS.minStake; an agent limit never goes lower).
 - **S2** On the agent shop screen the ticket (betslip) box with the print button **always stays on
   screen** (fixed or sticky), it never scrolls away; the match list scrolls beside or under it, on a
   desktop and on a small screen.

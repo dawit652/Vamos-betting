@@ -12,10 +12,10 @@ import {
 import { DEFAULT_BET_RULES } from './rules';
 
 describe('retail ticket limits', () => {
-  it('fill the defaults: the online minimum stake, match count and odds; their own stake and win', () => {
+  it('fill the defaults: the shop minimum stake (ETB 20), the online match count and odds; their own stake and win', () => {
     const limits = resolveRetailTicketLimits(DEFAULT_BET_RULES, {});
     expect(limits).toEqual({
-      minStake: DEFAULT_BET_RULES.minStake,
+      minStake: birr(20),
       maxStake: birr(100_000),
       maxWin: birr(500_000),
       maxLegs: DEFAULT_BET_RULES.maxLegs,
@@ -37,7 +37,7 @@ describe('retail ticket limits', () => {
     });
     const rules = retailBetRules(DEFAULT_BET_RULES, limits);
     expect(rules).toMatchObject({
-      minStake: DEFAULT_BET_RULES.minStake,
+      minStake: birr(20),
       maxStake: birr(2_000),
       maxPayout: birr(50_000),
       maxLegs: 10,
@@ -50,6 +50,14 @@ describe('retail ticket limits', () => {
       resolveRetailTicketLimits(DEFAULT_BET_RULES, { maxWin: birr(1_000) }),
     );
     expect(low).toMatchObject({ maxStake: birr(1_000), maxPayout: birr(1_000) });
+  });
+
+  it('an agent limit never takes the shop minimum below ETB 20, and may raise it', () => {
+    const low = resolveRetailTicketLimits(DEFAULT_BET_RULES, { minStake: birr(5) });
+    expect(low.minStake).toBe(birr(20));
+    const high = resolveRetailTicketLimits(DEFAULT_BET_RULES, { minStake: birr(50) });
+    expect(high.minStake).toBe(birr(50));
+    expect(DEFAULT_BET_RULES.minStake).toBe(birr(10));
   });
 
   it('never gives bet rules whose stake range is upside down or above the win', () => {

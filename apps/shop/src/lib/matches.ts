@@ -34,3 +34,8 @@ export function filterMatchesByTeam(
     ),
   );
 }
+
+/** True when a pick of this match's main market is already on the slip (S3: the row is highlighted). */
+export function matchHasPick(event: EventSummary, slipSelectionIds: ReadonlySet<string>): boolean {
+  return (event.mainMarket?.selections ?? []).some((s) => slipSelectionIds.has(s.id));
+}

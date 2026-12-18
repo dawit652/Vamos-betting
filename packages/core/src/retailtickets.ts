@@ -36,6 +36,8 @@ export type ResolvedRetailTicketLimits = Required<RetailTicketLimits>;
 
 /** The defaults that are not taken from the online bet rules. */
 export const DEFAULT_RETAIL_TICKET_LIMITS = {
+  /** Owner, 18 Dec 2026: a shop ticket stake is at least ETB 20; an agent limit never goes lower. */
+  minStake: birr(20),
   maxStake: birr(100_000),
   maxWin: birr(500_000),
   dailySales: null,
@@ -50,7 +52,10 @@ export function resolveRetailTicketLimits(
   overrides: RetailTicketLimits,
 ): ResolvedRetailTicketLimits {
   return {
-    minStake: overrides.minStake ?? betRules.minStake,
+    minStake:
+      overrides.minStake !== undefined && overrides.minStake > DEFAULT_RETAIL_TICKET_LIMITS.minStake
+        ? overrides.minStake
+        : DEFAULT_RETAIL_TICKET_LIMITS.minStake,
     maxStake: overrides.maxStake ?? DEFAULT_RETAIL_TICKET_LIMITS.maxStake,
     maxWin: overrides.maxWin ?? DEFAULT_RETAIL_TICKET_LIMITS.maxWin,
     maxLegs: overrides.maxLegs ?? betRules.maxLegs,

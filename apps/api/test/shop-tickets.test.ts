@@ -243,6 +243,17 @@ describe('shop tickets through the shop app', () => {
     expect(ShopTicketResponse.parse(other.json()).ticket.bookingCode).toBeNull();
   });
 
+  it('a shop ticket needs a stake of at least ETB 20 (owner, 18 Dec): 19.99 refused, 20 sold', async () => {
+    const { desk } = await agentDesk('Min Stake Agent', '500000');
+    const low = await sell(desk, '1999');
+    expect(low.statusCode, low.body).toBe(422);
+    expect(code(low.body)).toBe('slip_invalid');
+    expect(low.body).toContain('stake_below_minimum');
+    const ok = await sell(desk, '2000');
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ShopTicketResponse.parse(ok.json()).ticket.stake).toBe('2000');
+  });
+
   it('Check coupon (GS4): a slip ID awaits payment, then shows sold, never the ticket', async () => {
     const { desk } = await agentDesk('Check Coupon Agent', '500000');
     const made = await ctx.app.inject({

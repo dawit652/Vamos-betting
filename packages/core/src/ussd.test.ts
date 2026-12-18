@@ -206,7 +206,7 @@ describe('placing a bet', () => {
   it('takes a pick, a stake and shows the possible win before confirming', () => {
     const stake = menu(run(['1', '1234', '2']));
     expect(stake.state).toEqual({ screen: 'bet_stake', gameId: 1234, pick: 'X' });
-    expect(stake.text).toBe('Draw @3.20\nEnter stake in ETB (min 5.00):\n00 Main menu');
+    expect(stake.text).toBe('Draw @3.20\nEnter stake in ETB (min 10.00):\n00 Main menu');
 
     const confirm = menu(run(['1', '1234', '2', '50']));
     expect(confirm.state).toEqual({
@@ -288,8 +288,8 @@ describe('placing a bet', () => {
       expect(step.state).toEqual({ screen: 'bet_stake', gameId: 1234, pick: '1' });
       expect(step.text.startsWith('Invalid stake: whole birr only.\nArsenal @2.00')).toBe(true);
     }
-    const low = menu(run(['1', '1234', '1', '4']));
-    expect(low.text.startsWith('Minimum stake ETB 5.00.\n')).toBe(true);
+    const low = menu(run(['1', '1234', '1', '9']));
+    expect(low.text.startsWith('Minimum stake ETB 10.00.\n')).toBe(true);
     const high = menu(run(['1', '1234', '1', '100001']));
     expect(high.text.startsWith('Maximum stake ETB 100,000.00.\n')).toBe(true);
     // Whole birr too long to read is still over the maximum, not "whole birr only".
@@ -298,7 +298,7 @@ describe('placing a bet', () => {
       expect(step.state).toEqual({ screen: 'bet_stake', gameId: 1234, pick: '1' });
       expect(step.text.startsWith('Maximum stake ETB 100,000.00.\n')).toBe(true);
     }
-    expect(menu(run(['1', '1234', '1', '5'])).state.screen).toBe('bet_confirm');
+    expect(menu(run(['1', '1234', '1', '10'])).state.screen).toBe('bet_confirm');
     expect(menu(run(['1', '1234', '1', '100000'])).state.screen).toBe('bet_confirm');
   });
 

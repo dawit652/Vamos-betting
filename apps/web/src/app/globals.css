@@ -491,6 +491,18 @@
     padding: 0.625rem 0.75rem;
   }
 
+  /*
+   * A match with a pick already on the betslip is marked as a whole row (background and a border
+   * that does not move the layout), not only its odds button. :has() lets the server-rendered row
+   * follow the client-side aria-pressed state; the brand tokens switch with the theme.
+   */
+  .list-row:has(.odds-btn[aria-pressed='true']) {
+    background: var(--color-brand-soft);
+    box-shadow:
+      inset 3px 0 0 var(--color-brand),
+      inset 0 0 0 1px var(--color-brand);
+  }
+
   .card {
     border-radius: 0.875rem;
     border: 1px solid var(--color-line);

@@ -95,7 +95,7 @@ describe('USSD betting', () => {
     expect(run.responses[2]).toContain('1 Arsenal 2.00\n2 Draw 3.20\n3 Chelsea 3.50');
     expect(run.responses[2]).toContain('4 Over 2.5 1.90\n5 Under 2.5 1.85');
     expect(run.responses[3]).toBe(
-      'CON Arsenal @2.00\nEnter stake in ETB (min 5.00):\n00 Main menu',
+      'CON Arsenal @2.00\nEnter stake in ETB (min 10.00):\n00 Main menu',
     );
     expect(run.last).toContain('Stake ETB 50.00');
     expect(run.last).toContain(`Win ${formatMoney(netWin(2_000, birr(50)), 'en')}`);
@@ -243,7 +243,7 @@ describe('USSD betting', () => {
       `CON Game ${String(unknown).padStart(4, '0')} not found.\nEnter Game ID:\n00 Main menu`,
     );
     expect(run.responses[5]?.startsWith('CON Invalid choice.\n')).toBe(true);
-    expect(run.responses[7]?.startsWith('CON Minimum stake ETB 5.00.\n')).toBe(true);
+    expect(run.responses[7]?.startsWith('CON Minimum stake ETB 10.00.\n')).toBe(true);
     expect(run.responses[8]?.startsWith('CON Invalid stake: whole birr only.\n')).toBe(true);
     // 00 goes back to the main menu.
     const back = await dialUssd(handle.db, {

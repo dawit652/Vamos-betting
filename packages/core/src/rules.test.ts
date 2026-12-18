@@ -69,7 +69,7 @@ describe('policy defaults', () => {
 
   it('pins the bet rules', () => {
     expect(DEFAULT_BET_RULES).toEqual({
-      minStake: birr(5),
+      minStake: birr(10),
       maxStake: birr(100_000),
       maxPayout: birr(500_000),
       maxLegs: 40,

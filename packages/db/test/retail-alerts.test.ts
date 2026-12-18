@@ -143,10 +143,10 @@ describe('retail alerts', () => {
     const match = await createEvent(handle.db, ids);
     const [one, two] = desks as [Desk, Desk];
     const big = await sell(one, birr(100), match.home, 2000);
-    await sell(two, birr(10), match.home, 2000);
-    await sell(one, birr(10), match.home, 2000);
-    const c1 = await sell(one, birr(10), match.away, 3500);
-    const c2 = await sell(one, birr(10), match.away, 3500);
+    await sell(two, birr(20), match.home, 2000);
+    await sell(one, birr(20), match.home, 2000);
+    const c1 = await sell(one, birr(20), match.away, 3500);
+    const c2 = await sell(one, birr(20), match.away, 3500);
     for (const ticket of [c1, c2]) {
       await handle.db.transaction((tx) =>
         cancelRetailTicket(tx, {

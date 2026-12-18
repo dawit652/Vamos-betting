@@ -1,6 +1,6 @@
 import type { EventSummary } from '@vamos/contracts';
 import { describe, expect, it } from 'vitest';
-import { filterMatchesByTeam, sellableMatches } from './matches';
+import { filterMatchesByTeam, matchHasPick, sellableMatches } from './matches';
 
 const NOW = Date.parse('2026-11-20T10:00:00Z');
 
@@ -68,5 +68,21 @@ describe('filterMatchesByTeam', () => {
   it('returns everything for an empty search and nothing for no match', () => {
     expect(filterMatchesByTeam(list, '  ')).toHaveLength(2);
     expect(filterMatchesByTeam(list, 'zzz')).toEqual([]);
+  });
+});
+
+describe('matchHasPick', () => {
+  it('is true when a main-market selection of the match is on the slip', () => {
+    const base = event('a', 'A', 'B', '2026-11-20T15:00:00Z');
+    const e = {
+      ...base,
+      mainMarket: {
+        ...base.mainMarket!,
+        selections: [{ id: 's1', code: '1', oddsMilli: 2000, open: true }],
+      },
+    } as EventSummary;
+    expect(matchHasPick(e, new Set(['s1']))).toBe(true);
+    expect(matchHasPick(e, new Set(['other']))).toBe(false);
+    expect(matchHasPick(base, new Set(['s1']))).toBe(false);
   });
 });

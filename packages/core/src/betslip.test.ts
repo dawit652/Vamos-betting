@@ -191,7 +191,7 @@ describe('validateSlip', () => {
   it('enforces the minimum and maximum stake', () => {
     const below = validateSlip({ stake: rules.minStake - 1n, legs: legsOf([2000]), rules });
     expect(below).toEqual([
-      { code: 'stake_below_minimum', message: 'The minimum stake is ETB 5.00.' },
+      { code: 'stake_below_minimum', message: 'The minimum stake is ETB 10.00.' },
     ]);
     const above = validateSlip({ stake: rules.maxStake + 1n, legs: legsOf([2000]), rules });
     expect(above).toEqual([

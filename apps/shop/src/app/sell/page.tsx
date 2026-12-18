@@ -26,7 +26,7 @@ import { api } from '@/lib/api';
 import { ApiClientError, describeError } from '@/lib/errors';
 import { positiveCashToSantim } from '@/lib/forms';
 import { formatDateTime, formatEtb } from '@/lib/format';
-import { filterMatchesByTeam, MATCHES_PAGE, sellableMatches } from '@/lib/matches';
+import { filterMatchesByTeam, MATCHES_PAGE, matchHasPick, sellableMatches } from '@/lib/matches';
 import { TEXT, ticketBarLabel } from '@/lib/text';
 import { stakeAboveBalance } from '@/lib/topup';
 import {
@@ -37,6 +37,7 @@ import {
   refusalText,
   handOverPayoutCode,
   ticketPath,
+  stakeBelowShopMinimum,
   ticketSellable,
   type PickInput,
 } from '@/lib/tickets';
@@ -48,7 +49,7 @@ interface SlipLeg {
 }
 
 /** A price preview needs some stake; the real check uses the one typed. */
-const PREVIEW_STAKE = '1000';
+const PREVIEW_STAKE = '2000';
 /** The pause after the last change before the ticket is checked with the typed stake. */
 const AUTO_CHECK_MS = 500;
 /** After this long the page says the sale is still waiting for the server. */
@@ -240,6 +241,7 @@ function Seller({
   const current = quote !== null && quote.signature === signature ? quote : null;
   const checkedNow = current !== null && current.real ? current : null;
   const clean = checkedNow !== null && ticketSellable(checkedNow.data);
+  const slipIds = new Set(legs.map((l) => l.selectionId));
   const oddsChanged = current?.data.legs.some((l) => l.oddsChanged) === true;
 
   // Checked with the typed stake a moment after the last change: the possible win shows, and Sell
@@ -398,9 +400,11 @@ function Seller({
       ? TEXT.sellNeedLegs
       : stake === null
         ? TEXT.sellNeedStake
-        : !phoneValid
-          ? TEXT.customerPhoneInvalid
-          : null;
+        : stakeBelowShopMinimum(stake)
+          ? TEXT.sellStakeMin
+          : !phoneValid
+            ? TEXT.customerPhoneInvalid
+            : null;
   const aboveBalance = stakeAboveBalance(stake, agentBalance);
   const sellLabel =
     busy === 'checking'
@@ -613,11 +617,11 @@ function Seller({
           <AddByGame onAdd={addLegs} />
         </div>
         <div className="sell-matches">
-          <MatchesPanel onAdd={addLegs} />
+          <MatchesPanel onAdd={addLegs} slipIds={slipIds} />
         </div>
       </div>
 
-      {legs.length > 0 && !ticketInView && (
+      {legs.length > 0 && (
         <div className="ticket-bar no-print" data-testid="ticket-bar">
           <span>
             {ticketBarLabel(
@@ -628,11 +632,17 @@ function Seller({
           <button
             type="button"
             className="primary"
+            data-testid="ticket-bar-action"
+            disabled={!idle}
             onClick={() =>
-              ticketRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              // The print button stays on screen on a phone (S2): ready to sell, it sells here;
+              // otherwise it takes the cashier to the ticket to finish it.
+              blocker === null
+                ? void sell()
+                : ticketRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
             }
           >
-            {TEXT.ticketBarShow}
+            {blocker === null ? sellLabel : TEXT.ticketBarShow}
           </button>
         </div>
       )}
@@ -830,7 +840,13 @@ function AddByBooking({
 }
 
 /** Upcoming prematch football (the next 48 hours): a pick button adds that selection. */
-function MatchesPanel({ onAdd }: { onAdd: (legs: SlipLeg[]) => void }) {
+function MatchesPanel({
+  onAdd,
+  slipIds,
+}: {
+  onAdd: (legs: SlipLeg[]) => void;
+  slipIds: ReadonlySet<string>;
+}) {
   const list = useFetch<EventListResponse>('/shop/desk/matches');
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(MATCHES_PAGE);
@@ -868,7 +884,7 @@ function MatchesPanel({ onAdd }: { onAdd: (legs: SlipLeg[]) => void }) {
       {list.data !== null && matches.length === 0 && <p className="muted">{TEXT.matchesNone}</p>}
       <ul className="slip">
         {matches.slice(0, shown).map((e) => (
-          <MatchRow key={e.id} event={e} onAdd={onAdd} />
+          <MatchRow key={e.id} event={e} onAdd={onAdd} picked={matchHasPick(e, slipIds)} />
         ))}
       </ul>
       {matches.length > shown && (
@@ -884,10 +900,22 @@ function MatchesPanel({ onAdd }: { onAdd: (legs: SlipLeg[]) => void }) {
   );
 }
 
-function MatchRow({ event, onAdd }: { event: EventSummary; onAdd: (legs: SlipLeg[]) => void }) {
+function MatchRow({
+  event,
+  onAdd,
+  picked,
+}: {
+  event: EventSummary;
+  onAdd: (legs: SlipLeg[]) => void;
+  picked: boolean;
+}) {
   const picks = (event.mainMarket?.selections ?? []).filter((s) => s.open);
   return (
-    <li className="slip-leg" data-testid="match-row">
+    <li
+      className={picked ? 'slip-leg match-picked' : 'slip-leg'}
+      data-testid="match-row"
+      data-picked={picked ? 'true' : undefined}
+    >
       <div className="muted small">
         {event.competition.name.en} · #{event.gameId} · {formatDateTime(event.startTime)}
       </div>
