@@ -99,3 +99,30 @@ current prices (with the existing margin and limits), that it is switched on, th
 the offer and the player can take it (online; shop tickets only if the existing feature covers
 them), and that a cashed-out bet never gets cashback (C1). Fix what is missing; tests for the
 example (6 legs, 3 won, 3 to play).
+
+## R1 mr-p settles the matches it priced; API-Football is the main supporter (owner, 18 Dec 2026)
+
+"mr-p should settle results for matches it priced, api football is main supporter for results". For
+every match mr-p prices (our matches linked to it, R17, and its own board-only matches, R16):
+
+| situation | settles |
+| --- | --- |
+| mr-p and API-Football give the same score | after 5 minutes (R4) |
+| only API-Football | after 10 minutes (R6a) |
+| only mr-p (its confirmed score) | after 10 minutes; in a cup too when the match ended in 90 minutes: no goal after 90'+stoppage in its goal minutes and its end confirmed on time |
+| they disagree | API-Football's score once it stood 20 minutes unchanged, with a Telegram note naming the match; never mr-p over API-Football |
+
+A person only when neither has a score, or a cup match went to extra time that API-Football does not
+have. Pyramids v Al Hilal Omdurman (CAF CL, 18 Dec) and U Craiova v Copenhagen (UECL, 17 Dec) are the
+examples. Update docs/scraper.md (R5a, R6a, R14, R16, R17 and a new R number), the CLAUDE.md rule
+lines, tests.
+
+## R2 API-Football's by-date list covers every competition we offer
+
+Board-added matches of our cups and leagues (CAF Champions League and Confederation Cup, Conference
+League ties, Copa del Rey, Coupe de France, Scottish, Swiss, Saudi...) had no API-Football listing on
+14 to 18 Dec, so their kickoffs stayed unconfirmed (odds approvals) and their results waited. Find
+how the by-date source chooses its leagues (feed-apifootball-setup.sh, the source config, the league
+mapping) and make it cover every enabled competition API-Football has, cups included, within the
+subscription's request budget (one request per date reads every league: check whether leagues are
+filtered after the read rather than requested one by one).
