@@ -19,6 +19,9 @@ export const common: DeepPartial<Messages['common']> = {
   rg: {
     ageNotice: 'ንዕድመኦም 21 ን ልዕሊኡን ጥራይ። ብሓላፍነት ተወራረዱ።',
   },
+  ticketCheck: {
+    cashback: 'ተመላሺ ገንዘብ (cashback) {amount}።',
+  },
   telegram: {
     join: 'ኣብ ቴሌግራም ተጸምበሩና',
   },

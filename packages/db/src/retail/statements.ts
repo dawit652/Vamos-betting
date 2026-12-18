@@ -91,9 +91,13 @@ export async function computeAgentWeek(
   const paid = await one(sql`
     SELECT count(*) AS n, sum(paid_amount)::text AS total FROM retail_tickets
     WHERE agent_id = ${agentId} AND paid_at >= ${start} AND paid_at < ${end}`);
+  // A lost ticket expires only with a cashback owed: its cashback is what expired.
   const expired = await one(sql`
-    SELECT count(*) AS n, sum(b.settled_net_payout)::text AS total
+    SELECT count(*) AS n,
+      sum(CASE WHEN b.status = 'lost' THEN coalesce(c.amount, 0) ELSE b.settled_net_payout END)::text
+        AS total
     FROM retail_tickets t JOIN bets b ON b.id = t.bet_id
+    LEFT JOIN bet_cashbacks c ON c.bet_id = b.id AND c.status = 'expired'
     WHERE t.agent_id = ${agentId} AND t.expired_at >= ${start} AND t.expired_at < ${end}`);
   const cash = async (kind: 'deposit' | 'withdrawal') =>
     one(sql`

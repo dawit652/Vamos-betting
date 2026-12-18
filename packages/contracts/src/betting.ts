@@ -205,6 +205,11 @@ export const BetView = z.object({
   cashOutOffer: CashOutOfferView.nullable(),
   /** When the bet is `cashed_out`: what the cash-out paid; null otherwise. */
   cashedOut: CashedOutView.nullable(),
+  /**
+   * A lost multi's cashback (owner, 18 Dec 2026): back in the cash balance online, paid at the
+   * counter for a shop ticket; null when it has none. Optional for older servers.
+   */
+  cashback: Santim.nullable().optional(),
   legs: z.array(BetLegView),
 });
 export type BetView = z.infer<typeof BetView>;

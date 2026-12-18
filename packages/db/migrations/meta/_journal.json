@@ -687,6 +687,13 @@
       "when": 1797252706831,
       "tag": "0097_apifootball_switch_on",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797626414933,
+      "tag": "0098_bet_cashbacks",
+      "breakpoints": true
     }
   ]
 }

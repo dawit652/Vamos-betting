@@ -10,6 +10,7 @@ import { localName } from '@/lib/localized';
 import {
   BET_STATUS_LABEL,
   LEG_STATE_LABEL,
+  betCashback,
   betPayout,
   betStatusTone,
   bonusPercent,
@@ -85,6 +86,7 @@ export function BetCard({
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const payout = betPayout(bet);
+  const cashback = betCashback(bet);
   const running = bet.status === 'open' || bet.status === 'pending_acceptance';
   const bonus = running ? bonusPercent(bet.bonusPercentBps) : '';
   return (
@@ -124,6 +126,11 @@ export function BetCard({
           )}
         </div>
       </dl>
+      {cashback === null ? null : (
+        <p className="text-xs font-semibold text-brand" data-testid="bet-cashback">
+          {t('account.myBets.cashback', { amount: formatSantim(cashback, { currency: true }) })}
+        </p>
+      )}
       {bet.status === 'pending_acceptance' ? (
         <p role="status" className="text-xs font-semibold text-demo-ink">
           {t('account.myBets.waiting')}…

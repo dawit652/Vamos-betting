@@ -87,13 +87,18 @@ export async function retailDashboard(
     WHERE t.agent_id = ${agentId}::uuid AND ${paidShop}
       AND t.paid_at >= ${start}::timestamptz AND t.paid_at < ${end}::timestamptz`);
 
+  // What sold tickets still owe: won and void tickets' net payouts, lost ones' owed cashback.
   const payable = await exec.execute(sql`
-    SELECT count(*) AS n, coalesce(sum(b.settled_net_payout), 0) AS amount
+    SELECT count(*) AS n,
+      coalesce(sum(CASE WHEN b.status = 'lost' THEN c.amount ELSE b.settled_net_payout END), 0)
+        AS amount
     FROM retail_tickets t
     JOIN bets b ON b.id = t.bet_id
+    LEFT JOIN bet_cashbacks c ON c.bet_id = b.id AND c.status = 'owed'
     WHERE t.agent_id = ${agentId}::uuid AND ${ticketShop} AND t.status = 'sold'
       AND t.paid_at IS NULL AND t.expired_at IS NULL
-      AND b.status IN ('won', 'void') AND coalesce(b.settled_net_payout, 0) > 0`);
+      AND ((b.status IN ('won', 'void') AND coalesce(b.settled_net_payout, 0) > 0)
+        OR (b.status = 'lost' AND c.bet_id IS NOT NULL))`);
 
   const cashShop = shopId === null ? sql`TRUE` : sql`o.shop_id = ${shopId}::uuid`;
   const cash = await exec.execute(sql`

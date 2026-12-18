@@ -8,6 +8,15 @@ import { writeAudit } from '../platform/audit';
 import { enqueueOutbox } from '../platform/outbox';
 import { betLegs, bets } from '../schema/betting';
 import { markets, selections } from '../schema/catalog';
+import {
+  cashbackAccounts,
+  cashbackChanges,
+  planCashback,
+  postCashbackCredit,
+  postCashbackReversal,
+  saveCashback,
+  type CashbackPlan,
+} from './cashback';
 import { BET_CORRECTION_BLOCKED, BET_REOPENED, BET_SETTLED } from './events';
 import {
   loadPostingEntries,
@@ -28,6 +37,9 @@ import { parseTerms, type BetStatus } from './types';
  *   reversed and the new one posted;
  * - reopened: a settled bet has an open leg again after a correction: the
  *   settlement was reversed and the bet is open;
+ * - cashback: the settlement stands, but the bet's cashback changed (a lost
+ *   multi's last legs were decided, or a correction moved its cashback): the
+ *   cashback was paid, or the held one reversed and the new one paid;
  * - unchanged: nothing to post (leg states may still have been updated);
  * - skipped: the bet is pending acceptance, rejected or cashed out;
  * - correction_blocked: the correction would take the player's cash balance
@@ -43,7 +55,13 @@ import { parseTerms, type BetStatus } from './types';
  *   (holdWithdrawalsForCorrection), so the money cannot leave first.
  */
 export type SettleOutcome =
-  'settled' | 'resettled' | 'reopened' | 'unchanged' | 'skipped' | 'correction_blocked';
+  | 'settled'
+  | 'resettled'
+  | 'reopened'
+  | 'cashback'
+  | 'unchanged'
+  | 'skipped'
+  | 'correction_blocked';
 
 export interface SettleBetResult {
   betId: string;
@@ -115,10 +133,12 @@ async function blockCorrection(
   info: {
     now: Date;
     legsChanged: number;
-    current: SettlementAmounts;
+    current: SettlementAmounts | null;
     corrected: SettlementAmounts['status'] | 'open';
     shortfall: bigint;
     result: ResultOf;
+    /** The bet's cashback plan, when the correction changes its cashback. */
+    cashback?: CashbackPlan;
   },
 ): Promise<SettleBetResult> {
   const { now } = info;
@@ -128,13 +148,25 @@ async function blockCorrection(
     .where(eq(bets.id, bet.id));
   await holdWithdrawalsForCorrection(tx, { userId: bet.userId, betId: bet.id, now });
   if (bet.settlementRetryAt === null) {
+    const plan = info.cashback;
     const details = {
       betId: bet.id,
       userId: bet.userId,
       version: bet.settlementVersion,
-      current: info.current.status,
+      current: info.current?.status ?? 'open',
       corrected: info.corrected,
       shortfall: toWire(info.shortfall),
+      ...(plan === undefined || !(plan.blocked || cashbackChanges(plan))
+        ? {}
+        : {
+            cashback: {
+              held:
+                plan.holding === null
+                  ? null
+                  : { amount: toWire(plan.holding.amount), status: plan.holding.status },
+              due: plan.due === null ? null : toWire(plan.due.amount),
+            },
+          }),
     };
     await enqueueOutbox(tx, {
       type: BET_CORRECTION_BLOCKED,
@@ -170,6 +202,15 @@ async function blockCorrection(
  * reopened. The accounts of both postings are locked up front in id order
  * (lockAccounts). Every change writes a `bet.settled` / `bet.reopened`
  * outbox event.
+ *
+ * Cashback (betting/cashback.ts): a lost multi whose legs are all decided gets
+ * core `cashbackFor`'s cashback, posted in the same transaction after the
+ * settlement (or on its own when the bet was lost earlier and only its last
+ * legs were decided now: outcome 'cashback'). A correction that changes it
+ * posts the new cashback and the exact reversal of the held one in the
+ * correction's savepoint (credits first, then the reversals), so it is blocked
+ * with the settlement when the player cannot cover it; a shop ticket's
+ * cashback already paid at the counter or expired is never taken back.
  *
  * Idempotent: running it again with the same results changes nothing.
  * Pending-acceptance, rejected and cashed-out bets are skipped (a pending bet
@@ -242,7 +283,54 @@ export async function settlePlacedBet(
     };
   }
   const current = currentSettlement(bet);
+  const cashback = await planCashback(tx, {
+    bet,
+    legs: settlementLegs,
+    settledStatus: desired?.status ?? null,
+  });
   if (sameSettlement(current, desired)) {
+    if (cashback.blocked || cashbackChanges(cashback)) {
+      const corrected = current?.status ?? 'open';
+      if (cashback.blocked) {
+        return blockCorrection(tx, bet, {
+          now,
+          legsChanged,
+          current,
+          corrected,
+          shortfall: cashback.holding?.amount ?? 0n,
+          result,
+          cashback,
+        });
+      }
+      await lockAccounts(tx, cashbackAccounts(cashback));
+      try {
+        // New cashback first, then the reversal of the held one (as a correction does).
+        await tx.transaction(async (sp) => {
+          await postCashbackCredit(sp, bet, cashback);
+          await postCashbackReversal(sp, bet, cashback);
+        });
+      } catch (error) {
+        if (!(error instanceof InsufficientFundsError)) throw error;
+        return blockCorrection(tx, bet, {
+          now,
+          legsChanged,
+          current,
+          corrected,
+          shortfall: error.amount - error.available,
+          result,
+          cashback,
+        });
+      }
+      await saveCashback(tx, bet, cashback, now);
+      if (bet.settlementRetryAt !== null) {
+        await tx
+          .update(bets)
+          .set({ settlementRetryAt: null, updatedAt: now })
+          .where(eq(bets.id, betId));
+      }
+      return result('cashback', legsChanged);
+    }
+    await saveCashback(tx, bet, cashback, now);
     if (bet.settlementRetryAt !== null) {
       // A blocked correction was undone by another correction: nothing is pending any more.
       await tx
@@ -271,8 +359,21 @@ export async function settlePlacedBet(
         legsChanged,
         current,
         corrected: desired?.status ?? 'open',
-        shortfall: current.netPayout,
+        shortfall: current.netPayout + (cashback.holding?.amount ?? 0n),
         result,
+        cashback,
+      });
+    }
+    // A shop ticket's cashback that expired unpaid went to revenue: it is not taken back either.
+    if (cashback.blocked) {
+      return blockCorrection(tx, bet, {
+        now,
+        legsChanged,
+        current,
+        corrected: desired?.status ?? 'open',
+        shortfall: cashback.holding?.amount ?? 0n,
+        result,
+        cashback,
       });
     }
     const previous = await loadPostingEntries(tx, settlementLedgerKey(betId, version));
@@ -283,14 +384,16 @@ export async function settlePlacedBet(
     // Two postings over different accounts: lock all of them first, in the
     // ledger's id order, so this cannot deadlock with a single posting
     // (e.g. the player placing a bet) that locks the same accounts.
-    await lockAccounts(
-      tx,
-      [...reversal, ...(next?.entries ?? [])].map((entry) => entry.account),
-    );
+    await lockAccounts(tx, [
+      ...[...reversal, ...(next?.entries ?? [])].map((entry) => entry.account),
+      ...cashbackAccounts(cashback),
+    ]);
     try {
-      // One savepoint for both postings. The new settlement goes first, so the
+      // One savepoint for all postings. The credits go first (the new
+      // settlement, then the new cashback) and the reversals after, so the
       // player's balance is checked against the net change (new net payout −
-      // old net payout), not against the whole old payout on its own.
+      // old net payout, and the same for the cashback), not against the whole
+      // old payout on its own.
       await tx.transaction(async (sp) => {
         if (next !== null && desired !== null) {
           await postTransaction(sp, {
@@ -302,6 +405,7 @@ export async function settlePlacedBet(
             entries: next.entries,
           });
         }
+        await postCashbackCredit(sp, bet, cashback);
         await postTransaction(sp, {
           type: 'settlement_reversal',
           idempotencyKey: reversalLedgerKey(betId, version),
@@ -310,10 +414,11 @@ export async function settlePlacedBet(
           description: `Reversal of settlement ${version} (result corrected)`,
           entries: reversal,
         });
+        await postCashbackReversal(sp, bet, cashback);
       });
     } catch (error) {
       if (!(error instanceof InsufficientFundsError)) throw error;
-      // The savepoint rolled back, so neither posting remains.
+      // The savepoint rolled back, so no posting remains.
       return blockCorrection(tx, bet, {
         now,
         legsChanged,
@@ -321,12 +426,14 @@ export async function settlePlacedBet(
         corrected: desired?.status ?? 'open',
         shortfall: error.amount - error.available,
         result,
+        cashback,
       });
     }
     version += 1;
   }
 
   if (desired === null || next === null) {
+    await saveCashback(tx, bet, cashback, now);
     const [row] = await tx
       .update(bets)
       .set({
@@ -352,6 +459,13 @@ export async function settlePlacedBet(
   }
 
   if (current === null) {
+    if (cashbackChanges(cashback)) {
+      // The settlement and the cashback post over different accounts: lock them all first.
+      await lockAccounts(tx, [
+        ...next.entries.map((entry) => entry.account),
+        ...cashbackAccounts(cashback),
+      ]);
+    }
     await postTransaction(tx, {
       type: next.type,
       idempotencyKey: settlementLedgerKey(betId, version),
@@ -360,7 +474,10 @@ export async function settlePlacedBet(
       description: `Bet ${desired.status}${version > 0 ? ` (settlement ${version})` : ''}`,
       entries: next.entries,
     });
+    await postCashbackCredit(tx, bet, cashback);
+    await postCashbackReversal(tx, bet, cashback);
   }
+  await saveCashback(tx, bet, cashback, now);
   const [row] = await tx
     .update(bets)
     .set({
@@ -518,6 +635,7 @@ function emptyOutcomes(): Record<SettleOutcome, number> {
     settled: 0,
     resettled: 0,
     reopened: 0,
+    cashback: 0,
     unchanged: 0,
     skipped: 0,
     correction_blocked: 0,

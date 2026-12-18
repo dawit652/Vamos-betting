@@ -15,6 +15,7 @@ import { BetLegLine } from './BetCard';
 import { CashOutButton } from './CashOut';
 import {
   BET_STATUS_LABEL,
+  betCashback,
   betPayout,
   betStatusTone,
   bonusPercent,
@@ -113,6 +114,7 @@ export function BetDetail({ id }: { id: string }) {
 
   const { bet } = state;
   const payout = betPayout(bet);
+  const cashback = betCashback(bet);
   const settled = isSettledStatus(bet.status);
   const bonus = bonusPercent(bet.bonusPercentBps);
   return (
@@ -172,6 +174,13 @@ export function BetDetail({ id }: { id: string }) {
             <Row label={t(payout.label)}>
               <span className="text-brand">{formatSantim(payout.amount)}</span>
             </Row>
+            {cashback === null ? null : (
+              <p className="text-right font-semibold text-brand" data-testid="bet-cashback">
+                {t('account.myBets.cashback', {
+                  amount: formatSantim(cashback, { currency: true }),
+                })}
+              </p>
+            )}
           </div>
         </dl>
         <CashOutButton

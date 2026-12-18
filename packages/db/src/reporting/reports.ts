@@ -64,6 +64,7 @@ const CATEGORY_SQL = sql`
     WHEN 'agent_topup' THEN 'agent_topup'
     WHEN 'agent_take_back' THEN 'agent_take_back'
     WHEN 'bonus' THEN 'bonus'
+    WHEN 'cashback' THEN 'cashback'
     WHEN 'adjustment' THEN 'adjustment'
     ELSE 'other'
   END`;

@@ -116,6 +116,11 @@ export const REPORT_CATEGORIES = [
   'agent_take_back',
   /** `bonus`: a promotion's cost. */
   'bonus',
+  /**
+   * `cashback`: a lost multi's cashback (core `cashbackFor`), house_promotions −amount, player_cash
+   * (online) or house_retail_payable (shop) +amount; a correction's reversal is the opposite.
+   */
+  'cashback',
   /** `adjustment`: corrections, cash variances. */
   'adjustment',
   /** Anything else (demo top-ups, …): listed as it is. */
@@ -167,6 +172,8 @@ export function classifyReportPosting(tx: {
       return 'agent_take_back';
     case 'bonus':
       return 'bonus';
+    case 'cashback':
+      return 'cashback';
     case 'adjustment':
       return 'adjustment';
     default:
@@ -283,6 +290,11 @@ export interface ReportFigures {
   };
   /** Promotion costs. */
   bonuses: Santim;
+  /**
+   * Cashback on lost multis, net of the ones corrections took back: online (to the cash balance)
+   * and on shop tickets (owed at the counter). A promotion cost like bonuses: not in the GGR.
+   */
+  cashback: { total: Santim; online: Santim; shop: Santim };
 }
 
 const BETTING_KINDS_HOUSE = new Set(['house_stakes', 'house_revenue']);
@@ -360,6 +372,11 @@ function channelFigures(totals: readonly ReportTotal[], channel: ReportChannel):
 export function summarizeReport(totals: readonly ReportTotal[]): ReportFigures {
   const any = (category: ReportCategory, kind: string) =>
     sumOf(totals, (r) => r.category === category && r.kind === kind);
+  const cashbackOf = (channel: ReportChannel) =>
+    sumOf(
+      totals,
+      (r) => r.category === 'cashback' && r.kind === 'house_promotions' && r.channel === channel,
+    );
   const online = channelFigures(totals, 'online');
   const shopBetting = channelFigures(totals, 'shop');
   const paid = any('shop_ticket_paid', 'house_retail_payable');
@@ -414,6 +431,11 @@ export function summarizeReport(totals: readonly ReportTotal[]): ReportFigures {
       paidByProvider,
     },
     bonuses: -any('bonus', 'house_promotions').amount,
+    cashback: {
+      total: -any('cashback', 'house_promotions').amount,
+      online: -cashbackOf('online').amount,
+      shop: -cashbackOf('shop').amount,
+    },
   };
 }
 

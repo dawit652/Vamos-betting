@@ -283,6 +283,11 @@ export const PublicTicketStatusResponse = z.object({
   state: z.enum(['open', 'lost', 'payable', 'paid', 'expired', 'cancelled']),
   /** What it pays now (payable) or paid (paid); null otherwise. */
   amount: Santim.nullable(),
+  /**
+   * A lost ticket's cashback (owner, 18 Dec 2026), collected at the shop like a win; null when it
+   * has none. Optional for older servers.
+   */
+  cashback: Santim.nullable().optional(),
   /** Where to collect: the shop that sold it. */
   shop: z.object({ label: z.string(), name: z.string() }),
   soldAt: IsoDateTime,

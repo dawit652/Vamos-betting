@@ -120,6 +120,8 @@ describe('classifyReportPosting', () => {
     expect(c('withdrawal', 'withdrawal:p1:hold')).toBe('withdrawal_hold');
     expect(c('withdrawal', 'withdrawal:p1:paid')).toBe('withdrawal_paid');
     expect(c('withdrawal_reversal')).toBe('withdrawal_returned');
+    expect(c('cashback', 'cashback:b1:1')).toBe('cashback');
+    expect(c('cashback', 'cashback-reverse:b1:1')).toBe('cashback');
     expect(c('demo_topup')).toBe('other');
   });
 });
@@ -236,6 +238,23 @@ const SAMPLE: ReportPosting[] = [
     ['house_promotions', -25n],
     ['player_bonus', 25n],
   ]),
+  // Cashback: 20 online, taken back by a correction and paid again as 40; 30 on a shop ticket.
+  posting('cashback', 'cashback:4:1', 'online', [
+    ['house_promotions', -20n],
+    ['player_cash', 20n],
+  ]),
+  posting('cashback', 'cashback:4:2', 'online', [
+    ['house_promotions', -40n],
+    ['player_cash', 40n],
+  ]),
+  posting('cashback', 'cashback-reverse:4:1', 'online', [
+    ['house_promotions', 20n],
+    ['player_cash', -20n],
+  ]),
+  posting('cashback', 'cashback:8:1', 'shop', [
+    ['house_promotions', -30n],
+    ['house_retail_payable', 30n],
+  ]),
 ];
 
 describe('summarizeReport', () => {
@@ -294,6 +313,7 @@ describe('summarizeReport', () => {
       paidByProvider: [{ provider: 'telebirr', amount: 150n, count: 1 }],
     });
     expect(f.bonuses).toBe(25n);
+    expect(f.cashback).toEqual({ total: 70n, online: 40n, shop: 30n });
   });
 
   it('an unbalanced posting shows as an imbalance', () => {

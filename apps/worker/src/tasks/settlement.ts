@@ -71,6 +71,7 @@ function emptyOutcomes(): Record<SettleOutcome, number> {
     settled: 0,
     resettled: 0,
     reopened: 0,
+    cashback: 0,
     unchanged: 0,
     skipped: 0,
     correction_blocked: 0,

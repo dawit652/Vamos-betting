@@ -91,6 +91,14 @@ export function betPayout(bet: Pick<BetView, 'status' | 'stake' | 'potentialNet'
   }
 }
 
+/**
+ * A lost multi's cashback (owner, 18 Dec 2026), as a santim wire string; null when the bet has
+ * none (or the server is older and does not send it).
+ */
+export function betCashback(bet: Pick<BetView, 'status' | 'cashback'>): string | null {
+  return bet.status === 'lost' && isPositiveAmount(bet.cashback) ? (bet.cashback ?? null) : null;
+}
+
 /** "3.5%" from basis points (350); "" when there is no bonus. */
 export function bonusPercent(bps: number): string {
   if (!Number.isInteger(bps) || bps <= 0) return '';

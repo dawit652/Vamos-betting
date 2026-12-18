@@ -138,6 +138,13 @@ function Report({ report }: { report: OwnerReportResponse }) {
               <td>Bonuses</td>
               <td>{formatEtb(f.bonuses)}</td>
             </tr>
+            <tr>
+              <td>Cashback (online, shop)</td>
+              <td data-testid="report-cashback">
+                {formatEtb(f.cashback.total)} ({formatEtb(f.cashback.online)},{' '}
+                {formatEtb(f.cashback.shop)})
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>

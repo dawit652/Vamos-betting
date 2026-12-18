@@ -363,6 +363,7 @@ describe('settling market.resulted', () => {
         settled: 2,
         resettled: 0,
         reopened: 0,
+        cashback: 0,
         unchanged: 1,
         skipped: 0,
         correction_blocked: 0,

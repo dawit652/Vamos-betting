@@ -261,6 +261,7 @@ export default async function bettingRoutes(app: FastifyInstance): Promise<void>
         number: status.number,
         state: status.state,
         amount: status.amount,
+        cashback: status.cashback,
         shop: { label: status.shopLabel, name: status.shopName },
         soldAt: status.soldAt,
         paidAt: status.paidAt,

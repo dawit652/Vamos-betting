@@ -72,6 +72,8 @@ const TEXT = {
     ticketOpen: 'Not settled yet: its matches are still to be played.',
     ticketLost: 'This ticket lost.',
     ticketPayable: 'It won: {amount}. Collect it at {shop}, with the ticket and its payout code.',
+    ticketCashback:
+      'It lost, with a cashback of {amount}. Collect it at {shop}, with the ticket and its payout code.',
     ticketPaid: 'Paid ({amount}).',
     ticketExpired: 'It expired without being collected.',
     ticketCancelled: 'This ticket was cancelled.',
@@ -138,6 +140,7 @@ const TEXT = {
     ticketOpen: 'ገና አልተወሰነም፤ ጨዋታዎቹ ገና ይካሄዳሉ።',
     ticketLost: 'ይህ ትኬት ተሸንፏል።',
     ticketPayable: 'አሸንፏል፦ {amount}። በ{shop} ከትኬቱና ከክፍያ ኮዱ ጋር ይቀበሉ።',
+    ticketCashback: 'ተሸንፏል፤ ካሽባክ {amount} አለው። በ{shop} ከትኬቱና ከክፍያ ኮዱ ጋር ይቀበሉ።',
     ticketPaid: 'ተከፍሏል ({amount})።',
     ticketExpired: 'ሳይወሰድ ጊዜው አልፏል።',
     ticketCancelled: 'ይህ ትኬት ተሰርዟል።',
@@ -461,7 +464,13 @@ export function ticketMessage(status: PublicTicketStatusResponse, locale: BotLoc
   const line = {
     open: t.ticketOpen,
     lost: t.ticketLost,
-    payable: t.ticketPayable.replace('{amount}', amount).replace('{shop}', shop),
+    // A lost ticket's cashback is collected like a win, but it did not win.
+    payable: (status.cashback === null || status.cashback === undefined
+      ? t.ticketPayable
+      : t.ticketCashback
+    )
+      .replace('{amount}', amount)
+      .replace('{shop}', shop),
     paid: t.ticketPaid.replace('{amount}', amount),
     expired: t.ticketExpired,
     cancelled: t.ticketCancelled,

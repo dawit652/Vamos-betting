@@ -75,6 +75,7 @@ describe('report helpers', () => {
           paidByProvider: [],
         },
         bonuses: '0',
+        cashback: { total: '0', online: '0', shop: '0' },
       },
       balances: [{ key: 'player_cash', opening: '0', closing: '25000' }],
       checks: [{ id: 'balanced', ok: true, detail: null }],

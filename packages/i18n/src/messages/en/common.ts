@@ -65,6 +65,8 @@ export const common = {
     payableHow:
       'Collect it at the shop that sold it ({shop}): bring the ticket and say the payout code printed on it.',
     paid: 'Paid: {amount}.',
+    /** A lost ticket's cashback (owner, 18 Dec 2026), collected at the shop like a win. */
+    cashback: 'Cashback {amount}.',
     expired: 'It expired without being collected.',
     cancelled: 'This ticket was cancelled.',
     secret: 'Never share your payout code: whoever has it with the ticket can collect the win.',

@@ -5,6 +5,7 @@
       "acceptedAt": null,
       "betType": "single",
       "bonusPercentBps": 0,
+      "cashback": null,
       "cashedOut": null,
       "channel": "sms",
       "id": "<bet>",

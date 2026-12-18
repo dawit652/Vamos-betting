@@ -13,7 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { users } from './accounts';
+import { adminUsers, users } from './accounts';
 import { selections } from './catalog';
 
 export const betType = pgEnum('bet_type', ['single', 'multi']);
@@ -274,5 +274,55 @@ export const bookingCodes = pgTable(
     index('booking_codes_expires_idx').on(t.expiresAt),
     check('booking_codes_expiry_after_creation', sql`${t.expiresAt} > ${t.createdAt}`),
     check('booking_codes_stake_positive', sql`${t.stake} IS NULL OR ${t.stake} > 0`),
+  ],
+);
+
+/** What became of a bet's cashback (`bet_cashbacks.status`). */
+export const BET_CASHBACK_STATUSES = ['credited', 'owed', 'paid', 'expired', 'reversed'] as const;
+export type BetCashbackStatus = (typeof BET_CASHBACK_STATUSES)[number];
+
+/**
+ * A lost multi's cashback (the owner's document of 18 Dec 2026, core `cashbackFor`; docs/compliance.md
+ * "Cashback"): one row per bet, written in the transaction that posts its `cashback` ledger
+ * transaction. A correction that changes it posts the reversal of the old one and the new one (new
+ * keys, never an edit) and this row follows: `revision` counts the cashbacks paid, the ledger keys
+ * are `cashback:<betId>:<revision>` and `cashback-reverse:<betId>:<revision>`. An online bet's
+ * cashback is `credited` to the player's cash at once; a shop ticket's is `owed` in retail payable
+ * until the shop pays it at the counter (`paid`, paid_by the cashier) or it expires unpaid
+ * (`expired`); `reversed` once a correction took it back (amount: what was taken back).
+ * `paid_at`: when the money reached the player (credited, or paid at the counter).
+ */
+export const betCashbacks = pgTable(
+  'bet_cashbacks',
+  {
+    betId: uuid('bet_id')
+      .primaryKey()
+      .references(() => bets.id, { onDelete: 'restrict' }),
+    amount: bigint('amount', { mode: 'bigint' }).notNull(),
+    multiplier: integer('multiplier').notNull(),
+    /** The product of the won legs' odds, milli, rounded down. */
+    winOddsMilli: bigint('win_odds_milli', { mode: 'bigint' }).notNull(),
+    /** Lost by one match or by two. */
+    lostLegs: integer('lost_legs').notNull(),
+    /** The matches that counted (won + lost; void legs do not). */
+    countedLegs: integer('counted_legs').notNull(),
+    revision: integer('revision').notNull(),
+    status: text('status', { enum: BET_CASHBACK_STATUSES }).notNull(),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    paidBy: uuid('paid_by').references(() => adminUsers.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('bet_cashbacks_status_idx').on(t.status),
+    check('bet_cashbacks_amount_positive', sql`${t.amount} > 0`),
+    check('bet_cashbacks_multiplier', sql`${t.multiplier} IN (1, 2, 3, 4, 5, 10)`),
+    check('bet_cashbacks_lost_legs', sql`${t.lostLegs} IN (1, 2)`),
+    check('bet_cashbacks_counted_legs', sql`${t.countedLegs} >= 5`),
+    check('bet_cashbacks_revision_positive', sql`${t.revision} >= 1`),
+    check(
+      'bet_cashbacks_status_valid',
+      sql`${t.status} IN ('credited', 'owed', 'paid', 'expired', 'reversed')`,
+    ),
   ],
 );

@@ -274,6 +274,7 @@ export function betView(bet: UserBet, pricing: CashOutPricing): BetView {
         ? cashOutOfferView(priceCashOut(bet, pricing.config, pricing.now))
         : null,
     cashedOut: bet.cashedOut === null ? null : cashedOutView(bet.cashedOut),
+    cashback: wire(bet.cashback),
     legs: bet.legs.map(betLegView),
   };
 }

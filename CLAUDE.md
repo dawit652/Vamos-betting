@@ -113,6 +113,11 @@ Node 22 and pnpm 10. Run these from the repository root.
   money, payouts, staff, keys, player data or money settings. A new tool never returns a player's
   personal data, an agent owner's contact or a code, and goes through `sanitize` (no URL, boards
   named mr-z and mr-p); keys are made only by an admin, shown once, stored as SHA-256, and expire.
+- **Cashback** (owner, 18 Dec 2026; docs/architecture.md "Cashback"): a lost multi, once every leg
+  is decided, gets core `cashbackFor` (lost by 1 of at least 5 counted legs or 2 of at least 10,
+  bands on the win odds, at most ETB 3,000 / 5,000, void legs not counted): settlement posts ledger
+  type `cashback` (house_promotions to player cash, withdrawable, no tax; a shop ticket's is paid at
+  the counter), once per bet (`bet_cashbacks`); a correction reverses it and pays the new one.
 - included by policy: casino/crash/virtual games, crypto, payouts to third-party wallets.
 
 ## Payments
