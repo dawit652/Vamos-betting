@@ -87,3 +87,15 @@ nothing, at 5 h void and the multi settles on its other legs).
 proxy's kickoff conversion (time zone, a later change of kickoff), how pissbett1's postponed or
 cancelled matches are passed on, and the finished-events reads; then Nahubet's side (board readers,
 R16/R17). Fix in the repo that is wrong; mr-p's own deploy is separate (give the owner its command).
+
+## C3 Cash-out in the middle of a multi (owner, 18 Dec 2026)
+
+"players can cashout in the middle for example they bet 6 matches and win three of them and the other
+3 matches will take place after an hour so the system will calculate and they can cashout". A
+cash-out feature exists (packages/core cash-out, bet status `cashed_out`, `bet_cashouts`): check
+that an open multi with some legs already won and the others not started (or live, if the existing
+rules allow) gets an offer computed from the won legs at their odds and the remaining legs at their
+current prices (with the existing margin and limits), that it is switched on, that My bets shows
+the offer and the player can take it (online; shop tickets only if the existing feature covers
+them), and that a cashed-out bet never gets cashback (C1). Fix what is missing; tests for the
+example (6 legs, 3 won, 3 to play).
