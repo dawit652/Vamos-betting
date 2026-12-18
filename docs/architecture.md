@@ -145,6 +145,10 @@ won (the document's example: total odds 84, the lost leg at 2.40, 84 ÷ 2.40 = 3
   edit), with the settlement correction: blocked like it when the player no longer holds the money,
   and never taken back from a shop ticket already paid at the counter or expired.
 - Owner reports show it on its own line (a promotion cost, like bonuses; not in the GGR).
+- Owner's decisions (18 Dec 2026, the defaults confirmed): a band's lower edge pays; void legs do not
+  count; a shop cashback not collected within the agent's expiry days goes to house revenue;
+  cashback lowers neither an agent's weekly GGR (their commission) nor a player's net loss counted
+  for loss limits (like bonuses).
 
 ## Testing
 

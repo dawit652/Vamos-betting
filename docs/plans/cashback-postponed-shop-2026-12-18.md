@@ -36,6 +36,8 @@ not wagering-locked); **online and agent shop tickets**; **no tax** (a refund of
 winnings).
 
 **Defaults to apply (state them in docs/compliance or the rule text; the owner may change them):**
+confirmed by the owner on 18 Dec 2026, with the open points of the C1 report (docs/architecture.md,
+"Cashback").
 
 - The stake is the bet's stake (santim, bigint); the win odds are computed in integer milli from the
   legs' accepted odds (never floats; round the refund **down** to the santim; the bands compare the
