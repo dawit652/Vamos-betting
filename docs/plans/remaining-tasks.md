@@ -1,5 +1,10 @@
 # Remaining tasks (read this first; updated 19 Dec 2026)
 
+**HANDOVER, 19 Dec (afternoon): read docs/plans/handover-2026-12-19-mrp.md first.** Branch
+`claude/mrp-results-dec19` (M1 + R27) is ready to deploy; the owner decided six follow-ups (late bets
+void automatically, mr-r same rules, kickoffs corrected from API-Football before kickoff...): build
+them next, then R2.
+
 **19 Dec: R1 and M1 built** on `claude/mrp-results-dec19` (WIP `63b201c0` on the live `3a7d6f8c`;
 not deployed), no migration: docs/scraper.md R27 (mr-p settles what it priced, API-Football the
 main supporter; disagreement: API-Football's after 20 min + Telegram `result_board_overruled`),
