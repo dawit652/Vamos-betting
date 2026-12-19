@@ -14,6 +14,7 @@ export * from './multibonus';
 export * from './tax';
 export * from './betslip';
 export * from './settlement';
+export * from './cashback';
 export * from './cashout';
 export * from './jackpot';
 export * from './markets';

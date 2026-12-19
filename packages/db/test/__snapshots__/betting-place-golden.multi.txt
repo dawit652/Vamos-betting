@@ -5,6 +5,7 @@
       "acceptedAt": "NOW+0",
       "betType": "multi",
       "bonusPercentBps": 300,
+      "cashback": null,
       "cashedOut": null,
       "channel": "web",
       "id": "<bet>",

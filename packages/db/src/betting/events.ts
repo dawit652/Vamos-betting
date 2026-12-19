@@ -15,3 +15,9 @@ export const BET_CORRECTION_BLOCKED = 'bet.correction_blocked';
  * gross, tax, net, cashedOutAt } (santim as strings).
  */
 export const BET_CASHED_OUT = 'bet.cashed_out';
+/**
+ * A lost multi's cashback was paid, re-paid or taken back (betting/cashback.ts). Payload { betId,
+ * userId (not on a shop ticket), shortId, channel, amount (the cashback now, 0 when taken back),
+ * previous (the cashback taken back, 0 when none), revision } (santim as strings).
+ */
+export const BET_CASHBACK = 'bet.cashback';

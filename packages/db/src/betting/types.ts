@@ -104,5 +104,10 @@ export interface UserBet {
   rejectReason: string | null;
   /** Set when the bet is cashed out: what the cash-out paid (as in settled_*) and when. */
   cashedOut: CashOutRecord | null;
+  /**
+   * A lost multi's cashback (betting/cashback.ts): credited online, owed, paid or expired on a
+   * shop ticket; null when it has none or a correction took it back.
+   */
+  cashback: bigint | null;
   legs: UserBetLeg[];
 }

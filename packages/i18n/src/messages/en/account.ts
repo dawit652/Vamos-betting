@@ -325,6 +325,7 @@ export const account = {
       adjustment: 'Adjustment',
       jackpot_entry: 'Jackpot entry',
       jackpot_prize: 'Jackpot prize',
+      cashback: 'Cashback',
     },
     depositPage: {
       title: 'Deposit',
@@ -665,6 +666,8 @@ export const account = {
     paidOut: 'Paid out',
     cashedOut: 'Cashed out',
     refunded: 'Refunded',
+    /** A lost multi's cashback (owner, 18 Dec 2026), back in the cash balance. */
+    cashback: 'Cashback {amount}',
     placedAt: 'Placed',
     acceptedAt: 'Accepted',
     settledAt: 'Settled',

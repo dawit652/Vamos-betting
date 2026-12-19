@@ -2,6 +2,7 @@ import { JackpotTemplateCodeSchema, type UserMessage } from '@vamos/contracts';
 import {
   AML_TRIGGER_TYPES,
   BET_ACCEPTED,
+  BET_CASHBACK,
   BET_CASHED_OUT,
   BET_PLACED,
   BET_REJECTED,
@@ -504,6 +505,9 @@ const USER_NOTIFICATIONS: Readonly<
       return { userId, messages: [{ type: 'bet.reopened', data: { betId, shortId } }] };
     },
   },
+  // A lost multi's cashback reached the cash balance (or a correction took it back); My bets shows
+  // it. A shop ticket's carries no userId (paid at the counter), so it pushes nothing.
+  [BET_CASHBACK]: { wallet: true, messages: walletOnly },
   // Jackpots: the entry's cost left the balance; an entry settled or refunded.
   [JACKPOT_ENTERED]: { wallet: true, messages: walletOnly },
   [JACKPOT_SETTLED]: {
@@ -630,6 +634,7 @@ export const OUTBOX_ROUTES: Readonly<Record<string, readonly OutboxRoute[]>> = w
     [BET_SETTLED]: [userNotifyRoute],
     [BET_CASHED_OUT]: [userNotifyRoute],
     [BET_REOPENED]: [userNotifyRoute],
+    [BET_CASHBACK]: [userNotifyRoute],
     [JACKPOT_ENTERED]: [userNotifyRoute],
     [JACKPOT_SETTLED]: [userNotifyRoute],
     [WITHDRAWAL_APPROVED]: [payoutRoute],

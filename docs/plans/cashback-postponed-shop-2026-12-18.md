@@ -36,6 +36,8 @@ not wagering-locked); **online and agent shop tickets**; **no tax** (a refund of
 winnings).
 
 **Defaults to apply (state them in docs/compliance or the rule text; the owner may change them):**
+confirmed by the owner on 18 Dec 2026, with the open points of the C1 report (docs/architecture.md,
+"Cashback").
 
 - The stake is the bet's stake (santim, bigint); the win odds are computed in integer milli from the
   legs' accepted odds (never floats; round the refund **down** to the santim; the bands compare the
@@ -69,6 +71,11 @@ Audited; nothing else changes. A match that is then played later is a new event 
 it again. Add the rule to docs/scraper.md with the next free R number (R26 if R25 is the last) and
 the CLAUDE.md rule line; tests in apps/scraper (a postponed match with an open multi: before 5 h
 nothing, at 5 h void and the multi settles on its other legs).
+
+**Done (19 Dec 2026)**, docs/scraper.md R26: `decidePostponedVoid` / `boardPostponedVoid`
+(packages/scraper), the promotion step `voidPostponedEvents` and the board and Narobet results
+passes; tests `apps/scraper/test/postponed-void.test.ts` and the R26 cases in
+`pissbett-board.test.ts`. The boards' own postponed states wait for M1.
 
 ## S1 to S3 Agent shop screen and match lists
 
@@ -116,3 +123,7 @@ current prices (with the existing margin and limits), that it is switched on, th
 the offer and the player can take it (online; shop tickets only if the existing feature covers
 them), and that a cashed-out bet never gets cashback (C1). Fix what is missing; tests for the
 example (6 legs, 3 won, 3 to play).
+
+**Done (19 Dec 2026)**: nothing was missing; the existing cash-out already prices it so (docs/
+architecture.md "Cash-out in the middle of a multi"). Tests for the example added in core and
+`packages/db/test/betting-cashout.test.ts`. Shop tickets have no cash-out (existing feature).

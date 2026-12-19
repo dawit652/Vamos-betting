@@ -310,6 +310,7 @@ export const account: Messages['account'] = {
       adjustment: 'ማስተካከያ',
       jackpot_entry: 'የጃክፖት ተሳትፎ',
       jackpot_prize: 'የጃክፖት ሽልማት',
+      cashback: 'ካሽባክ',
     },
     depositPage: {
       title: 'ገንዘብ አስገባ',
@@ -632,6 +633,7 @@ export const account: Messages['account'] = {
     paidOut: 'የተከፈለ',
     cashedOut: 'ካሽ አውት የተደረገ',
     refunded: 'የተመለሰ',
+    cashback: 'ካሽባክ {amount}',
     placedAt: 'የተደረገበት',
     acceptedAt: 'የተቀበለበት',
     settledAt: 'የተጠናቀቀበት',

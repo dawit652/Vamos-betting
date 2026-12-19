@@ -1,8 +1,8 @@
 import { betStatusesOf, type BetListFilter } from '@vamos/core';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { domainBadRequest } from '../errors';
 import type { DbExecutor } from '../ledger/types';
-import { betLegs, bets } from '../schema/betting';
+import { betCashbacks, betLegs, bets } from '../schema/betting';
 import { isUuid, loadSelectionSnapshots, type SelectionSnapshot } from './selections';
 import { parseTerms, type UserBet, type UserBetLeg } from './types';
 
@@ -29,7 +29,20 @@ export async function toUserBets(exec: DbExecutor, rows: readonly BetRow[]): Pro
     exec,
     legRows.map((leg) => leg.selectionId),
   );
-  return assembleUserBets(rows, legRows, snapshots);
+  const lost = rows.filter((row) => row.status === 'lost').map((row) => row.id);
+  const cashbacks =
+    lost.length === 0
+      ? []
+      : await exec
+          .select({ betId: betCashbacks.betId, amount: betCashbacks.amount })
+          .from(betCashbacks)
+          .where(and(inArray(betCashbacks.betId, lost), ne(betCashbacks.status, 'reversed')));
+  return assembleUserBets(
+    rows,
+    legRows,
+    snapshots,
+    new Map(cashbacks.map((row) => [row.betId, row.amount])),
+  );
 }
 
 /**
@@ -41,6 +54,8 @@ export function assembleUserBets(
   rows: readonly BetRow[],
   legRows: readonly BetLegRow[],
   snapshots: ReadonlyMap<string, SelectionSnapshot>,
+  /** The cashback each lost bet holds (by bet id); a new bet has none. */
+  cashbacks: ReadonlyMap<string, bigint> = new Map(),
 ): UserBet[] {
   const legsByBet = new Map<string, UserBetLeg[]>();
   for (const leg of legRows) {
@@ -89,6 +104,7 @@ export function assembleUserBets(
     settledAt: row.settledAt,
     rejectReason: row.rejectReason,
     cashedOut: cashedOutOf(row),
+    cashback: row.status === 'lost' ? (cashbacks.get(row.id) ?? null) : null,
     legs: legsByBet.get(row.id) ?? [],
   }));
 }

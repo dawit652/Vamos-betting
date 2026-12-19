@@ -7,7 +7,7 @@ import type { DbExecutor, DbTransaction } from '../ledger/types';
 import { writeAudit } from '../platform/audit';
 import { enqueueOutbox } from '../platform/outbox';
 import { OPEN_PAYOUT_STATUSES } from '../payments/types';
-import { bets } from '../schema/betting';
+import { betCashbacks, bets } from '../schema/betting';
 import { cashShiftVariancePostings } from '../schema/cashier';
 import {
   complianceCursors,
@@ -358,17 +358,21 @@ async function checkHouseAccounts(exec: DbExecutor): Promise<CheckResult[]> {
     .from(payouts)
     .where(sql`${payouts.status}::text IN (${openStatuses})`);
   // Shop tickets (agent-shops.md phases 3 and 4): what won and void tickets still owe (not paid,
-  // not expired), and the ticket cash in HQ's own drawers (negative: cash in hand) = stakes of HQ
-  // tickets that stand, minus what HQ shops paid out.
+  // not expired) with lost tickets' owed cashback, and the ticket cash in HQ's own drawers
+  // (negative: cash in hand) = stakes of HQ tickets that stand, minus what HQ shops paid out.
   const [owed] = await exec
     .select({
       n: sql<number>`count(*)::int`,
-      total: sql<string>`COALESCE(sum(${bets.settledNetPayout}), 0)::text`,
+      total: sql<string>`COALESCE(sum(CASE WHEN ${bets.status} = 'lost' THEN ${betCashbacks.amount} ELSE ${bets.settledNetPayout} END), 0)::text`,
     })
     .from(bets)
     .innerJoin(retailTickets, eq(retailTickets.betId, bets.id))
+    .leftJoin(
+      betCashbacks,
+      sql`${betCashbacks.betId} = ${bets.id} AND ${betCashbacks.status} = 'owed'`,
+    )
     .where(
-      sql`${bets.channel}::text = 'shop' AND ${bets.status} IN ('won', 'void') AND ${retailTickets.status}::text = 'sold'`,
+      sql`${bets.channel}::text = 'shop' AND (${bets.status} IN ('won', 'void') OR (${bets.status} = 'lost' AND ${betCashbacks.betId} IS NOT NULL)) AND ${retailTickets.status}::text = 'sold'`,
     );
   const [hqTickets] = await exec
     .select({

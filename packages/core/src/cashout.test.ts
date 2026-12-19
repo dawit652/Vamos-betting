@@ -212,6 +212,50 @@ describe('cashOutOffer – amounts', () => {
     expect(offer.potentialReturn).toBe(birr(450)); // 50 × 2 × 1.8 × 2.5
   });
 
+  it("the owner's example (18 Dec 2026): 6 matches, 3 won, 3 still to play", () => {
+    // 100 ETB on six home wins. Three are won (1.50, 2.00, 1.80): they keep their odds. The other
+    // three kick off in an hour, placed at 1.70, 2.10 and 1.60 and now quoted 1.70, 2.00 and 1.80:
+    // 100 × 1.5 × 2.0 × 1.8 × 1.70/1.70 × 2.10/2.00 × 1.60/1.80 = 504 ETB fair; 5% margin → 478.80.
+    const legs = [
+      won(1500),
+      won(2000),
+      won(1800),
+      open(1700, 1700),
+      open(2100, 2000),
+      open(1600, 1800),
+    ];
+    const offer = cashOutOffer({
+      stake: birr(100),
+      legs,
+      config: DEFAULT_CASH_OUT,
+      maxPayout: MAX,
+    });
+    expect(DEFAULT_CASH_OUT.marginBps).toBe(500);
+    expect(offer).toEqual({ available: true, amount: 47_880n, potentialReturn: 308_448n });
+    // The 378.80 ETB above the stake is winnings: 20% tax (DEFAULT_TAX), 403.04 ETB paid.
+    expect(cashOutPayout({ stake: birr(100), gross: offer.amount, tax: DEFAULT_TAX })).toEqual({
+      gross: 47_880n,
+      tax: 7_576n,
+      net: 40_304n,
+    });
+    // A price move on a leg still to play moves the offer; a fourth leg lost ends it.
+    const shorter = cashOutOffer({
+      stake: birr(100),
+      legs: [...legs.slice(0, 5), open(1600, 1600)],
+      config: DEFAULT_CASH_OUT,
+      maxPayout: MAX,
+    });
+    expect(shorter.amount).toBeGreaterThan(offer.amount);
+    expect(
+      cashOutOffer({
+        stake: birr(100),
+        legs: [...legs.slice(0, 5), lost(1600)],
+        config: DEFAULT_CASH_OUT,
+        maxPayout: MAX,
+      }),
+    ).toMatchObject({ available: false, reason: 'leg_lost', amount: 0n });
+  });
+
   it('rounds down once over the exact fraction', () => {
     // 333 × 1.001 / 1.003 × 0.9999 = 332.30… → 332 (one floor over the whole fraction).
     const offer = cashOutOffer({

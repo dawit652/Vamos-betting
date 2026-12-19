@@ -98,6 +98,9 @@ export const ledgerTransactionType = pgEnum('ledger_transaction_type', [
   // A won or void shop ticket paid at the counter (phase 4), or expired unpaid.
   'retail_ticket_payout',
   'retail_ticket_expiry',
+  // A lost multi's cashback (owner, 18 Dec 2026): house_promotions to the player's cash (online) or
+  // to retail payable (a shop ticket, paid at the counter); its reversal is a `cashback` too.
+  'cashback',
 ]);
 
 export const actorType = pgEnum('actor_type', ['user', 'admin', 'system']);

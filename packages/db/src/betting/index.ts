@@ -6,6 +6,7 @@
  */
 export {
   BET_ACCEPTED,
+  BET_CASHBACK,
   BET_CASHED_OUT,
   BET_CORRECTION_BLOCKED,
   BET_PLACED,
@@ -53,6 +54,14 @@ export {
   type SettleMarketSummary,
   type SettleOutcome,
 } from './settle';
+export { BET_CASHBACK_STATUSES, type BetCashbackStatus } from '../schema/betting';
+export {
+  cashbackEntries,
+  cashbackLedgerKey,
+  cashbackReversalLedgerKey,
+  heldCashback,
+  type BetCashbackRow,
+} from './cashback';
 export {
   cashedOutView,
   cashOutBet,

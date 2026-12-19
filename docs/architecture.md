@@ -112,6 +112,56 @@ All of these are editable in the back office and must be confirmed with counsel 
 | Multi-bonus ladder | 3 legs 3% … 30 legs 200% on winnings; each leg ≥ 1.30; bonus capped   |
 | Daily jackpot      | 9 games, 10 ETB per combination                                       |
 | Weekly jackpot     | 13 games, 10 ETB per combination                                      |
+| Cashback           | A lost multi gets stake back by its win odds (see "Cashback" below)   |
+
+### Cash-out in the middle of a multi
+
+Owner, 18 Dec 2026 (C3): "they bet 6 matches and win three of them and the other 3 matches will take
+place after an hour so the system will calculate and they can cashout". An open bet's offer (core
+`cashOutOffer`, `priceCashOut`) counts each leg as its selection decides it now: a won leg keeps its
+placed odds, a void one counts 1.00, a lost one ends the offer, and a leg still to play is priced at
+its selection's odds now while it can be bet on (otherwise no offer: `leg_suspended`; our matches
+have no in-play prices, so the offer ends at kickoff). Less the margin (Settings → Cash-out, 5 %);
+winnings tax as at settlement, on the bet's own tax terms; no multi bonus. Players
+take it in My bets; shop tickets have no cash-out. A cashed-out bet is never settled again, so it
+never gets cashback. Tested with the owner's example (100 ETB, 3 won at 1.50, 2.00, 1.80, 3 to
+play: offer 478.80 ETB, 403.04 ETB paid) in core and `packages/db/test/betting-cashout.test.ts`.
+
+### Cashback
+
+Owner, 18 Dec 2026 (the document "Cash Back / ተመላሽ"). Fixed in code (core `CASHBACK_TIERS`,
+`cashbackFor`), not a back office setting. A **multi** whose final status is `lost` gets cash back
+by how many of its matches lost and by its **win odds**: the product of the odds of the legs that
+won (the document's example: total odds 84, the lost leg at 2.40, 84 ÷ 2.40 = 35, so 1 × the stake).
+
+| Lost by ONE (at least 5 matches) | Cashback   | Lost by TWO (at least 10 matches) | Cashback   |
+| -------------------------------- | ---------- | --------------------------------- | ---------- |
+| win odds 18 to under 42          | 1 × stake  | 80 to under 160                   | 1 × stake  |
+| 42 to under 80                   | 2 × stake  | 160 to under 320                  | 2 × stake  |
+| 80 to under 100                  | 3 × stake  | 320 to under 600                  | 3 × stake  |
+| 100 to under 200                 | 4 × stake  | 600 to under 1,200                | 4 × stake  |
+| 200 to under 400                 | 5 × stake  | 1,200 to under 2,500              | 5 × stake  |
+| 400 and more                     | 10 × stake | 2,500 and more                    | 10 × stake |
+| at most ETB 3,000                |            | at most ETB 5,000                 |            |
+
+- Under the first band (18, or 80), three or more lost legs, singles, and bets that are not `lost`
+  (won, void, cashed out, rejected, cancelled) get nothing. A band's lower edge pays (exactly 18.00
+  is 1 ×); the bands compare the exact product of the integer odds, never floats.
+- A void leg (odds 1.00) is neither won nor lost and does not count toward the 5 or 10 matches.
+- Paid once every leg is decided (a multi is lost at its first lost leg; its cashback waits for the
+  others), by settlement in the same database transaction: ledger type `cashback`, house_promotions
+  to the player's cash (withdrawable, no wagering, no tax: it gives back stake, it is not winnings),
+  once per bet (`bet_cashbacks`, keyed by the bet). A shop ticket's goes to retail payable: the
+  ticket becomes payable and the cashier pays it at the counter like a winner (the same payout code),
+  and it expires unpaid after the agent's expiry days like a winner.
+- A result correction reverses the cashback held with a new posting and pays the new one (never an
+  edit), with the settlement correction: blocked like it when the player no longer holds the money,
+  and never taken back from a shop ticket already paid at the counter or expired.
+- Owner reports show it on its own line (a promotion cost, like bonuses; not in the GGR).
+- Owner's decisions (18 Dec 2026, the defaults confirmed): a band's lower edge pays; void legs do not
+  count; a shop cashback not collected within the agent's expiry days goes to house revenue;
+  cashback lowers neither an agent's weekly GGR (their commission) nor a player's net loss counted
+  for loss limits (like bonuses).
 
 ## Testing
 

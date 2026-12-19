@@ -35,18 +35,26 @@ export async function ticketView(
       cancellableUntil = new Date(until);
     }
   }
-  // The pay screen's state (phase 4).
+  // The pay screen's state (phase 4). A sold lost ticket with a cashback owes it (core
+  // cashbackFor; paid at the counter like a winner, db retail/payouts.ts).
   const won = bet.status === 'won' || bet.status === 'void';
+  const owesCashback = bet.status === 'lost' && bet.cashback !== null;
   const payState =
     row.status === 'cancelled' || row.status === 'paid' || row.status === 'expired'
       ? row.status
-      : won
+      : won || owesCashback
         ? 'payable' // the cashier pays any amount alone (owner, 21 Nov 2026)
         : bet.status === 'lost'
           ? 'lost'
           : 'open';
   const payAmount =
-    payState === 'paid' ? row.paidAmount : payState === 'payable' ? bet.settledNetPayout : null;
+    payState === 'paid'
+      ? row.paidAmount
+      : payState === 'payable'
+        ? owesCashback
+          ? bet.cashback
+          : bet.settledNetPayout
+        : null;
   return wire(ShopTicketView, {
     payState,
     payAmount,

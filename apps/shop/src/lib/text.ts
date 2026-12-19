@@ -294,6 +294,8 @@ export const TEXT = {
   paySold: 'Sold',
   payLegOdds: 'Odds',
   payPaidOn: 'Paid',
+  /** A lost ticket's cashback (owner, 18 Dec 2026), paid at the counter like a win. */
+  payCashback: (amount: string) => `Lost: cashback ${amount} · ካሽባክ ${amount}`,
   paySubmit: 'Pay',
   payConfirm: (amount: string) => `Hand over ${amount} to the holder of this ticket?`,
   payNothing: 'Nothing to hand over.',

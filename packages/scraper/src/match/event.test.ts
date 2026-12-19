@@ -130,6 +130,39 @@ describe('F3 matchEvent', () => {
     expect(matchEvent(cluster(), [done, next]).kind).toBe('ambiguous');
   });
 
+  it('F3/R26 an event resulted postponed is found only at its own kickoff', () => {
+    const voided = event({
+      eventId: 'e1',
+      status: 'postponed',
+      resultedAt: new Date(T0 + 5 * 60 * MINUTE_MS),
+    });
+    // The same kickoff (stale rows of the postponed match): still that event, never a new one.
+    expect(matchEvent(cluster(), [voided])).toEqual({ kind: 'existing', event: voided });
+    expect(matchEvent(cluster(T0 + KICKOFF_TOLERANCE_MS), [voided]).kind).toBe('existing');
+    expect(matchEvent(cluster(T0 - DAY_MS, T0), [voided]).kind).toBe('existing');
+    // Listed at another time: the match played later is a new event ...
+    expect(matchEvent(cluster(T0 + KICKOFF_TOLERANCE_MS + 1), [voided])).toEqual({ kind: 'new' });
+    expect(matchEvent(cluster(T0 + 3 * DAY_MS), [voided])).toEqual({ kind: 'new' });
+    expect(matchEvent(cluster(T0 - KICKOFF_TOLERANCE_MS - 1), [voided])).toEqual({ kind: 'new' });
+    // ... and once created, its own event (not ambiguous with the voided one).
+    const later = event({ eventId: 'e2', startTime: new Date(T0 + 3 * DAY_MS) });
+    expect(matchEvent(cluster(T0 + 3 * DAY_MS), [voided, later])).toEqual({
+      kind: 'existing',
+      event: later,
+    });
+  });
+
+  it('F3/R26 only a postponed event WITH a result is skipped elsewhere', () => {
+    // Postponed by a person without a result (to re-schedule it): found as before.
+    const held = event({ eventId: 'e1', status: 'postponed' });
+    expect(matchEvent(cluster(T0 + 3 * DAY_MS), [held]).kind).toBe('existing');
+    // Cancelled or finished: found as before (never re-created).
+    for (const status of ['cancelled', 'finished'] as ScrapedEventStatus[]) {
+      const closed = event({ eventId: 'e2', status, resultedAt: new Date(T0) });
+      expect(matchEvent(cluster(T0 + 3 * DAY_MS), [closed]).kind).toBe('existing');
+    }
+  });
+
   it('F3 custom window and bad arguments', () => {
     const e = event({ eventId: 'e1', startTime: new Date(T0 + 2 * DAY_MS) });
     expect(matchEvent(cluster(), [e], DAY_MS)).toEqual({ kind: 'new' });

@@ -1,4 +1,4 @@
-import { birr, DEFAULT_TAX, type CashOutConfig } from '@vamos/core';
+import { birr, cashbackFor, DEFAULT_TAX, type CashOutConfig } from '@vamos/core';
 import { and, count, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @vamos/db does not depend on @vamos/contracts; the source is imported only to
@@ -40,6 +40,7 @@ import {
 } from '../src/index';
 import {
   auditLog,
+  betCashbacks,
   betCashouts,
   ledgerAccounts,
   ledgerTransactions,
@@ -1507,5 +1508,99 @@ describe('wire view', () => {
     const unavailable = cashOutOfferView(await offerOf(userId, placed.id));
     expect(CashOutOfferViewContract.parse(unavailable)).toEqual(unavailable);
     expect(unavailable).toMatchObject({ available: false, reason: 'leg_suspended', gross: '0' });
+  });
+});
+
+describe('cash-out in the middle of a multi (owner, 18 Dec 2026: 6 matches, 3 won, 3 to play)', () => {
+  it('prices the won legs at their odds and the rest at their prices now, pays it, and never gives cashback', async () => {
+    // The amounts below rest on these settings (the seed's defaults).
+    expect(config.marginBps).toBe(Number(MARGIN_BPS));
+    expect(settings.tax).toEqual(DEFAULT_TAX);
+    const placedOdds = [1500, 2000, 1800, 1700, 2100, 1600];
+    const userId = await player();
+    const events = [];
+    for (const home of placedOdds)
+      events.push(await createEvent(handle.db, ids, { odds: { home } }));
+    const { bet } = await place(handle.db, userId, {
+      stake: birr(100),
+      legs: events.map((event, i) => ({ selectionId: event.home, oddsMilli: placedOdds[i]! })),
+      settings,
+    });
+    expect(bet.status).toBe('open');
+    const settle = (eventId: string) =>
+      handle.db.transaction((tx) => settleEventBets(tx, eventId, new Date()));
+
+    // Three matches are won; the bet waits for the other three.
+    for (const event of events.slice(0, 3)) {
+      await finish(handle.db, event.eventId, 1, 0);
+      await settle(event.eventId);
+    }
+    expect((await getBetById(handle.db, bet.id))?.status).toBe('open');
+    // The three still to play kick off in an hour, now quoted 1.70 (unchanged), 2.00 and 1.80.
+    await reprice(handle.db, events[4]!.home, 2000);
+    await reprice(handle.db, events[5]!.home, 1800);
+
+    // 100 × 1.5 × 2.0 × 1.8 × 1.70/1.70 × 2.10/2.00 × 1.60/1.80 = 504 ETB, less 5% = 478.80 ETB;
+    // 20% tax on the 378.80 ETB above the stake: 403.04 ETB paid.
+    const offer = await offerOf(userId, bet.id);
+    expect(offer).toMatchObject({
+      available: true,
+      reason: null,
+      gross: 47_880n,
+      tax: 7_576n,
+      net: 40_304n,
+      potentialReturn: 308_448n,
+    });
+    expect(offer.legs.map((leg) => leg.state)).toEqual([
+      'won',
+      'won',
+      'won',
+      'open',
+      'open',
+      'open',
+    ]);
+    expect(offer.legs.map((leg) => leg.currentOddsMilli)).toEqual([
+      null,
+      null,
+      null,
+      1700,
+      2000,
+      1800,
+    ]);
+
+    const before = await balances(handle.db, userId);
+    const cashed = await cashOut(userId, bet.id, offer.gross);
+    expect(cashed.bet.status).toBe('cashed_out');
+    expect(cashed.replayed).toBe(false);
+    const afterCashOut = await balances(handle.db, userId);
+    expect(delta(before, afterCashOut)).toEqual({
+      cash: 40_304n,
+      stakes: -birr(100),
+      revenue: birr(100) - 47_880n,
+      tax: 7_576n,
+    });
+
+    // The other three: two won, the last lost. Settled normally, this bet (5 of 6 won) would have
+    // had cashback (C1); cashed out, settlement leaves it alone and nothing more is paid.
+    expect(
+      cashbackFor({
+        stake: birr(100),
+        legs: placedOdds.map((oddsMilli, i) => ({ oddsMilli, state: i === 5 ? 'lost' : 'won' })),
+      }),
+    ).not.toBeNull();
+    await finish(handle.db, events[3]!.eventId, 1, 0);
+    await finish(handle.db, events[4]!.eventId, 2, 1);
+    await finish(handle.db, events[5]!.eventId, 0, 1);
+    for (const event of events.slice(3)) expect((await settle(event.eventId)).bets).toBe(0);
+    expect((await getBetById(handle.db, bet.id))?.status).toBe('cashed_out');
+    expect(
+      await handle.db.select().from(betCashbacks).where(eq(betCashbacks.betId, bet.id)),
+    ).toEqual([]);
+    expect(await postingsOf(bet.id)).toEqual([
+      ['bet_stake', 'bet:…'],
+      ['bet_cashout', 'cashout:ID'],
+    ]);
+    expect(await balances(handle.db, userId)).toEqual(afterCashOut);
+    await expectBooksBalanced();
   });
 });

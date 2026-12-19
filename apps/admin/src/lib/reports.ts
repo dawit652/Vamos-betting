@@ -107,6 +107,9 @@ export function reportCsv(report: OwnerReportResponse): string {
       etb(f.withdrawals.returned),
     ],
     ['Promotions', 'Bonuses', '', etb(f.bonuses)],
+    ['Promotions', 'Cashback', '', etb(f.cashback.total)],
+    ['Promotions', 'Cashback online', '', etb(f.cashback.online)],
+    ['Promotions', 'Cashback shop tickets', '', etb(f.cashback.shop)],
   );
   rows.push([], ['Check', 'Result', 'Detail', '']);
   for (const check of report.checks) {

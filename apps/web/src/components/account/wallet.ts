@@ -22,6 +22,7 @@ export const TRANSACTION_LABEL: Readonly<Record<TransactionType, MessageKey>> = 
   adjustment: 'account.wallet.tx.adjustment',
   jackpot_entry: 'account.wallet.tx.jackpot_entry',
   jackpot_prize: 'account.wallet.tx.jackpot_prize',
+  cashback: 'account.wallet.tx.cashback',
 };
 
 /** The sign of a santim wire string: credit, debit or zero. */

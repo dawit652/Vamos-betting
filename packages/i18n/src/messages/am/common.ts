@@ -62,6 +62,7 @@ export const common: Messages['common'] = {
     payable: '{amount} አሸንፏል።',
     payableHow: 'በሸጠው ሱቅ ({shop}) ይቀበሉ፤ ትኬቱን ይዘው በላዩ ላይ የታተመውን የክፍያ ኮድ ይናገሩ።',
     paid: 'ተከፍሏል፦ {amount}።',
+    cashback: 'ካሽባክ {amount}።',
     expired: 'ሳይወሰድ ጊዜው አልፏል።',
     cancelled: 'ይህ ትኬት ተሰርዟል።',
     secret: 'የክፍያ ኮድዎን ለማንም አያጋሩ፤ ኮዱና ትኬቱ ያለው ሰው ክፍያውን ሊወስድ ይችላል።',

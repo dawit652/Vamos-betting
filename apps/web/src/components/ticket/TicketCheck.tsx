@@ -187,17 +187,27 @@ function TicketResult({ status }: { status: PublicTicketStatusResponse }) {
   const t = useT();
   const shop = `${status.shop.label} ${status.shop.name}`;
   const amount = status.amount === null ? '' : formatMoney(status.amount);
+  // A lost ticket's cashback (owner, 18 Dec 2026): it lost, and its cashback is collected like a win.
+  const cashback =
+    status.cashback === null || status.cashback === undefined ? null : formatMoney(status.cashback);
   return (
     <section className="card space-y-1" data-testid="ticket-check-result">
       <p className="font-bold">{status.number}</p>
       <p className="text-sm text-muted">{t('common.ticketCheck.soldAt', { shop })}</p>
       <p data-testid="ticket-check-state">
         {status.state === 'payable'
-          ? t('common.ticketCheck.payable', { amount })
+          ? cashback === null
+            ? t('common.ticketCheck.payable', { amount })
+            : t('common.ticketCheck.lost')
           : status.state === 'paid'
             ? t('common.ticketCheck.paid', { amount })
             : t(`common.ticketCheck.${status.state}`)}
       </p>
+      {cashback === null ? null : (
+        <p className="font-semibold text-brand" data-testid="ticket-check-cashback">
+          {t('common.ticketCheck.cashback', { amount: cashback })}
+        </p>
+      )}
       {status.state === 'payable' && (
         <p className="text-sm">{t('common.ticketCheck.payableHow', { shop })}</p>
       )}

@@ -309,7 +309,8 @@ Every rule has an id; tests cite the id in their names. Constants are in
   started, no bet leg and no jackpot game), audit `scrape.fixture.retired`, and its
   `fixture_missing` item is resolved. A match with a bet keeps the item for a person.
 - **F6 Postponed / cancelled** statuses are never applied automatically: they
-  void bets. They open `cancellation_proposed` with the sources that said so.
+  void bets. They open `cancellation_proposed` with the sources that said so. The one exception is
+  R26: a match still reported postponed 5 hours after its kickoff.
 - **F6c Fixture conflicts close when the sources agree again.** A `fixture_conflict` raised only
   because the sources disagreed (F6 `status_disagreement`, F2 `kickoff_disagreement`, F4c
   `sources_disagree`) closes by itself after `CONFLICT_AGREED_PASSES` (2) consecutive promotion
@@ -519,7 +520,8 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   **K5v** (H4, owner, 5 Dec 2026: Rayo v Athletic stayed open while a source said postponed): such a
   statement of a fresh source that nobody acknowledged closes open betting the way K1 does (same
   conditions, audit `scrape.fixture.betting_closed` with `rule: 'K5v'` and the statements). Nothing is
-  voided and the status does not change: F6's `cancellation_proposed` item stays the person's question.
+  voided and the status does not change: F6's `cancellation_proposed` item stays the person's question,
+  until R26 voids a match still postponed 5 hours after its kickoff.
 - **K6 Idempotent and race-safe.** K1 changes something only while `betting_open` is true, so a second pass
   with the same data changes nothing (no audit, no item refresh). The scraper and the API take the event row
   lock and re-read event, statements and person record inside the transaction before deciding.
@@ -600,7 +602,7 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   15), so one source is never quicker than two.
 - **R7 No automatic cancel/void.** Results with status `cancelled`,
   `abandoned` or `postponed` are never applied automatically (they void bets):
-  `cancellation_proposed`.
+  `cancellation_proposed`. The one exception is R26 (postponed, 5 hours after the kickoff).
 - **R8 Corrections.** After an event is resulted, any current `finished`
   observation with a different score opens `result_correction`. A correction
   reverses payouts, so it is never applied automatically.
@@ -826,6 +828,36 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   for every one (50 at 14:35 Addis on 15 Dec). Now the alert goes out only with a match's first item
   for its kickoff (`reviewItemRaisedBefore` on `payload.kickoff`, `flagOverdueResults`): a match moved
   to a later kickoff and overdue again then is announced again.
+- **R26 A postponed match is voided 5 hours after its kickoff** (owner, 18 Dec 2026: the postponed
+  match is removed from the placed bets after 5 hours; plan C2 in
+  `docs/plans/cashback-postponed-shop-2026-12-18.md`). A match that a trusted source reports
+  postponed, and that has not been played, is resulted `postponed` once 5 hours
+  (`POSTPONED_VOID_AFTER_MS`) have passed since our kickoff: every market void, its legs count as
+  odds 1.00, and each bet settles on its other legs (the worker's existing void-leg settlement on
+  `event.resulted`). With or without bets. Before 5 hours nothing changes (K5v closes betting; F6
+  and R7 ask a person). Rules (`decidePostponedVoid`, `boardPostponedVoid` in
+  `packages/scraper/src/gates/postponed.ts`):
+  - **Trusted reports only:** API-Football's `PST`, or a board's postponed or cancelled state. A
+    source going quiet or dropping the match is never a report, nor is API-Football's `CANC` alone,
+    nor any other source (openfootball, football-data.org, an odds API). A report counts only from
+    a fresh source (as K5v), and a person's kickoff confirmation made after it acknowledges it.
+  - **Never a played match:** any source reporting it finished or abandoned (listed or not), or a
+    reporting source listing it as scheduled at our kickoff (or earlier), stops the void.
+  - **Our matches:** the promotion pass (`voidPostponedEvents`, after the results step) re-reads the
+    statements with the event row locked, results it, closes the open `result_ready`,
+    `result_unverified`, `result_conflict`, `score_basis_unknown`, `result_overdue` and
+    `cancellation_proposed` items about it, and audits `scrape.result.postponed_voided` (the
+    reports, open bets and stake, markets voided).
+  - **Board matches** (mr-p, mr-r, Narobet): the board results passes void one API-Football still
+    reports `PST` 5 hours after the kickoff while no board has a score of it; audit
+    `scrape.board.postponed_voided`, and its `result_overdue` item is closed. The boards' own
+    postponed states are not read yet (M1).
+  - **Played later:** the same pairing listed again at another time is a new event (F3 skips an event
+    resulted postponed unless the listing is at its own kickoff). Listed again on the same day, the
+    new event's reference already exists (`feed_ref_exists`) and a person decides. A board's match
+    listed again under the same board id is not offered again.
+  - A void is a result like any other: a person can still correct it to the played score, and the
+    bets are settled again.
 
 - **B1 One-team links** (owner, 13 Dec 2026: "why linked to nahubet matches are small, fix gaps").
   The board readers (mr-p, mr-r) link a match to our event with the same two teams, in the same

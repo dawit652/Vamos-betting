@@ -185,6 +185,11 @@ function TicketCard({
         {payState === 'paid' && ticket.paidAt !== null && (
           <div className="small">{formatDateTime(ticket.paidAt)}</div>
         )}
+        {bet.status === 'lost' && bet.cashback !== null && bet.cashback !== undefined && (
+          <div className="small" data-testid="pay-cashback">
+            {TEXT.payCashback(formatEtb(bet.cashback))}
+          </div>
+        )}
       </div>
       {payState === 'payable' && ticket.payoutCodeLocked && (
         <p className="error" role="alert" data-testid="pay-code-locked">

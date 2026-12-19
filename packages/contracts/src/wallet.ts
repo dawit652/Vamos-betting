@@ -25,6 +25,8 @@ export const WalletTransactionType = z.enum([
   'adjustment',
   'jackpot_entry',
   'jackpot_prize',
+  /** A lost multi's cashback (owner, 18 Dec 2026), or a correction taking it back. */
+  'cashback',
 ]);
 
 export const WalletTransaction = z.object({

@@ -4,6 +4,7 @@ import { tryLock } from '../lib/lock';
 import { openConfirmedEvents } from '../pipeline/auto-open';
 import { captureClosePrices } from '../pipeline/close-prices';
 import { closeBettingOnEarlierKickoff } from '../pipeline/kickoff-safety';
+import { voidPostponedEvents } from '../pipeline/postponed-voids';
 import { promoteFixtures } from '../pipeline/promote-fixtures';
 import {
   applyStaffConfirmations,
@@ -22,7 +23,8 @@ const PROMOTE_LOCK_TTL_MS = 5 * 60_000;
 
 /**
  * One promotion pass: re-resolve names, close betting on earlier kickoffs (K1), promote fixtures, apply what staff
- * confirmed, promote results, raise the matches no source has a result for, move the ratings for results a person entered (S-5),
+ * confirmed, promote results, void the matches still postponed 5 hours after kickoff (R26),
+ * raise the matches no source has a result for, move the ratings for results a person entered (S-5),
  * then re-price the events whose teams' ratings moved, and open betting where auto_open allows it once the
  * kickoff is confirmed (F7b), and last close the review items that became pointless (Q1, Q2). Each step is independent: one failing does not stop the others.
  * Under a Redis lock so two instances do not both promote.
@@ -41,6 +43,8 @@ export async function runPromotion(ctx: ScraperContext): Promise<boolean> {
       // Before the result gate: a confirmed item must not be shadowed by a fresh one.
       ['staff confirmations', () => applyStaffConfirmations(ctx)],
       ['results', () => promoteResults(ctx)],
+      // After results (a score applied first wins): a match still postponed 5 h after kickoff is void (R26).
+      ['postponed voids', () => voidPostponedEvents(ctx)],
       // After results: what no source will ever settle is raised for a person (F-04).
       ['overdue results', () => flagOverdueResults(ctx)],
       // A source that answers but shows nothing new while matches end (S5).

@@ -77,6 +77,8 @@ export const OwnerReportFiguresView = z.object({
     paidByProvider: z.array(ProviderFigureView),
   }),
   bonuses: Santim,
+  /** Cashback on lost multis, net of corrections (online, shop tickets). */
+  cashback: z.object({ total: Santim, online: Santim, shop: Santim }),
 });
 
 export const OwnerReportResponse = z.object({

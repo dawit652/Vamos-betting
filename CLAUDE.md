@@ -43,11 +43,11 @@ this file is loaded in every session. So:
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 19 Dec: the server runs
-   `50c8d5dc`; `claude/happy-keller-i7cvrh` (R20 to R25) is ready to deploy. From it, pushed, not deployed,
-   no PR: `claude/cashback-postponed` (C1 cashback, C2 postponed voided after 5 h, C3 cash-out tests) and
-   `claude/shop-ui-dec18` (S1 to S3: minimum stakes, print button on screen, picked matches marked).
-   Owner: set Settings → Bet rules → Minimum stake 10; next M1 (mr-p repo). Open: late-kickoff auto-void;
-   duplicate women's matches; "never with our team"; is mr-r meant to be off since 14 Dec?
+   `50c8d5dc`; `claude/happy-keller-i7cvrh` (R20 to R25) is ready to deploy. `claude/shop-ui-dec18` adds on top
+   of it C1 cashback, C2 postponed voided 5 h after kickoff, C3 cash-out mid-multi tests (merged from
+   `claude/cashback-postponed`) and S1 to S3 (minimum stakes, Sell bar, picked matches marked); pushed, not
+   deployed, no PR. Owner: after the deploy, Settings → Bet rules → Minimum stake 10; next M1 (mr-p repo).
+   Open: late-kickoff auto-void; duplicate women's matches; "never with our team"; is mr-r meant to be off since 14 Dec?
 
 ## Overview
 
@@ -113,6 +113,18 @@ Node 22 and pnpm 10. Run these from the repository root.
   money, payouts, staff, keys, player data or money settings. A new tool never returns a player's
   personal data, an agent owner's contact or a code, and goes through `sanitize` (no URL, boards
   named mr-z and mr-p); keys are made only by an admin, shown once, stored as SHA-256, and expire.
+- **Cashback** (owner, 18 Dec 2026; docs/architecture.md "Cashback"): a lost multi, once every leg
+  is decided, gets core `cashbackFor` (lost by 1 of at least 5 counted legs or 2 of at least 10,
+  bands on the win odds, at most ETB 3,000 / 5,000, void legs not counted): settlement posts ledger
+  type `cashback` (house_promotions to player cash, withdrawable, no tax; a shop ticket's is paid at
+  the counter), once per bet (`bet_cashbacks`); a correction reverses it and pays the new one.
+- **Cash-out mid-multi** (owner, 18 Dec 2026; docs/architecture.md): won legs keep their odds, legs
+  still to play at their prices now while bettable, less the margin; online only (no shop tickets); a
+  cashed-out bet is never settled again, so it never gets cashback.
+- **Postponed** (owner, 18 Dec 2026; docs/scraper.md R26): a match a trusted source (API-Football
+  PST, or a board) still reports postponed 5 hours after our kickoff, and that nobody reports played,
+  is resulted `postponed`: its markets void, its legs count 1.00 and each bet settles on its other
+  legs; with or without bets, audited. Never on a source's silence. Played later: a new event.
 - **Minimum stakes** (owner, 18 Dec 2026): online ETB 10 (`bet_rules.minStake`, Settings → Bet
   rules); a shop ticket ETB 20 (core `DEFAULT_RETAIL_TICKET_LIMITS.minStake`; an agent's ticket limit
   may raise it, never lower). Never write a fixed amount into UI text: the setting can change.
