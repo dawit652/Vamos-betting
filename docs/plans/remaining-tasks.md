@@ -1,4 +1,36 @@
-# Remaining tasks (read this first; updated 14 Dec 2026)
+# Remaining tasks (read this first; updated 19 Dec 2026)
+
+**HANDOVER, 19 Dec (to the second account).** The server runs `50c8d5dc`. Pushed, not deployed, no
+PR; each branch contains the server's branch (`ce7761b`):
+
+- `claude/happy-keller-i7cvrh` (`1deb271`): R20 to R25, ready to deploy; the owner has the steps.
+- `claude/cashback-postponed` (`f5aa805`, on happy-keller): C1 cashback (migration 0098), C2 a
+  postponed match voided 5 hours after kickoff (docs/scraper.md R26), C3 cash-out mid-multi tests.
+- `claude/shop-ui-dec18` (`b04d5ec`, on happy-keller): S1 minimum stakes (online ETB 10, a shop
+  ticket ETB 20), S2 the phone's Sell bar, S3 a match with a pick highlighted (shop and site).
+- Deploying C and S together needs one merge, not made yet (ask the owner which branch). Conflicts
+  only in CLAUDE.md (keep both sides' rule lines, rewrite the resume card) and
+  docs/plans/cashback-postponed-shop-2026-12-18.md (keep both sides; the S1 bullet from
+  shop-ui-dec18). Next migration 0099.
+
+**Owner, after the deploy:** Settings → Bet rules → Minimum stake 10 (the saved value is still ETB
+5; a new default does not change a saved setting); check Settings → Cash-out → Enabled.
+
+**Next work:** M1, the mr-p repo (docs/plans/cashback-postponed-shop-2026-12-18.md, section M1).
+Then R1 (mr-p settles the matches it priced, API-Football the main supporter) and R2
+(API-Football's by-date list covers every competition we offer): plans only, on branch
+`claude/results-mrp-apifootball` (`b8882e4`). Ask the owner before any owner decision, any PR and
+anything on the live server.
+
+**Open questions for the owner:** late-kickoff auto-void; duplicate women's matches; board matches
+of our teams in leagues we do not list ("never with our team", 21 Nov); is mr-r meant to be off
+since 14 Dec; a guest's "pay at a shop" slip under ETB 20 is accepted online but refused at the
+counter (raise the booking-code minimum to the shop's?).
+
+**Local tests:** the server stays in licensed mode. Locally `pnpm db:migrate`, `pnpm db:seed` and
+the e2e stack run with `OPERATING_MODE=demo` (licensed mode refuses the mock provider), as CI does;
+Playwright's feed.spec needs `DATABASE_URL`, `REDIS_URL` and `OPERATING_MODE=demo` in its
+environment.
 
 **14 Dec: handover of docs/plans/handover-2026-12-14-apifootball.md fixed** on
 `claude/happy-keller-i7cvrh` (on top of `claude/apifootball-modes`, which holds cf116dd, the 14-day
