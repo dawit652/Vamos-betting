@@ -175,8 +175,11 @@ test('a cashier sells a ticket by Game ID, prints it with a barcode and cancels 
     await listed.getByTestId('match-pick').first().click();
     await expect(shop.getByTestId('slip-leg')).toHaveCount(1);
     await expect(shop.getByTestId('slip-leg')).toContainText(event!.gameId);
+    // S3: the match with a pick on the slip is highlighted as a whole row, until it is removed.
+    await expect(listed).toHaveAttribute('data-picked', 'true');
     await shop.getByTestId('leg-remove').click();
     await expect(shop.getByTestId('slip-leg')).toHaveCount(0);
+    await expect(listed).not.toHaveAttribute('data-picked', 'true');
 
     // Build the ticket from a Game ID and the pick 1, check it, sell it.
     await shop.getByTestId('pick-game').fill(event!.gameId);
@@ -185,6 +188,12 @@ test('a cashier sells a ticket by Game ID, prints it with a barcode and cancels 
     const leg = shop.getByTestId('slip-leg');
     await expect(leg).toHaveCount(1);
     await expect(leg).toContainText(event!.gameId);
+    await expect(shop.getByTestId('sell-submit')).toBeDisabled();
+    // S1: a shop ticket's stake is at least ETB 20; the screen says so before printing.
+    await shop.getByTestId('slip-stake').fill('10');
+    await expect(shop.getByTestId('sell-hint')).toHaveText(
+      'The stake of a shop ticket is at least ETB 20.',
+    );
     await expect(shop.getByTestId('sell-submit')).toBeDisabled();
     await shop.getByTestId('slip-stake').fill('20');
     await shop.getByTestId('slip-check').click();

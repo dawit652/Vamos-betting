@@ -85,4 +85,10 @@ describe('matchHasPick', () => {
     expect(matchHasPick(e, new Set(['other']))).toBe(false);
     expect(matchHasPick(base, new Set(['s1']))).toBe(false);
   });
+
+  it('is true for a pick of another market of the match (the check names its match)', () => {
+    const e = event('a', 'A', 'B', '2026-11-20T15:00:00Z');
+    expect(matchHasPick(e, new Set(['over-2.5']), new Set(['a']))).toBe(true);
+    expect(matchHasPick(e, new Set(['over-2.5']), new Set(['b']))).toBe(false);
+  });
 });

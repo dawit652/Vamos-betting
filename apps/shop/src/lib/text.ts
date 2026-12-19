@@ -573,9 +573,15 @@ export function dashBreakdownLine(
 }
 
 /** The bar at the foot of a phone's Sell page while the ticket is scrolled away. */
-export function ticketBarLabel(matches: number, totalOdds: string | null): string {
+export function ticketBarLabel(
+  matches: number,
+  totalOdds: string | null,
+  stake: string | null = null,
+): string {
   const count = matches === 1 ? '1 match' : `${matches} matches`;
-  return totalOdds === null ? `Ticket: ${count}` : `Ticket: ${count} · odds ${totalOdds}`;
+  const odds = totalOdds === null ? '' : ` · odds ${totalOdds}`;
+  // S2: the bar can sell, so it shows the stake it sells with.
+  return `Ticket: ${count}${odds}${stake === null ? '' : ` · ${stake}`}`;
 }
 
 /** The paper size line printed on the test receipt. */

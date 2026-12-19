@@ -35,7 +35,18 @@ export function filterMatchesByTeam(
   );
 }
 
-/** True when a pick of this match's main market is already on the slip (S3: the row is highlighted). */
-export function matchHasPick(event: EventSummary, slipSelectionIds: ReadonlySet<string>): boolean {
-  return (event.mainMarket?.selections ?? []).some((s) => slipSelectionIds.has(s.id));
+/**
+ * S3 (owner, 18 Dec 2026): true when the slip already has a pick of this match, in any market, so
+ * the row is highlighted: a pick of its main market (known at once), or a slip leg the last check
+ * named this match for (booking codes, Game IDs and other markets).
+ */
+export function matchHasPick(
+  event: EventSummary,
+  slipSelectionIds: ReadonlySet<string>,
+  slipEventIds: ReadonlySet<string> = new Set(),
+): boolean {
+  return (
+    slipEventIds.has(event.id) ||
+    (event.mainMarket?.selections ?? []).some((s) => slipSelectionIds.has(s.id))
+  );
 }

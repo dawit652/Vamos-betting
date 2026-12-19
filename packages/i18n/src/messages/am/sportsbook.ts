@@ -176,7 +176,7 @@ export const sportsbook: Messages['sportsbook'] = {
       tooManyLegs: 'በውርርድ ወረቀቱ ላይ በጣም ብዙ ምርጫዎች አሉ።',
       oddsBelowMinimum: 'የአንድ ምርጫ ዕድል ከዝቅተኛው በታች ነው።',
       invalidStake: 'የውርርድ መጠን ያስገቡ።',
-      stakeBelowMinimum: 'ዝቅተኛው የውርርድ መጠን 10 ብር ነው።',
+      stakeBelowMinimum: 'የውርርድ መጠኑ ከዝቅተኛው በታች ነው።',
       stakeAboveMaximum: 'የውርርድ መጠኑ ከከፍተኛው በላይ ነው።',
       totalOddsAboveMaximum: 'ጠቅላላ ዕድሉ ከከፍተኛው በላይ ነው።',
       stakeLimit: 'ይህ ውርርድ የውርርድ ገደብዎን ያልፋል።',

@@ -143,7 +143,7 @@ describe('early market settlement', () => {
       const underBet = await place(t.db.db, layer, { stake: 1_000n, legs: [under], settings, now });
       // An accumulator with a leg on another match still to be played stays open.
       const acca = await place(t.db.db, backer, {
-        stake: 500n,
+        stake: 1_000n, // the online minimum (owner, 18 Dec 2026: ETB 10)
         legs: [over, otherHome],
         settings,
         now,

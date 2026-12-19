@@ -16,6 +16,7 @@ import { TeamIcon } from './TeamIcon';
 import { Chevron } from './Chevron';
 import { LiveClock, LiveScore } from './LiveMatch';
 import { MarketOdds } from './MarketOdds';
+import { PickedMarker } from './PickedMarker';
 
 /**
  * Server-rendered match rows: kick-off (East Africa Time, "Today" / "Tomorrow")
@@ -117,6 +118,7 @@ function MatchRow({
   const flags = teamFlagCodes(event);
   return (
     <li className="list-row">
+      <PickedMarker eventId={event.id} />
       <div className="flex min-w-0 items-center gap-1.5 text-xxs whitespace-nowrap text-muted">
         {live ? (
           <span className="flex items-center gap-1 rounded-full bg-raised px-1.5">

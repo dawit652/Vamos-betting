@@ -102,7 +102,7 @@ All of these are editable in the back office and must be confirmed with counsel 
 
 | Setting            | Default                                                               |
 | ------------------ | --------------------------------------------------------------------- |
-| Minimum stake      | 5 ETB                                                                 |
+| Minimum stake      | 10 ETB online; 20 ETB a shop ticket (an agent's limit may raise it)   |
 | Max legs per bet   | 40                                                                    |
 | Max payout per bet | 500,000 ETB                                                           |
 | Live bet delay     | 6 s                                                                   |

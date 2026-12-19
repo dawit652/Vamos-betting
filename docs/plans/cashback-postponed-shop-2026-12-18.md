@@ -84,6 +84,20 @@ nothing, at 5 h void and the multi settles on its other legs).
   distinct background and border, not only the selected odds button), on the shop screen and on the
   player site, light and dark, so the person choosing sees which matches are already taken.
 
+**Done (19 Dec 2026)**, on the helper's WIP 5ab0fb6 after review:
+
+- S1: core `DEFAULT_RETAIL_TICKET_LIMITS.minStake` ETB 20 (an agent override only raises it);
+  `DEFAULT_BET_RULES.minStake` ETB 10 for new installs. **The live `bet_rules` setting keeps ETB 5
+  until an admin sets 10 in Back office → Settings → Bet rules.** The shop blocks Sell and print
+  under ETB 20 with a message. The site's error text stays generic (it named "ETB 10", wrong while
+  the setting says otherwise); the server's own error names the minimum in force.
+- S2: on a wide screen the ticket column is sticky and its Sell and print button sticks to the
+  foot of the box; on a phone, while the ticket box is scrolled away, the bottom bar shows the
+  matches, odds and stake and sells (or opens the ticket when something is missing).
+- S3: a match row is highlighted for a pick in any market: shop `match-picked` (main-market pick,
+  or the check's event of a leg), site `PickedMarker` + `.list-row:has(.row-picked)`. The shop has
+  no dark theme; the site's colours follow the theme. E2e: shop-tickets and guest-slip specs.
+
 ## M1 mr-p (separate repo, github.com/dawit652/mr-p; local `../mr-p`)
 
 "Sometimes errors on matches kickoff times and postponed matches and result settlement": check the

@@ -391,7 +391,8 @@ phase 3 on**, even though paying comes in phase 4; corrections reverse and repos
   (checks in the same migration compare `::text`).
 - `agents.counter_user_id` (above); `agents.ticket_limits` jsonb (an admin's overrides of the
   defaults in `packages/core/src/retailtickets.ts`: max win ETB 500,000, max stake ETB 100,000
-  (never above the max win), min stake and most matches and min odds as online, sales per day
+  (never above the max win), min stake ETB 20 (owner, 18 Dec 2026: an admin's override may raise
+  it, never lower), most matches and min odds as online, sales per day
   none, cancel window 5 minutes, HQ approval above ETB 10,000, expiry 30 days).
 - `retail_tickets`: id, `bet_id` (unique), agent, shop, cashier, shift, optional customer phone,
   stake, status (`sold`, `cancelled`; phase 4 adds paid and expired), who and when cancelled and

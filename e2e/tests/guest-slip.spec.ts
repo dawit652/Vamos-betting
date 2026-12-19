@@ -85,3 +85,23 @@ test('Check coupon at the top of the betslip shows the slip ID awaiting payment'
   await page.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(page.getByTestId('ticket-check-error')).toContainText('No slip or shop ticket');
 });
+
+test('S3: a match with a pick on the betslip is highlighted as a whole row in the list', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const first = page
+    .locator('main li.list-row')
+    .filter({ has: page.locator('button.odds-btn:not([disabled])') })
+    .first();
+  const href = await first.locator('a[href^="/event/"]').first().getAttribute('href');
+  expect(href).not.toBeNull();
+  const row = page.locator('main li.list-row').filter({ has: page.locator(`a[href="${href}"]`) });
+  await expect(row.getByTestId('row-picked')).toHaveCount(0);
+  await pick(row.locator('button.odds-btn:not([disabled])').first());
+  await expect(row.getByTestId('row-picked')).toHaveCount(1);
+  await expect(row).toHaveCSS('box-shadow', /inset/);
+  // Tapping the pick again takes it off the slip, and the row is plain again.
+  await row.locator('button.odds-btn[aria-pressed="true"]').click();
+  await expect(row.getByTestId('row-picked')).toHaveCount(0);
+});

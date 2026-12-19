@@ -42,12 +42,12 @@ this file is loaded in every session. So:
    must succeed (else merge it in first). Every plan in `docs/plans/` says so too.
 7. Switch model and effort by task (see "Working with Claude Code" below): mechanical steps to
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
-8. **Where we are (resume card: at most six lines; rewrite it, never append):** 15 Dec the server runs
-   `50c8d5dc`. Branch `claude/happy-keller-i7cvrh` is ready to deploy (docs/scraper.md R20 to R25: late
-   leagues held back, no half-time score, Arabic spellings, jackpots nobody entered hold nothing, missed
-   days read again, one alert per match). Agent key 15 Dec: 45 results entered; 7 left (2 postponed, 5
-   no source). Open (owner): auto-void for postponed or late-kickoff matches with bets; duplicate
-   women's matches; "never with our team"; is mr-r meant to be off since 14 Dec?
+8. **Where we are (resume card: at most six lines; rewrite it, never append):** 19 Dec: the server runs
+   `50c8d5dc`; `claude/happy-keller-i7cvrh` (R20 to R25) is ready to deploy. From it, pushed, not deployed,
+   no PR: `claude/cashback-postponed` (C1 cashback, C2 postponed voided after 5 h, C3 cash-out tests) and
+   `claude/shop-ui-dec18` (S1 to S3: minimum stakes, print button on screen, picked matches marked).
+   Owner: set Settings → Bet rules → Minimum stake 10; next M1 (mr-p repo). Open: late-kickoff auto-void;
+   duplicate women's matches; "never with our team"; is mr-r meant to be off since 14 Dec?
 
 ## Overview
 
@@ -113,6 +113,9 @@ Node 22 and pnpm 10. Run these from the repository root.
   money, payouts, staff, keys, player data or money settings. A new tool never returns a player's
   personal data, an agent owner's contact or a code, and goes through `sanitize` (no URL, boards
   named mr-z and mr-p); keys are made only by an admin, shown once, stored as SHA-256, and expire.
+- **Minimum stakes** (owner, 18 Dec 2026): online ETB 10 (`bet_rules.minStake`, Settings → Bet
+  rules); a shop ticket ETB 20 (core `DEFAULT_RETAIL_TICKET_LIMITS.minStake`; an agent's ticket limit
+  may raise it, never lower). Never write a fixed amount into UI text: the setting can change.
 - included by policy: casino/crash/virtual games, crypto, payouts to third-party wallets.
 
 ## Payments

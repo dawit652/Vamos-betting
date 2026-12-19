@@ -492,11 +492,12 @@
   }
 
   /*
-   * A match with a pick already on the betslip is marked as a whole row (background and a border
-   * that does not move the layout), not only its odds button. :has() lets the server-rendered row
-   * follow the client-side aria-pressed state; the brand tokens switch with the theme.
+   * S3: a match with a pick already on the betslip, in any market, is marked as a whole row
+   * (background and a border that does not move the layout), not only its odds button. :has() lets
+   * the server-rendered row follow the client-side slip (PickedMarker); the brand tokens switch with
+   * the theme.
    */
-  .list-row:has(.odds-btn[aria-pressed='true']) {
+  .list-row:has(.row-picked) {
     background: var(--color-brand-soft);
     box-shadow:
       inset 3px 0 0 var(--color-brand),

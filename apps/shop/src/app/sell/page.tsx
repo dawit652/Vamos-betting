@@ -242,6 +242,12 @@ function Seller({
   const checkedNow = current !== null && current.real ? current : null;
   const clean = checkedNow !== null && ticketSellable(checkedNow.data);
   const slipIds = new Set(legs.map((l) => l.selectionId));
+  // S3: the match of each slip leg the last check named (booking codes, Game IDs, other markets).
+  const slipEventIds = new Set(
+    (quote?.data.legs ?? []).flatMap((l) =>
+      l.eventId !== null && slipIds.has(l.selectionId) ? [l.eventId] : [],
+    ),
+  );
   const oddsChanged = current?.data.legs.some((l) => l.oddsChanged) === true;
 
   // Checked with the typed stake a moment after the last change: the possible win shows, and Sell
@@ -617,16 +623,19 @@ function Seller({
           <AddByGame onAdd={addLegs} />
         </div>
         <div className="sell-matches">
-          <MatchesPanel onAdd={addLegs} slipIds={slipIds} />
+          <MatchesPanel onAdd={addLegs} slipIds={slipIds} slipEventIds={slipEventIds} />
         </div>
       </div>
 
-      {legs.length > 0 && (
+      {/* S2 on a phone: while the ticket box is scrolled away, this bar keeps Sell and print on
+          screen (with the stake it sells with); beside the ticket the box's own button does. */}
+      {legs.length > 0 && !ticketInView && (
         <div className="ticket-bar no-print" data-testid="ticket-bar">
           <span>
             {ticketBarLabel(
               legs.length,
               checkedNow === null ? null : formatOddsMilli(checkedNow.data.totalOddsMilli),
+              stake === null ? null : formatEtb(stake),
             )}
           </span>
           <button
@@ -843,9 +852,11 @@ function AddByBooking({
 function MatchesPanel({
   onAdd,
   slipIds,
+  slipEventIds,
 }: {
   onAdd: (legs: SlipLeg[]) => void;
   slipIds: ReadonlySet<string>;
+  slipEventIds: ReadonlySet<string>;
 }) {
   const list = useFetch<EventListResponse>('/shop/desk/matches');
   const [search, setSearch] = useState('');
@@ -884,7 +895,12 @@ function MatchesPanel({
       {list.data !== null && matches.length === 0 && <p className="muted">{TEXT.matchesNone}</p>}
       <ul className="slip">
         {matches.slice(0, shown).map((e) => (
-          <MatchRow key={e.id} event={e} onAdd={onAdd} picked={matchHasPick(e, slipIds)} />
+          <MatchRow
+            key={e.id}
+            event={e}
+            onAdd={onAdd}
+            picked={matchHasPick(e, slipIds, slipEventIds)}
+          />
         ))}
       </ul>
       {matches.length > shown && (
