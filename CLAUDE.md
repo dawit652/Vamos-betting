@@ -20,9 +20,14 @@ this file is loaded in every session. So:
    `docs/deployment.md` and `docs/runbooks/`, not code.
 5. **Cheapest model that fits** (see "Working with Claude Code"): Haiku (`quick-task`) for checks,
    Sonnet (`routine-coder`) for routine edits, Opus only for money, security and design.
-6. **Before the limit (about 90 %):** stop new work, commit and push what passes, and rewrite the
-   resume card (item 8) in at most six lines: branch and what is pushed or deployed, what is half
-   done (the file and the next step), the owner's open questions. Nothing else is needed to resume.
+6. **At 90 % of the 5-hour limit, ALWAYS commit and push, then hand over** (owner, 19 Dec 2026:
+   "always commit and push after 90% 5hours limit", "when 5 hours limit reaches 90% handover two second
+   claude code account"; check with get_usage between steps): stop new work, commit and push
+   everything, a helper's uncommitted work included (if checks do not pass yet, as "WIP, do not
+   deploy" on its own branch, never on a deployed one; never force-push: use a new branch name),
+   rewrite the resume card (item 8) in at most six lines (branch and what is pushed or deployed, what
+   is half done with the file and the next step, the owner's open questions) and hand over to the
+   second Claude Code account.
 7. **Keep this file short:** history goes to `docs/plans/history.md` (never loaded by itself);
    the resume card is rewritten, never appended to.
 

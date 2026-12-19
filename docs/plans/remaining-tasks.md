@@ -1,11 +1,11 @@
 # Remaining tasks (read this first; updated 19 Dec 2026)
 
-**19 Dec: R1 and M1 built, uncommitted** on `claude/results-mrp-apifootball` (on `3a7d6f8c`), no
-migration: docs/scraper.md R27 (mr-p settles what it priced, API-Football the main supporter;
-disagreement: API-Football's after 20 min + Telegram `result_board_overruled`), pissbett1's
-not-played closures read (R26 for mr-p's own matches), board kickoffs matched by teams on the same
-day, mr-p matches started early closed at once. No change in `../mr-p` (it passes kickoffs and
-closures through untouched). Open: R2; the owner's late-kickoff auto-void question stands.
+**19 Dec: R1 and M1 built** on `claude/mrp-results-dec19` (WIP `63b201c0` on the live `3a7d6f8c`;
+not deployed), no migration: docs/scraper.md R27 (mr-p settles what it priced, API-Football the
+main supporter; disagreement: API-Football's after 20 min + Telegram `result_board_overruled`),
+pissbett1's not-played closures read (R26 for mr-p's own matches), board kickoffs matched by teams
+on the same day, mr-p matches started early closed at once. No change in `../mr-p` (it passes
+kickoffs and closures through untouched). Open: R2; the owner's late-kickoff auto-void question.
 
 **HANDOVER, 19 Dec (to the second account).** The server runs `50c8d5dc`. Pushed, not deployed, no
 PR; each branch contains the server's branch (`ce7761b`):
