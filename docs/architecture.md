@@ -114,6 +114,19 @@ All of these are editable in the back office and must be confirmed with counsel 
 | Weekly jackpot     | 13 games, 10 ETB per combination                                      |
 | Cashback           | A lost multi gets stake back by its win odds (see "Cashback" below)   |
 
+### Cash-out in the middle of a multi
+
+Owner, 18 Dec 2026 (C3): "they bet 6 matches and win three of them and the other 3 matches will take
+place after an hour so the system will calculate and they can cashout". An open bet's offer (core
+`cashOutOffer`, `priceCashOut`) counts each leg as its selection decides it now: a won leg keeps its
+placed odds, a void one counts 1.00, a lost one ends the offer, and a leg still to play is priced at
+its selection's odds now while it can be bet on (otherwise no offer: `leg_suspended`; our matches
+have no in-play prices, so the offer ends at kickoff). Less the margin (Settings → Cash-out, 5 %);
+winnings tax as at settlement, on the bet's own tax terms; no multi bonus. Players
+take it in My bets; shop tickets have no cash-out. A cashed-out bet is never settled again, so it
+never gets cashback. Tested with the owner's example (100 ETB, 3 won at 1.50, 2.00, 1.80, 3 to
+play: offer 478.80 ETB, 403.04 ETB paid) in core and `packages/db/test/betting-cashout.test.ts`.
+
 ### Cashback
 
 Owner, 18 Dec 2026 (the document "Cash Back / ተመላሽ"). Fixed in code (core `CASHBACK_TIERS`,

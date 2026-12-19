@@ -106,3 +106,7 @@ current prices (with the existing margin and limits), that it is switched on, th
 the offer and the player can take it (online; shop tickets only if the existing feature covers
 them), and that a cashed-out bet never gets cashback (C1). Fix what is missing; tests for the
 example (6 legs, 3 won, 3 to play).
+
+**Done (19 Dec 2026)**: nothing was missing; the existing cash-out already prices it so (docs/
+architecture.md "Cash-out in the middle of a multi"). Tests for the example added in core and
+`packages/db/test/betting-cashout.test.ts`. Shop tickets have no cash-out (existing feature).

@@ -44,9 +44,9 @@ this file is loaded in every session. So:
    `quick-task`, routine coding to `routine-coder`, the money path and design in the main session.
 8. **Where we are (resume card: at most six lines; rewrite it, never append):** 19 Dec: the server runs
    `50c8d5dc`; `claude/happy-keller-i7cvrh` (R20 to R25) is ready to deploy. Branch
-   `claude/cashback-postponed` (from it) holds C1 cashback and C2 postponed matches voided 5 h after
-   kickoff (docs/scraper.md R26): pushed, not deployed, no PR. Next in
-   docs/plans/cashback-postponed-shop-2026-12-18.md: C3, S1 to S3, M1. Open (owner): late-kickoff
+   `claude/cashback-postponed` (from it) holds C1 cashback, C2 postponed voided 5 h after kickoff
+   (R26) and C3 cash-out mid-multi (tests; it already worked): pushed, not deployed, no PR. Next in
+   docs/plans/cashback-postponed-shop-2026-12-18.md: S1 to S3, M1. Open (owner): late-kickoff
    auto-void; duplicate women's matches; "never with our team"; is mr-r meant to be off since 14 Dec?
 
 ## Overview
@@ -118,6 +118,9 @@ Node 22 and pnpm 10. Run these from the repository root.
   bands on the win odds, at most ETB 3,000 / 5,000, void legs not counted): settlement posts ledger
   type `cashback` (house_promotions to player cash, withdrawable, no tax; a shop ticket's is paid at
   the counter), once per bet (`bet_cashbacks`); a correction reverses it and pays the new one.
+- **Cash-out mid-multi** (owner, 18 Dec 2026; docs/architecture.md): won legs keep their odds, legs
+  still to play at their prices now while bettable, less the margin; online only (no shop tickets); a
+  cashed-out bet is never settled again, so it never gets cashback.
 - **Postponed** (owner, 18 Dec 2026; docs/scraper.md R26): a match a trusted source (API-Football
   PST, or a board) still reports postponed 5 hours after our kickoff, and that nobody reports played,
   is resulted `postponed`: its markets void, its legs count 1.00 and each bet settles on its other
