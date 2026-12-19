@@ -1,6 +1,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  BOARD_OVERRULED_CONFIRM_MS,
+  CUP_CONFIRMED_ON_TIME_MS,
   DEFAULT_RESULT_CONFIRM_MS,
   HOUR_MS,
   KICKOFF_TOLERANCE_MS,
@@ -10,6 +12,7 @@ import {
   PER_MATCH_BASIS_UPSTREAMS,
   SINGLE_SOURCE_CONFIRM_MS,
   SINGLE_SOURCE_RESULT_UPSTREAMS,
+  SUPPORTED_BOARD_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -638,24 +641,42 @@ describe("R17 the boards' scores of our matches (owner, 13 Dec 2026)", () => {
     expect(kinds(decide(halves, needs))).toContain('result_conflict');
   });
 
-  it('with extra time on only mr-r votes (its two halves); mr-p alone is for a person (R5a)', () => {
+  it('with extra time on mr-r votes (its two halves); mr-p only when confirmed on time (R5a, R27)', () => {
     const policy = { extraTime: true };
     expect(decide([mrr()], { now: standsAt, policy })).toMatchObject({
       action: 'apply',
       upstreams: ['meribets'],
     });
+    // R27: mr-p's score first seen within 135 minutes of the kickoff (END is kickoff + 105): the
+    // match ended in 90 minutes, so mr-p alone settles after 10 minutes, as in a league.
     expect(decide([mrp()], { now: standsAt, policy })).toMatchObject({
+      action: 'apply',
+      upstreams: ['pissbett'],
+      confirmMs: SINGLE_SOURCE_CONFIRM_MS,
+    });
+    const onTimeBy = KICKOFF + CUP_CONFIRMED_ON_TIME_MS;
+    expect(
+      decide([mrp({ changedAt: onTimeBy })], { now: onTimeBy + standsAt - END, policy }),
+    ).toMatchObject({ action: 'apply', upstreams: ['pissbett'] });
+    // Confirmed later: extra time may have been played; a person, as before.
+    const late = mrp({ changedAt: onTimeBy + 1 });
+    expect(decide([late], { now: onTimeBy + standsAt - END, policy })).toMatchObject({
       action: 'wait',
       until: new Date(END + UNVERIFIED_AFTER_MS),
     });
-    expect(kinds(decide([mrp()], { now: END + UNVERIFIED_AFTER_MS, policy }))).toEqual([
+    expect(kinds(decide([late], { now: END + UNVERIFIED_AFTER_MS + HOUR_MS, policy }))).toEqual([
       'result_unverified',
     ]);
-    // mr-p agreeing beside mr-r does not vote; a score that includes extra time stops it (R3).
-    expect(decide([mrr(), mrp()], { now: standsAt, policy })).toMatchObject({
+    // On time beside mr-r it votes too (two upstreams, the R4 wait); late it does not.
+    expect(decide([mrr(), mrp()], { now: END + DEFAULT_RESULT_CONFIRM_MS, policy })).toMatchObject({
+      action: 'apply',
+      upstreams: ['meribets', 'pissbett'],
+    });
+    expect(decide([mrr(), late], { now: onTimeBy + standsAt - END, policy })).toMatchObject({
       action: 'apply',
       upstreams: ['meribets'],
     });
+    // A score that includes extra time stops it (R3).
     expect(
       kinds(decide([mrr(), mrp({ score: score(3, 1) })], { now: standsAt, policy })),
     ).toContain('result_conflict');
@@ -670,6 +691,199 @@ describe("R17 the boards' scores of our matches (owner, 13 Dec 2026)", () => {
   it("a board whose kickoff is not the event's start holds it (R1)", () => {
     const late = mrp({ kickoff: KICKOFF - 60 * MINUTE_MS });
     expect(decide([late], { now: standsAt }).action).toBe('hold');
+  });
+});
+
+describe('R27 mr-p settles what it priced; API-Football is the main supporter (owner, 18 Dec 2026)', () => {
+  const mrp = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'board-mrp-results', upstream: 'pissbett', ...over });
+  const af = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'apifootball-bydate', upstream: 'api-sports', ...over });
+  const other = (over: Parameters<typeof resultObs>[0] | object = {}) =>
+    resultObs({ source: 'openfootball', upstream: 'openfootball', ...over });
+  const overruledAt = END + BOARD_OVERRULED_CONFIRM_MS;
+
+  it('the same score: 5 minutes; API-Football alone or mr-p alone: 10 minutes', () => {
+    expect(decide([af(), mrp()], { now: END + DEFAULT_RESULT_CONFIRM_MS })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports', 'pissbett'],
+      confirmMs: DEFAULT_RESULT_CONFIRM_MS,
+    });
+    for (const alone of [af(), mrp()]) {
+      expect(decide([alone], { now: END + SINGLE_SOURCE_CONFIRM_MS })).toMatchObject({
+        action: 'apply',
+        confirmMs: SINGLE_SOURCE_CONFIRM_MS,
+      });
+    }
+  });
+
+  it("they disagree: API-Football's score once it stood 20 minutes, naming mr-p's", () => {
+    const obs = [af(), mrp({ score: score(1, 1) })];
+    expect(decide(obs, { now: overruledAt - 1 })).toEqual({
+      action: 'wait',
+      until: new Date(overruledAt),
+      reason: 'not_stable',
+    });
+    expect(decide(obs, { now: overruledAt })).toEqual({
+      action: 'apply',
+      eventId: 'ev-1',
+      feedRef: FEED_REF,
+      status: 'finished',
+      score: score(2, 1),
+      upstreams: ['api-sports'],
+      sources: ['apifootball-bydate'],
+      confirmMs: BOARD_OVERRULED_CONFIRM_MS,
+      overruled: [{ sourceId: 'board-mrp-results', upstream: 'pissbett', score: score(1, 1) }],
+    });
+    // API-Football's score that changed starts the 20 minutes again; mr-p's changing does not.
+    expect(decide([af({ changedAt: END + MINUTE_MS }), obs[1]!], { now: overruledAt }).action).toBe(
+      'wait',
+    );
+    // Another source agreeing with API-Football: still API-Football's score after 20 minutes.
+    expect(decide([...obs, other()], { now: overruledAt })).toMatchObject({
+      action: 'apply',
+      score: score(2, 1),
+      upstreams: ['api-sports', 'openfootball'],
+      confirmMs: BOARD_OVERRULED_CONFIRM_MS,
+    });
+    // In a cup too: API-Football reads each match's basis.
+    expect(decide(obs, { now: overruledAt, policy: { extraTime: true } })).toMatchObject({
+      action: 'apply',
+      score: score(2, 1),
+    });
+  });
+
+  it('never mr-p over API-Football, and a person when anything else speaks against it', () => {
+    const split = [af(), mrp({ score: score(1, 1) })];
+    // Another source siding with mr-p: the sources really disagree (R3).
+    expect(kinds(decide([...split, other({ score: score(1, 1) })], { now: overruledAt }))).toEqual([
+      'result_conflict',
+    ]);
+    // Not automatic, or switched off: a person, as before.
+    for (const policy of [{ autoResults: false }, { enabled: false }]) {
+      expect(kinds(decide(split, { now: overruledAt, policy }))).toContain('result_conflict');
+    }
+    // API-Football's score of another basis, or its kickoff elsewhere: nothing overrules.
+    expect(
+      kinds(decide([af({ basis: 'unknown' }), mrp({ score: score(1, 1) })], { now: overruledAt })),
+    ).toContain('result_conflict');
+    expect(
+      decide([af({ kickoff: KICKOFF + 60 * MINUTE_MS }), mrp({ score: score(1, 1) })], {
+        now: overruledAt + HOUR_MS,
+      }).action,
+    ).toBe('hold');
+    // A half time that differs where it is needed is overruled the same way.
+    const needs = { event: { needsHalfTimeScore: true }, now: overruledAt };
+    expect(
+      decide([af({ score: score(2, 1, [1, 0]) }), mrp({ score: score(2, 1, [0, 0]) })], needs),
+    ).toMatchObject({ action: 'apply', score: score(2, 1, [1, 0]) });
+  });
+
+  it("mr-p's score after extra time is not compared; of unknown basis it is weighed, never voting", () => {
+    const at = END + SINGLE_SOURCE_CONFIRM_MS;
+    const extra = mrp({ score: score(3, 1), basis: 'includes_extra_time' });
+    expect(decide([af(), extra], { now: at })).toMatchObject({
+      action: 'apply',
+      score: score(2, 1),
+      upstreams: ['api-sports'],
+      confirmMs: SINGLE_SOURCE_CONFIRM_MS,
+    });
+    expect(decide([af(), extra], { now: at })).not.toHaveProperty('overruled');
+    expect(decide([af(), mrp({ basis: 'unknown' })], { now: at })).toMatchObject({
+      action: 'apply',
+      upstreams: ['api-sports'],
+    });
+    expect(
+      decide([af(), mrp({ score: score(1, 1), basis: 'unknown' })], { now: overruledAt }),
+    ).toMatchObject({ action: 'apply', score: score(2, 1), confirmMs: BOARD_OVERRULED_CONFIRM_MS });
+    // Without API-Football it is for a person (R10).
+    expect(kinds(decide([extra], { now: at }))).toEqual(['score_basis_unknown']);
+  });
+
+  it("with API-Football's result at our start, mr-p's other kickoff is mr-p's error", () => {
+    const wrong = mrp({ kickoff: KICKOFF + 30 * MINUTE_MS });
+    expect(
+      decide([af(), wrong], { now: END + 30 * MINUTE_MS + DEFAULT_RESULT_CONFIRM_MS }),
+    ).toMatchObject({ action: 'apply', upstreams: ['api-sports', 'pissbett'] });
+    // Alone, or beside a source whose kickoff is not ours either: a person (R1).
+    expect(decide([wrong], { now: NOW + HOUR_MS }).action).toBe('hold');
+    expect(
+      decide([af({ kickoff: KICKOFF - 90 * MINUTE_MS }), wrong], { now: NOW + HOUR_MS }).action,
+    ).toBe('hold');
+  });
+
+  it("never applies mr-p's score over API-Football's, nor overrules before 20 minutes (property)", () => {
+    const spec = fc.record({
+      ft: fc.integer({ min: 0, max: FULL_TIMES.length - 1 }),
+      ht: fc.constantFrom<[number, number] | null>(null, [0, 0], [1, 0]),
+      basis: fc.constantFrom<'regular_time' | 'unknown' | 'includes_extra_time'>(
+        'regular_time',
+        'regular_time',
+        'unknown',
+        'includes_extra_time',
+      ),
+      changedOff: fc.integer({ min: -HOUR_MS, max: 2 * HOUR_MS }),
+      kickoffOff: fc.constantFrom(0, 0, 0, 30 * MINUTE_MS),
+    });
+    let overrules = 0;
+    fc.assert(
+      fc.property(
+        spec,
+        spec,
+        fc.option(spec, { nil: null }),
+        fc.integer({ min: 0, max: 3 * HOUR_MS }),
+        fc.boolean(),
+        fc.boolean(),
+        (a, m, third, nowOff, extraTime, needsHalfTime) => {
+          const obs = (s: typeof a, source: string, upstream: string) => {
+            const [home, away] = FULL_TIMES[s.ft] ?? [2, 1];
+            const ht = s.ht !== null && s.ht[0] <= home && s.ht[1] <= away ? s.ht : undefined;
+            return resultObs({
+              source,
+              upstream,
+              score: score(home, away, ht),
+              basis: s.basis,
+              changedAt: END + s.changedOff,
+              kickoff: KICKOFF + s.kickoffOff,
+            });
+          };
+          const list = [
+            obs(a, 'apifootball-bydate', 'api-sports'),
+            obs(m, 'board-mrp-results', 'pissbett'),
+          ];
+          if (third !== null) list.push(obs(third, 'openfootball', 'openfootball'));
+          const d = decide(list, {
+            now: END + nowOff,
+            event: { needsHalfTimeScore: needsHalfTime },
+            policy: { extraTime },
+          });
+          if (d.action !== 'apply' || a.basis !== 'regular_time') return;
+          const [home, away] = FULL_TIMES[a.ft] ?? [2, 1];
+          expect([d.score.home, d.score.away]).toEqual([home, away]);
+          if (d.overruled !== undefined) {
+            overrules++;
+            expect(a.changedOff + BOARD_OVERRULED_CONFIRM_MS).toBeLessThanOrEqual(nowOff);
+          }
+        },
+      ),
+      { numRuns: 2000 },
+    );
+    expect(overrules).toBeGreaterThan(20);
+  });
+
+  it("after API-Football's score is applied, mr-p's other score is no correction (R8)", () => {
+    const resulted = { status: 'finished' as const, resultedAt: new Date(NOW), score: score(2, 1) };
+    expect(decide([af(), mrp({ score: score(1, 1) })], { event: resulted })).toEqual({
+      action: 'none',
+      reason: 'already_resulted',
+    });
+    // Without API-Football's support it still is.
+    expect(kinds(decide([mrp({ score: score(1, 1) })], { event: resulted }))).toEqual([
+      'result_correction',
+    ]);
+    expect(
+      kinds(decide([af({ score: score(1, 1) }), mrp({ score: score(1, 1) })], { event: resulted })),
+    ).toEqual(['result_correction']);
   });
 });
 
@@ -900,13 +1114,19 @@ describe('S-4 cup scores of unknown basis (R10)', () => {
         const before = run(s, observations).action;
         const after = run(s, relabelled).action;
         if (before !== 'apply') expect(after).not.toBe('apply');
-        // A finished score of the relabelled source now blocks automatic application.
+        // A finished score of the relabelled source now blocks automatic application, unless it is
+        // mr-p's beside API-Football's regular-time score (R27: API-Football decides; mr-p's score
+        // of another basis does not vote and, when it differs, is overruled).
+        const supported = relabelled.some(
+          (o) => belongs(o) && isApiFootball(o) && finishedRegular(o),
+        );
         if (
           relabelled.some(
             (o) =>
               o.obs.sourceId === target &&
               o.obs.status === 'finished' &&
-              o.names.homeTeamId === NAMES.homeTeamId,
+              o.names.homeTeamId === NAMES.homeTeamId &&
+              !(supported && isMrp(o)),
           )
         ) {
           expect(after).not.toBe('apply');
@@ -1086,6 +1306,13 @@ function run(s: Scenario, observations = s.specs.map(build)): ResultDecision {
 
 const belongs = (o: ResolvedObservation<ResultObservation>): boolean =>
   o.names.homeTeamId === NAMES.homeTeamId;
+/** R27: API-Football supports mr-p's results. */
+const isApiFootball = (o: ResolvedObservation<ResultObservation>): boolean =>
+  o.upstream.trim().toLowerCase() === 'api-sports';
+const isMrp = (o: ResolvedObservation<ResultObservation>): boolean =>
+  SUPPORTED_BOARD_UPSTREAMS.has(o.upstream.trim().toLowerCase());
+const finishedRegular = (o: ResolvedObservation<ResultObservation>): boolean =>
+  o.obs.status === 'finished' && o.obs.scoreBasis === 'regular_time';
 
 /** A source whose every observation is clean and agrees with every other finished observation. */
 function agreeingSources(
@@ -1205,18 +1432,54 @@ describe('properties', () => {
         expect(KICKOFF + MIN_MATCH_DURATION_MS).toBeLessThanOrEqual(nowMs);
         expect([s.autoResults, s.enabled]).toEqual([true, true]);
         const mine = observations.filter(belongs);
-        // R5a: with extra time on, only upstreams that read each match's basis vote.
+        const since = (o: (typeof mine)[number]): number =>
+          Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime());
+        const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
+        // R27: beside API-Football's regular-time score, mr-p's other score is overruled (and named
+        // in the decision) or, of another basis, set aside: neither votes. API-Football's scores
+        // then stood BOARD_OVERRULED_CONFIRM_MS.
+        const supported = mine.some((o) => isApiFootball(o) && finishedRegular(o));
+        const overruledIds = new Set((decision.overruled ?? []).map((v) => v.sourceId));
+        const aside = (o: (typeof mine)[number]): boolean =>
+          supported &&
+          isMrp(o) &&
+          (o.obs.scoreBasis !== 'regular_time' || overruledIds.has(o.obs.sourceId));
+        if (decision.overruled !== undefined) {
+          expect(supported).toBe(true);
+          expect(decision.overruled.length).toBeGreaterThan(0);
+          for (const v of decision.overruled) {
+            expect(SUPPORTED_BOARD_UPSTREAMS.has(v.upstream)).toBe(true);
+            const sameFullTime =
+              v.score.home === decision.score.home && v.score.away === decision.score.away;
+            const sameHalfTime =
+              !s.needsHalfTime ||
+              v.score.htHome === null ||
+              (v.score.htHome === decision.score.htHome &&
+                v.score.htAway === decision.score.htAway);
+            expect(sameFullTime && sameHalfTime).toBe(false);
+          }
+          for (const o of mine.filter(isApiFootball)) {
+            expect(since(o) + Math.max(BOARD_OVERRULED_CONFIRM_MS, confirm)).toBeLessThanOrEqual(
+              nowMs,
+            );
+          }
+        }
+        const counted = mine.filter((o) => !aside(o));
+        // R5a: with extra time on, only upstreams that read each match's basis vote (R27: and
+        // mr-p's score confirmed on time, CUP_CONFIRMED_ON_TIME_MS after the kickoff).
         const key = (o: (typeof mine)[number]): string => o.upstream.trim().toLowerCase();
+        const onTime = (o: (typeof mine)[number]): boolean =>
+          isMrp(o) &&
+          since(o) <= Math.min(KICKOFF, o.obs.kickoff.getTime()) + CUP_CONFIRMED_ON_TIME_MS;
         const voters = s.extraTime
-          ? mine.filter((o) => PER_MATCH_BASIS_UPSTREAMS.has(key(o)))
-          : mine;
+          ? counted.filter((o) => PER_MATCH_BASIS_UPSTREAMS.has(key(o)) || onTime(o))
+          : counted;
         if (s.extraTime) expect(voters.length).toBeGreaterThan(0);
         // R2: the full time has two upstreams among the voters; a needed half time comes from at
         // least one of them (checked below against every score that gives one). R6a: or one
         // upstream that may decide alone (API-Football, a board: R17), its scores unchanged for
         // R6a's wait, every other observation for R4's.
         const upstreams = new Set(voters.map(key));
-        const confirm = Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS);
         if (upstreams.size === 1) {
           expect(decidesAlone([...upstreams][0]!)).toBe(true);
           const stand = Math.max(SINGLE_SOURCE_CONFIRM_MS, confirm);
@@ -1230,7 +1493,28 @@ describe('properties', () => {
           expect(upstreams.size).toBeGreaterThanOrEqual(2);
         }
         if (s.needsHalfTime) expect(decision.score.htHome).not.toBeNull();
-        for (const o of mine) {
+        // Every observation of the match stood the R4 wait.
+        for (const o of mine) expect(since(o) + confirm).toBeLessThanOrEqual(nowMs);
+        // R27: with API-Football's result at the event's start, mr-p's kickoff is not weighed.
+        const apiAtStart = mine.some(
+          (o) =>
+            isApiFootball(o) && Math.abs(o.obs.kickoff.getTime() - KICKOFF) <= KICKOFF_TOLERANCE_MS,
+        );
+        const timed = apiAtStart ? mine.filter((o) => !isMrp(o)) : mine;
+        // R1 at the event's start, or R1b: one other, later kickoff that two upstreams give (the
+        // scenarios carry open bets).
+        const moved = resultKickoffMove(timed, new Date(KICKOFF), EXPOSURE);
+        for (const o of timed) {
+          if (moved === null) {
+            expect(Math.abs(o.obs.kickoff.getTime() - KICKOFF)).toBeLessThanOrEqual(
+              KICKOFF_TOLERANCE_MS,
+            );
+          } else {
+            expect(moved).toBeGreaterThan(KICKOFF);
+            expect(upstreams.size).toBeGreaterThanOrEqual(2);
+          }
+        }
+        for (const o of counted) {
           expect(o.obs.status).toBe('finished');
           expect(o.obs.scoreBasis).toBe('regular_time');
           expect([o.obs.score?.home, o.obs.score?.away]).toEqual([
@@ -1242,19 +1526,6 @@ describe('properties', () => {
               decision.score.htHome,
               decision.score.htAway,
             ]);
-          }
-          const since = Math.max(o.changedAt.getTime(), o.firstSeenAt.getTime());
-          expect(since + Math.max(s.confirmMs, MIN_RESULT_CONFIRM_MS)).toBeLessThanOrEqual(nowMs);
-          // R1 at the event's start, or R1b: one other, later kickoff that two upstreams give
-          // (the scenarios carry open bets).
-          const moved = resultKickoffMove(mine, new Date(KICKOFF), EXPOSURE);
-          if (moved === null) {
-            expect(Math.abs(o.obs.kickoff.getTime() - KICKOFF)).toBeLessThanOrEqual(
-              KICKOFF_TOLERANCE_MS,
-            );
-          } else {
-            expect(moved).toBeGreaterThan(KICKOFF);
-            expect(upstreams.size).toBeGreaterThanOrEqual(2);
           }
         }
       }),

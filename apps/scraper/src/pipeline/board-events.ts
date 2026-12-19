@@ -25,6 +25,7 @@ import {
 import { boardGoalsFit, priceBoardMarkets } from '@vamos/feed';
 import {
   checkMarkets,
+  KICKOFF_TOLERANCE_MS,
   MARKET_CLOSE_LEAD_MS,
   MARKET_ODDS_LINK_WINDOW_MS,
   MERIBETS_BOARD,
@@ -620,6 +621,62 @@ async function sweepBoard(
 /** The same for pissbett1's events (switch `pissbett_events`). */
 export async function sweepPissbettEvents(ctx: ScraperContext, now: Date): Promise<number> {
   return sweepBoard(ctx, PISSBETT, (await getPissbettEvents(ctx.db)).enabled, now);
+}
+
+/** A board match as the board lists it now, for closeStartedBoardEvents. */
+export interface BoardMatchNow {
+  /** The board's own id (the event's feed ref). */
+  id: string;
+  kickoff: Date;
+  /** The board shows it started (live) or closed its betting (blocked) before its kickoff. */
+  live: boolean;
+}
+
+/**
+ * M1 (owner, 19 Dec 2026: "fix mr-p ... kick off times"): a board's own event keeps the board's
+ * kickoff as last listed; syncBoard leaves a match alone once it is within MIN_LEAD_MS of its
+ * kickoff, live or blocked, so a kickoff the board moved earlier at the last minute, or a match it
+ * shows under way before the time we show, left betting open until the board's prices aged out
+ * (up to 25 minutes). Now such an event (upcoming by our start) is suspended at once when the board
+ * lists its match as live or blocked, or with a kickoff more than KICKOFF_TOLERANCE_MS before our
+ * start that is within MIN_LEAD_MS or past. Its start is not moved: the results' late-kickoff check
+ * needs the start betting closed at (late bets stay with a person). A fresh upcoming listing
+ * re-opens what the board quotes, as after any feed suspension.
+ */
+export async function closeStartedBoardEvents(
+  ctx: ScraperContext,
+  feedProvider: string,
+  listed: readonly BoardMatchNow[],
+  now: Date,
+): Promise<number> {
+  const started = new Map(
+    listed
+      .filter((m) => m.live || m.kickoff.getTime() <= now.getTime() + MIN_LEAD_MS)
+      .map((m) => [m.id, m]),
+  );
+  if (started.size === 0) return 0;
+  let closed = 0;
+  for (const event of await listBoardEvents(ctx.db, now, feedProvider)) {
+    const match = started.get(event.feedRef);
+    if (match === undefined) continue;
+    const earlier = match.kickoff.getTime() < event.startTime.getTime() - KICKOFF_TOLERANCE_MS;
+    if (!match.live && !earlier) continue;
+    const change = await ctx.db.transaction((tx) => suspendEvent(tx, event.eventId));
+    if (!change.changed) continue;
+    closed += 1;
+    await publishAfterCommit(ctx.redis, change.messages, ctx.channel, ctx.logger);
+    ctx.logger.warn(
+      {
+        eventId: event.eventId,
+        feedRef: event.feedRef,
+        boardKickoff: match.kickoff.toISOString(),
+        start: event.startTime.toISOString(),
+        live: match.live,
+      },
+      'board match started or moved earlier than our start: betting closed',
+    );
+  }
+  return closed;
 }
 
 /** Boards removed from Nahubet whose matches may still be upcoming (mr-z, 13 Dec 2026). */

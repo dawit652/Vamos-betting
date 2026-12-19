@@ -127,28 +127,57 @@ export function decidePostponedVoid(input: PostponedVoidInput): PostponedVoidDec
   return { action: 'void', reports };
 }
 
+/** Who reports a board's own match not played (R26): API-Football (PST), the board itself, or both. */
+export type BoardPostponedReport = 'api-football' | 'board';
+
 export type BoardPostponedVoidDecision =
-  { action: 'void' } | { action: 'wait'; until: Date } | { action: 'none' };
+  | { action: 'void'; reports: readonly BoardPostponedReport[] }
+  | { action: 'wait'; until: Date; reports: readonly BoardPostponedReport[] }
+  | { action: 'none' };
+
+/**
+ * API-Football's statuses beside which a board's own closure still counts (M1): it does not have the
+ * match under way or played - not started (it follows no live data), postponed, cancelled.
+ */
+const BOARD_CLOSURE_BESIDE: ReadonlySet<string> = new Set(['NS', 'TBD', 'PST', 'CANC']);
 
 /**
  * R26 for a board's own match (mr-p's, mr-r's, mr-z's left), on API-Football's fixture of it as the
- * board results tasks read it: API-Football says postponed (PST) and no board has a score of it:
- * `void` from our kickoff + POSTPONED_VOID_AFTER_MS, `wait` before; anything else `none`
- * (`apiFootballStatus` null: no fixture, or not read - the absence never counts).
+ * board results tasks read it, and (M1, 19 Dec 2026) on the board's own state: API-Football says
+ * postponed (PST), or the board closed the match without a score (pissbett1: `finalize` 1 and no full
+ * time, PissbettNotPlayed) while API-Football - read - has no fixture of it or one not started,
+ * postponed or cancelled; and no board has a score of it: `void` from our kickoff +
+ * POSTPONED_VOID_AFTER_MS, `wait` before; anything else `none` (`apiFootballStatus` null with
+ * `apiFootballRead` true: no fixture; a day not read never counts as absent).
  */
 export function boardPostponedVoid(input: {
   startTime: Date;
   now: Date;
   /** API-Football's fixture.status.short of the match; null when it has none or was not read. */
   apiFootballStatus: string | null;
+  /** False when API-Football is asked but its day list was not read (default true). */
+  apiFootballRead?: boolean;
   /** A board has a score of the match: its own (confirmed or not) or the other board's. */
   boardScore: boolean;
+  /** The match's own board closed it without a score (default false). */
+  boardClosed?: boolean;
 }): BoardPostponedVoidDecision {
   const nowMs = requireNow(input.now);
   const startMs = instant(input.startTime);
-  if (startMs === null || input.apiFootballStatus !== 'PST' || input.boardScore) {
-    return { action: 'none' };
+  if (startMs === null || input.boardScore) return { action: 'none' };
+  const status = input.apiFootballStatus;
+  const reports: BoardPostponedReport[] = [];
+  if (status === 'PST') reports.push('api-football');
+  if (
+    input.boardClosed === true &&
+    input.apiFootballRead !== false &&
+    (status === null || BOARD_CLOSURE_BESIDE.has(status))
+  ) {
+    reports.push('board');
   }
+  if (reports.length === 0) return { action: 'none' };
   const dueMs = startMs + POSTPONED_VOID_AFTER_MS;
-  return nowMs < dueMs ? { action: 'wait', until: new Date(dueMs) } : { action: 'void' };
+  return nowMs < dueMs
+    ? { action: 'wait', until: new Date(dueMs), reports }
+    : { action: 'void', reports };
 }

@@ -112,6 +112,14 @@ proxy's kickoff conversion (time zone, a later change of kickoff), how pissbett1
 cancelled matches are passed on, and the finished-events reads; then Nahubet's side (board readers,
 R16/R17). Fix in the repo that is wrong; mr-p's own deploy is separate (give the owner its command).
 
+**Done (19 Dec 2026, with R1), docs/scraper.md R27**: nothing was wrong in mr-p (kickoffs are Unix
+seconds passed on untouched; finished-events entries, closures included, as pissbett1 sends them).
+In Nahubet: pissbett1's closures without a score were dropped by the reader (now R26 voids mr-p's
+own match on them); the 13 Dec kickoffs were pissbett1's own (now matched to API-Football by both
+teams on the same day, the event taking API-Football's kickoff; a kickoff moved in an `update`
+message is taken; a match pissbett1 shows started or moved earlier at the last minute closes at
+once). R1 (mr-p settles what it priced, API-Football the main supporter) is R27.
+
 ## C3 Cash-out in the middle of a multi (owner, 18 Dec 2026)
 
 "players can cashout in the middle for example they bet 6 matches and win three of them and the other

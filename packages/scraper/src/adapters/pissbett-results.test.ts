@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { CUP_CONFIRMED_ON_TIME_MS } from '../constants';
 import type { ApiFootballFixture } from './apifootball-results';
 import {
   agreeingHalfTime,
@@ -7,6 +8,7 @@ import {
   mrpFetchPath,
   parsePissbettFinished,
   pissbettFinishedEndpoint,
+  pissbettNotPlayedFor,
   pissbettResultDoubt,
   pissbettResultFor,
   pissbettUnconfirmedFor,
@@ -221,6 +223,54 @@ describe('pissbett1 finished matches', () => {
     expect(pissbettResultDoubt(parsedOne(cup))).toBeNull();
     expect(pissbettResultDoubt(parsedOne(cup, { score: { FT: [0, 0], HT: [0, 0] } }))).toBeNull();
   });
+
+  it('reads a match pissbett1 closed without a score as not played (M1, shapes of 12 to 18 Dec)', () => {
+    // As measured: finalize 1, not going on, no FT, HT [0, 0], goal minutes empty or absent.
+    const closed = raw({ id: 2840730 }, { score: { HT: [0, 0], M1: [], M2: [] } });
+    const bare = raw({ id: 2811454 }, { score: { HT: [0, 0] } });
+    const parsed = parsePissbettFinished(page([raw(), closed, bare]))!;
+    expect(parsed.events.map((e) => e.id)).toEqual(['2829833']);
+    expect(parsed.notPlayed.map((n) => n.id)).toEqual(['2840730', '2811454']);
+    expect(parsed.notPlayed[0]).toEqual({
+      id: '2840730',
+      kickoff: KICKOFF,
+      leagueId: 1242,
+      league: 'Second Division',
+      team1Id: 95691,
+      team2Id: 2475,
+      home: 'Testland Rovers',
+      away: 'Mockville Athletic',
+    });
+    expect(parsed.listed).toBe(3);
+    // Not closed (going on, not confirmed), a goal minute, or a full time in any form: not "not played".
+    for (const data of [
+      { score: { HT: [0, 0] }, finalize: 0 },
+      { score: { HT: [0, 0] }, ongoing: true },
+      { score: { HT: [0, 0], M1: ['12'], M2: [] } },
+      { score: { FT: [null, null], HT: [0, 0] } },
+    ]) {
+      const p = parsePissbettFinished(page([raw({}, data)]))!;
+      expect(p.notPlayed).toEqual([]);
+      expect(p.events).toEqual([]);
+    }
+  });
+
+  it('a closed match is not played unless another entry of it has a score', () => {
+    const closed = raw({ id: 2840730 }, { score: { HT: [0, 0], M1: [], M2: [] } });
+    const read = (...events: unknown[]) => parsePissbettFinished(page(events))!;
+    const alone = read(closed);
+    expect(pissbettNotPlayedFor('2840730', alone.events, alone.notPlayed)).toBe(true);
+    expect(pissbettNotPlayedFor('9', alone.events, alone.notPlayed)).toBe(false);
+    // A copy of the match (another id, the same teams and kickoff) with a score: it was played.
+    const copy = read(closed, raw({ id: 2840731 }, { finalize: 0 }));
+    expect(pissbettNotPlayedFor('2840730', copy.events, copy.notPlayed)).toBe(false);
+    // Another match at the same time does not count.
+    const other = read(
+      closed,
+      raw({ id: 7, team1: { id: 1, name: 'Elsewhere' }, team2: { id: 2, name: 'Nowhere' } }),
+    );
+    expect(pissbettNotPlayedFor('2840730', other.events, other.notPlayed)).toBe(true);
+  });
 });
 
 describe('decideBoardResult (R16)', () => {
@@ -241,8 +291,16 @@ describe('decideBoardResult (R16)', () => {
       confirmMs: 300_000,
       mrp: 'agrees',
     });
+    // R27 (owner, 18 Dec 2026): another score from pissbett1 is overruled: API-Football's score
+    // after 20 minutes (twice `singleMs` by default), naming pissbett1's.
     expect(decide(fixture({ fullTime: { home: 1, away: 1 } }), mrp)).toEqual({
-      kind: 'disagrees',
+      kind: 'apply',
+      source: 'api-football',
+      score: { home: 1, away: 1 },
+      halfTime: { home: 1, away: 0 },
+      confirmMs: 1_200_000,
+      mrp: 'overruled',
+      overruled: { home: 2, away: 1 },
     });
     // After extra time pissbett1's score may include it: not compared.
     expect(decide(fixture({ status: 'AET', fullTime: { home: 1, away: 1 } }), mrp)).toMatchObject({
@@ -373,6 +431,123 @@ describe('decideBoardResult (R16)', () => {
             expect(d.score).toEqual(mine);
             expect(!apiHas || status === 'NS').toBe(true);
           }
+        },
+      ),
+    );
+  });
+});
+
+describe('decideBoardResult (R27: mr-p settles what it priced, API-Football the main supporter)', () => {
+  const mrp = parsedOne(); // FT 2-1, HT 1-0, confirmed
+  const MIN = 60_000;
+
+  it("API-Football's kickoff before our betting closed is for a person; away from ours it goes with the score", () => {
+    // Our start is 30 minutes after API-Football's kickoff (the board's was wrong): late bets.
+    expect(decide(fixture(), mrp, new Date(KICKOFF.getTime() + 30 * MIN))).toEqual({
+      kind: 'late_kickoff',
+    });
+    expect(decide(fixture(), null, new Date(KICKOFF.getTime() + 90 * MIN))).toEqual({
+      kind: 'late_kickoff',
+    });
+    // Up to our close and its tolerance: fine; later than ours (betting closed before it): fine.
+    expect(decide(fixture(), mrp, new Date(KICKOFF.getTime() + 10 * MIN))).toMatchObject({
+      kind: 'apply',
+      mrp: 'agrees',
+      kickoff: KICKOFF,
+    });
+    expect(decide(fixture(), mrp, new Date(KICKOFF.getTime() - 90 * MIN))).toMatchObject({
+      kind: 'apply',
+      kickoff: KICKOFF,
+    });
+    // At our start (within KICKOFF_TOLERANCE_MS): nothing to move.
+    expect(decide(fixture(), mrp, new Date(KICKOFF.getTime() + 4 * MIN))).not.toHaveProperty(
+      'kickoff',
+    );
+  });
+
+  it('the wait when they disagree is configurable and the score is always API-Football’s', () => {
+    expect(
+      decideBoardResult({
+        startTime: KICKOFF,
+        closeLeadMs: 5 * MIN,
+        fixture: fixture({ fullTime: { home: 0, away: 3 }, halfTime: null }),
+        mrp,
+        singleMs: 10 * MIN,
+        twoMs: 5 * MIN,
+        overruledMs: 20 * MIN,
+      }),
+    ).toEqual({
+      kind: 'apply',
+      source: 'api-football',
+      score: { home: 0, away: 3 },
+      // pissbett1's half time belongs to its other score: not taken.
+      halfTime: null,
+      confirmMs: 20 * MIN,
+      mrp: 'overruled',
+      overruled: { home: 2, away: 1 },
+    });
+  });
+
+  it('a cup match on pissbett1 alone settles only when confirmed on time; unconfirmed, never alone', () => {
+    const cup = { league: { id: 3, name: 'Testland Cup' } };
+    expect(decide(null, parsedOne(cup))).toEqual({
+      kind: 'apply',
+      source: 'mr-p',
+      score: { home: 2, away: 1 },
+      halfTime: { home: 1, away: 0 },
+      confirmMs: 600_000,
+      mrp: 'alone',
+      seenBy: new Date(KICKOFF.getTime() + CUP_CONFIRMED_ON_TIME_MS),
+    });
+    // Our start earlier than pissbett1's kickoff: counted from ours.
+    expect(decide(null, parsedOne(cup), new Date(KICKOFF.getTime() - 3 * MIN))).toMatchObject({
+      seenBy: new Date(KICKOFF.getTime() - 3 * MIN + CUP_CONFIRMED_ON_TIME_MS),
+    });
+    // A league match needs no such check.
+    expect(decide(null, mrp)).not.toHaveProperty('seenBy');
+    expect(
+      decideBoardResult({
+        startTime: KICKOFF,
+        closeLeadMs: 5 * MIN,
+        fixture: null,
+        mrp: null,
+        singleMs: 10 * MIN,
+        twoMs: 5 * MIN,
+        unconfirmed: { result: parsedOne(cup, { finalize: 0 }), contested: false },
+      }),
+    ).toEqual({ kind: 'doubtful', why: 'cup' });
+  });
+
+  it("never applies pissbett1's score where API-Football has a final one (property)", () => {
+    const scores = fc.record({
+      home: fc.integer({ min: 0, max: 5 }),
+      away: fc.integer({ min: 0, max: 5 }),
+    });
+    fc.assert(
+      fc.property(
+        fc.constantFrom('FT', 'AET', 'PEN'),
+        scores,
+        fc.option(scores, { nil: null }),
+        fc.integer({ min: -120, max: 120 }),
+        (status, af, mine, offsetMin) => {
+          const mrpResult =
+            mine === null
+              ? null
+              : { ...mrp, fullTime: mine, halfTime: null, minutes: { home: [], away: [] } };
+          const d = decide(
+            fixture({ status, fullTime: af, halfTime: null }),
+            mrpResult,
+            new Date(KICKOFF.getTime() + offsetMin * MIN),
+          );
+          if (offsetMin > 10) {
+            expect(d).toEqual({ kind: 'late_kickoff' });
+            return;
+          }
+          expect(d).toMatchObject({ kind: 'apply', source: 'api-football', score: af });
+          if (d.kind !== 'apply') return;
+          const differs = mine !== null && (mine.home !== af.home || mine.away !== af.away);
+          expect(d.mrp === 'overruled').toBe(status === 'FT' && differs);
+          if (d.mrp === 'overruled') expect(d.overruled).toEqual(mine);
         },
       ),
     );

@@ -182,6 +182,26 @@ describe("pissbett1's board from the snapshot", () => {
     );
   });
 
+  it('M1: a kickoff an update moves is taken at once, not with the next snapshot', () => {
+    const earlier = KICKOFF_S - 30 * 60;
+    const state = built([
+      MENU,
+      TOP,
+      {
+        action: 'update',
+        teams: [{ id: 4, name: 'Fourth FC' }],
+        events: [
+          { id: 7001, startDate: earlier },
+          { id: 7003, startDate: 'x' },
+        ],
+      },
+    ]);
+    const { matches } = pissbettMatches(state, NOW);
+    expect(matches.find((m) => m.id === '7001')?.kickoff).toEqual(new Date(earlier * 1000));
+    // Not a number: the snapshot's kickoff stays.
+    expect(matches.find((m) => m.id === '7003')?.kickoff).toEqual(new Date(KICKOFF_S * 1000));
+  });
+
   it('a rebuilt session page, or another session, starts again; a later snapshot replaces the events', () => {
     const first = built([MENU, TOP]);
     const again = foldMrpPage(first, parseMrpPage(page([MENU], { reset: true, next: 9 }))!);

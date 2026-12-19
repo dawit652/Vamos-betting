@@ -1,9 +1,12 @@
+import type { OwnerAlertInput } from '@vamos/core';
 import {
   boardEventsWithoutResult,
   cancelStuckBoardEvent,
   closeReviewItemsOfEvent,
+  enqueueOwnerAlert,
   getEventExposure,
   markBoardResultApplied,
+  moveBoardEventStart,
   narobetEventsWithoutResult,
   ourEventsOnBoards,
   recordBoardResultSighting,
@@ -22,6 +25,7 @@ import {
   API_FOOTBALL_SECRET,
   apiFootballFixturesByIdsUrl,
   apiFootballFixturesUrl,
+  BOARD_OVERRULED_CONFIRM_MS,
   boardPostponedVoid,
   DAY_MS,
   decideBoardResult,
@@ -37,6 +41,7 @@ import {
   parsePissbettFinished,
   PISSBETT_FINISHED_PAGE,
   pissbettFinishedEndpoint,
+  pissbettNotPlayedFor,
   pissbettResultFor,
   pissbettUnconfirmedFor,
   POSTPONED_VOID_AFTER_MS,
@@ -44,8 +49,10 @@ import {
   sameMatchLikely,
   SINGLE_SOURCE_CONFIRM_MS,
   type ApiFootballFixture,
+  type BoardPostponedReport,
   type MrrResult,
   type PissbettFinished,
+  type PissbettNotPlayed,
 } from '@vamos/scraper';
 import type { ScraperContext } from '../context';
 import { intervalTask, type IntervalTask } from '../lib/interval';
@@ -77,12 +84,22 @@ import { mrpGet, type FetchLike } from './pissbett';
  * (resultEvent: the bets settle) only once it has stood unchanged that long: the guard against a
  * score corrected minutes after the whistle.
  *
- * Nothing else is decided here: no result from either, a postponed, cancelled or abandoned match,
- * the two disagreeing, a real kickoff before our betting closed, a score pissbett1 may have taken
- * after extra time, or a score the event cannot take (a half-time score missing for a half-time
- * market) stays in the back office's "waiting for a result" list for a person. Once
- * BOARD_RESULT_WINDOW_MS has passed, such a match that nobody bet on is cancelled
- * (cancelStuckBoardEvents, owner's decision O-F1 of 23 Nov 2026).
+ * R27 (owner, 18 Dec 2026: "mr-p should settle results for matches it priced, api football is main
+ * supporter for results"): pissbett1 confirming another score than API-Football's final one no
+ * longer goes to a person: API-Football's score settles once it has stood BOARD_OVERRULED_CONFIRM_MS
+ * and the owner hears of it on Telegram (alarm `result_board_overruled`), never pissbett1's. A match
+ * whose board kickoff was wrong is found at API-Football by its two teams on the same day and takes
+ * API-Football's kickoff when it settles (a real kickoff before our betting closed stays with a
+ * person: late bets). A cup match on pissbett1's score alone settles only when its score was first
+ * seen within CUP_CONFIRMED_ON_TIME_MS of the kickoff (it ended in 90 minutes).
+ *
+ * Nothing else is decided here: no result from either, a cancelled or abandoned match, the two
+ * disagreeing where API-Football has no final score, a real kickoff before our betting closed, a
+ * score pissbett1 may have taken after extra time, or a score the event cannot take (a half-time
+ * score missing for a half-time market) stays in the back office's "waiting for a result" list for
+ * a person. A postponed match is voided 5 hours after kickoff (R26) on API-Football's PST or on
+ * pissbett1 closing it without a score (M1). Once BOARD_RESULT_WINDOW_MS has passed, such a match
+ * that nobody bet on is cancelled (cancelStuckBoardEvents, owner's decision O-F1 of 23 Nov 2026).
  */
 
 /**
@@ -159,9 +176,19 @@ export interface BoardResultsSummary {
   appliedFromMrp: number;
   /** Of them, on meribets' score alone. */
   appliedFromMrr: number;
-  /** Left to a person: the two disagree, a kickoff before our betting closed, a doubtful score. */
+  /** Of them, on API-Football's score over pissbett1's other one (R27; the owner is told). */
+  overruled?: number;
+  /** Of them, with API-Football's kickoff in place of the board's (R27). */
+  kickoffsMoved?: number;
+  /**
+   * Left to a person: the two disagree where API-Football has no final score, a kickoff before our
+   * betting closed, a doubtful score, a cup match's score not confirmed on time.
+   */
   held: number;
-  /** Voided as postponed: API-Football still says postponed 5 hours after kickoff (R26). */
+  /**
+   * Voided as postponed 5 hours after kickoff (R26): API-Football still says postponed, or (M1)
+   * pissbett1 closed the match without a score.
+   */
   postponedVoided: number;
   /** Requests that did not give fixtures (key missing or refused, limit, network). */
   failedRequests: number;
@@ -175,10 +202,17 @@ export interface MrpResultRef {
   kickoff: Date;
 }
 
+/**
+ * pissbett1's finished-events as read through mr-p: the matches with a score, and those it closed
+ * without one (M1: not played there).
+ */
+export interface MrpResults {
+  finished: PissbettFinished[];
+  notPlayed: PissbettNotPlayed[];
+}
+
 /** Reads pissbett1's finished matches for these matches; null when mr-p was not read. */
-export type MrpResultsReader = (
-  refs: readonly MrpResultRef[],
-) => Promise<readonly PissbettFinished[] | null>;
+export type MrpResultsReader = (refs: readonly MrpResultRef[]) => Promise<MrpResults | null>;
 
 /** Reads meribets' final scores (by its match id); null when mr-r is not configured or did not answer. */
 export type MrrResultsReader = () => Promise<ReadonlyMap<string, PissbettFinished> | null>;
@@ -251,7 +285,7 @@ export async function readMrpResults(
   ctx: ScraperContext,
   refs: readonly MrpResultRef[],
   fetchImpl: FetchLike = fetch,
-): Promise<PissbettFinished[] | null> {
+): Promise<MrpResults | null> {
   if (ctx.config.scraper.pissbett.url === null) return null;
   const now = ctx.clock().getTime();
   const kickoffs = [
@@ -259,7 +293,7 @@ export async function readMrpResults(
       refs.map((r) => r.kickoff.getTime()).filter((at) => now - at <= MRP_RESULTS_MAX_AGE_MS),
     ),
   ].sort((a, b) => a - b);
-  const out: PissbettFinished[] = [];
+  const out: MrpResults = { finished: [], notPlayed: [] };
   let pages = 0;
   try {
     for (const range of mrpRanges(kickoffs)) {
@@ -273,8 +307,9 @@ export async function readMrpResults(
           ),
         );
         if (page === null) throw new Error('mr-p: the answer is not a list of finished matches');
-        out.push(...page.events);
-        if (page.events.length === 0 || offset + PISSBETT_FINISHED_PAGE >= page.count) break;
+        out.finished.push(...page.events);
+        out.notPlayed.push(...page.notPlayed);
+        if (page.listed === 0 || offset + PISSBETT_FINISHED_PAGE >= page.count) break;
       }
     }
     return out;
@@ -375,7 +410,9 @@ export async function runBoardResults(
       o.board === 'pissbett' ? [{ feedRef: o.ref, kickoff: o.kickoff }] : [],
     ),
   ];
-  const mrpFinished = ctx.config.scraper.pissbett.url === null ? null : await readMrp(mrpRefs);
+  const mrpRead = ctx.config.scraper.pissbett.url === null ? null : await readMrp(mrpRefs);
+  const mrpFinished = mrpRead?.finished ?? null;
+  const mrpNotPlayed = mrpRead?.notPlayed ?? [];
   const mrrFinished = await readMrr();
   /** The other board's confirmed score of this match, found by names and kickoff. */
   const otherOf = (
@@ -391,7 +428,9 @@ export async function runBoardResults(
   };
   for (const event of pending) {
     const day = fixturesByDay.get(dayOf(event.kickoff));
-    const found = day === undefined ? null : matchApiFootballFixture(event, day.fixtures);
+    // R27: the same two teams on the same day count too (a board's kickoff can be wrong).
+    const found =
+      day === undefined ? null : matchApiFootballFixture(event, day.fixtures, { sameDay: true });
     if (found !== null) summary.matched += 1;
     // A day not read, or read with errors, cannot say API-Football lacks the match.
     const fixture = !apiFootball ? null : (found ?? (day?.complete === true ? null : 'unknown'));
@@ -420,17 +459,24 @@ export async function runBoardResults(
       board === 'mr-p' && own === null && mrpFinished !== null
         ? pissbettUnconfirmedFor(event.feedRef, mrpFinished)
         : null;
-    // R26 (owner, 18 Dec 2026): API-Football still says postponed 5 hours after our kickoff and no
-    // board has a score of it: every market void, each bet settles on its other legs.
+    // R26 (owner, 18 Dec 2026): API-Football still says postponed 5 hours after our kickoff, or (M1,
+    // 19 Dec 2026) pissbett1 closed the match without a score, and no board has a score of it: every
+    // market void, each bet settles on its other legs.
     const apiFixture = fixture !== null && fixture !== 'unknown' ? fixture : null;
     const postponed = boardPostponedVoid({
       startTime: event.kickoff,
       now,
       apiFootballStatus: apiFixture?.status ?? null,
+      apiFootballRead: fixture !== 'unknown',
       boardScore: (own !== 'unknown' && own !== null) || other !== null || unconfirmed !== null,
+      boardClosed:
+        board === 'mr-p' &&
+        mrpFinished !== null &&
+        pissbettNotPlayedFor(event.feedRef, mrpFinished, mrpNotPlayed),
     });
-    if (postponed.action === 'void' && apiFixture !== null) {
-      if (await voidPostponedBoardEvent(ctx, event, apiFixture, now)) summary.postponedVoided += 1;
+    if (postponed.action === 'void') {
+      const report = { fixture: apiFixture, reports: postponed.reports };
+      if (await voidPostponedBoardEvent(ctx, event, report, now)) summary.postponedVoided += 1;
       continue;
     }
     const decision = decideBoardResult({
@@ -445,6 +491,7 @@ export async function runBoardResults(
       other,
       unconfirmed,
       unconfirmedMs: BOARD_RESULT_UNCONFIRMED_MS,
+      overruledMs: BOARD_OVERRULED_CONFIRM_MS,
     });
     if (decision.kind === 'wait') continue;
     if (decision.kind !== 'apply') {
@@ -476,16 +523,42 @@ export async function runBoardResults(
       event.eventId,
       seen,
       now,
-      board === 'mr-r'
-        ? { mrr: decision.mrp, mrrId: event.feedRef }
-        : { mrp: decision.mrp, mrpId: event.feedRef },
+      {
+        ...(board === 'mr-r'
+          ? { mrr: decision.mrp, mrrId: event.feedRef }
+          : { mrp: decision.mrp, mrpId: event.feedRef }),
+        ...(decision.overruled === undefined ? {} : { overruled: decision.overruled }),
+      },
       decision.confirmMs,
+      {
+        ...(decision.seenBy === undefined ? {} : { seenBy: decision.seenBy }),
+        ...(decision.kickoff === undefined ? {} : { kickoff: decision.kickoff }),
+        // R27: API-Football's score over pissbett1's: the owner's Telegram hears of it once.
+        ...(decision.overruled === undefined
+          ? {}
+          : {
+              alert: {
+                alarm: 'result_board_overruled' as const,
+                eventId: event.eventId,
+                gameId: String(event.gameId),
+                match: `${event.home} v ${event.away}`,
+                board,
+                applied: `${decision.score.home}-${decision.score.away}`,
+                overruled: `${decision.overruled.home}-${decision.overruled.away}`,
+              },
+            }),
+      },
     );
     if (done === 'confirming') summary.confirming += 1;
+    if (done === 'not_on_time') summary.held += 1;
     if (done === 'applied') {
       summary.applied += 1;
       if (decision.source === 'mr-p') summary.appliedFromMrp += 1;
       if (decision.source === 'mr-r') summary.appliedFromMrr += 1;
+      if (decision.overruled !== undefined) summary.overruled = (summary.overruled ?? 0) + 1;
+      if (decision.kickoff !== undefined) {
+        summary.kickoffsMoved = (summary.kickoffsMoved ?? 0) + 1;
+      }
     }
   }
   // Our own matches: the boards' confirmed scores become observations; decideResult settles them.
@@ -525,18 +598,20 @@ const apiFootballSighting = (fixture: ApiFootballFixture): ResultSighting => ({
 
 /**
  * R26 (owner, 18 Dec 2026; docs/scraper.md R26) for a board's own match (pissbett1's, meribets',
- * mr-z's left) that API-Football still reports postponed 5 hours after our kickoff
- * (boardPostponedVoid): resulted `postponed` once `voidPostponedEvent` checked it again under the
- * event's lock (every market void; the worker settles each bet on its other legs), its overdue item
- * closed, audited `scrape.board.postponed_voided`; the deltas are published after COMMIT. False when
- * it no longer qualifies, or on an error (logged; the pass goes on).
+ * mr-z's left) that API-Football still reports postponed 5 hours after our kickoff, or that its
+ * board closed without a score (M1; boardPostponedVoid): resulted `postponed` once
+ * `voidPostponedEvent` checked it again under the event's lock (every market void; the worker settles
+ * each bet on its other legs), its overdue item closed, audited `scrape.board.postponed_voided` (who
+ * reported it); the deltas are published after COMMIT. False when it no longer qualifies, or on an
+ * error (logged; the pass goes on).
  */
 async function voidPostponedBoardEvent(
   ctx: ScraperContext,
   event: { eventId: string; feedProvider: string; feedRef: string; kickoff: Date },
-  fixture: ApiFootballFixture,
+  report: { fixture: ApiFootballFixture | null; reports: readonly BoardPostponedReport[] },
   now: Date,
 ): Promise<boolean> {
+  const { fixture } = report;
   try {
     const outcome = await ctx.db.transaction(async (tx) => {
       const result = await voidPostponedEvent(tx, event.eventId, {
@@ -560,8 +635,9 @@ async function voidPostponedBoardEvent(
           feedProvider: event.feedProvider,
           feedRef: event.feedRef,
           kickoff: event.kickoff.toISOString(),
-          fixtureId: fixture.id,
-          status: fixture.status,
+          fixtureId: fixture?.id ?? null,
+          status: fixture?.status ?? null,
+          reports: report.reports,
           openBets: exposure.openBets,
           openStake: exposure.totalStake,
           marketsVoided: result.marketsVoided,
@@ -578,10 +654,22 @@ async function voidPostponedBoardEvent(
   }
 }
 
+/** What settleBoardResult may also do (R27). */
+interface SettleOptions {
+  /** Apply only when the score was first seen by then (a cup match on a board's score alone). */
+  seenBy?: Date;
+  /** API-Football's kickoff, which the event takes when the score is applied. */
+  kickoff?: Date;
+  /** The owner alert to raise with the result (API-Football's score over the board's). */
+  alert?: OwnerAlertInput;
+}
+
 /**
  * Records a finished score and applies it once it has stood for `confirmMs` (the bets settle),
  * audited as `scrape.board.result_applied`. A score the event cannot take (no half-time score for a
- * half-time market) is left to a person.
+ * half-time market) is left to a person, as is one that had to be seen by `seenBy` and was not
+ * (`not_on_time`). With `kickoff` the event's start becomes API-Football's, with `alert` the owner
+ * is told, both in the result's transaction.
  */
 async function settleBoardResult(
   ctx: ScraperContext,
@@ -590,7 +678,8 @@ async function settleBoardResult(
   now: Date,
   audit: Record<string, unknown>,
   confirmMs: number = BOARD_RESULT_CONFIRM_MS,
-): Promise<'confirming' | 'applied' | 'refused'> {
+  options: SettleOptions = {},
+): Promise<'confirming' | 'applied' | 'refused' | 'not_on_time'> {
   const score = seen.score;
   const half = seen.halfTime;
   try {
@@ -605,7 +694,15 @@ async function settleBoardResult(
         htAway: half?.away ?? null,
         seenAt: now,
       });
+      // R27: a cup match's score first seen too late may include extra time: a person.
+      if (options.seenBy !== undefined && sighting.firstSeenAt > options.seenBy) {
+        return 'not_on_time' as const;
+      }
       if (now.getTime() - sighting.firstSeenAt.getTime() < confirmMs) return null;
+      const movedFrom =
+        options.kickoff === undefined
+          ? null
+          : await moveBoardEventStart(tx, eventId, options.kickoff);
       // R21: no source gave the half-time score. The half-time markets nobody bet on are void and
       // the rest settles; a bet on one leaves the match to a person (resultEvent refuses).
       const halfTimeOnly = half === null ? await halfTimeMarketsOf(tx, eventId, score) : [];
@@ -640,14 +737,30 @@ async function settleBoardResult(
           score,
           halfTime: half,
           ...(voidMarketIds === undefined ? {} : { halfTimeMarketsVoided: voidMarketIds.size }),
+          ...(movedFrom === null || options.kickoff === undefined
+            ? {}
+            : {
+                kickoffMovedFrom: movedFrom.toISOString(),
+                kickoffMovedTo: options.kickoff.toISOString(),
+              }),
           firstSeenAt: sighting.firstSeenAt.toISOString(),
           outcome: result.outcome,
           ...audit,
         },
       });
+      if (options.alert !== undefined && result.outcome === 'resulted') {
+        await enqueueOwnerAlert(tx, ctx.config.ownerAlerts, options.alert, now);
+      }
       return result;
     });
     if (outcome === null) return 'confirming';
+    if (outcome === 'not_on_time') {
+      ctx.logger.warn(
+        { eventId, source: seen.source, seenBy: options.seenBy?.toISOString() },
+        'board result left to a person: a cup score not confirmed on time',
+      );
+      return 'not_on_time';
+    }
     await publishAfterCommit(ctx.redis, outcome.messages, ctx.channel, ctx.logger);
     return 'applied';
   } catch (error) {
@@ -753,7 +866,8 @@ export async function runNarobetResults(
     });
     if (postponed.action === 'void') {
       const board = { ...event, feedProvider: 'narobet' };
-      if (await voidPostponedBoardEvent(ctx, board, fixture, now)) summary.postponedVoided += 1;
+      const report = { fixture, reports: postponed.reports };
+      if (await voidPostponedBoardEvent(ctx, board, report, now)) summary.postponedVoided += 1;
       continue;
     }
     const decision = decideNarobetResult({

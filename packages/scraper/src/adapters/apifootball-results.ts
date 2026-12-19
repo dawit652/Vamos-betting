@@ -184,10 +184,16 @@ export function fixtureCountryCode(fixture: ApiFootballFixture): string | null {
  *  2. one team the same and the other alike ('one': "Polissya Zhytomyr" / "Polessya" against
  *     "Chornomorets"; a team does not play twice at once).
  * Exactly one candidate at the first step that has any, or none (nothing is guessed).
+ *
+ * `sameDay` (R27, owner 19 Dec 2026: a board's kickoff is sometimes wrong - Maceratese v Termoli 30
+ * minutes, Erbil v Naft 90 minutes later than API-Football's): when nothing is found near the
+ * kickoff, the one fixture of the same UTC day whose two teams are both the same ('both'), at
+ * whatever time; two or more: none.
  */
 export function matchApiFootballFixture(
   match: FixtureQuery,
   fixtures: readonly ApiFootballFixture[],
+  options: { sameDay?: boolean } = {},
 ): ApiFootballFixture | null {
   const near = fixtures.filter((f) => {
     if (Math.abs(f.kickoff.getTime() - match.kickoff.getTime()) > RESULT_MATCH_KICKOFF_MS) {
@@ -215,7 +221,19 @@ export function matchApiFootballFixture(
     ] as const;
     return pairs.every(([a, b]) => sameSide(a, b) || sameSideBySound(a, b));
   });
-  return sound.length === 1 ? sound[0]! : null;
+  if (sound.length === 1) return sound[0]!;
+  if (sound.length > 1 || options.sameDay !== true) return null;
+  const day = match.kickoff.toISOString().slice(0, 10);
+  const sameDay = fixtures.filter((f) => {
+    if (f.kickoff.toISOString().slice(0, 10) !== day) return false;
+    if (Math.abs(f.kickoff.getTime() - match.kickoff.getTime()) <= RESULT_MATCH_KICKOFF_MS) {
+      return false;
+    }
+    const country = fixtureCountryCode(f);
+    if (match.country && country !== null && country !== match.country) return false;
+    return sameMatchTeams(match, { home: f.home, away: f.away, league: f.league }) === 'both';
+  });
+  return sameDay.length === 1 ? sameDay[0]! : null;
 }
 
 /** At most this many fixture ids per `/fixtures?ids=` request (API-Football's limit). */

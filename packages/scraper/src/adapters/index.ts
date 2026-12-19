@@ -72,11 +72,13 @@ export {
   parsePissbettFinished,
   PISSBETT_FINISHED_PAGE,
   pissbettFinishedEndpoint,
+  pissbettIsCup,
+  pissbettNotPlayedFor,
   pissbettResultDoubt,
   pissbettResultFor,
   pissbettUnconfirmedFor,
 } from './pissbett-results';
-export type { BoardResultDecision, PissbettFinished } from './pissbett-results';
+export type { BoardResultDecision, PissbettFinished, PissbettNotPlayed } from './pissbett-results';
 export {
   foldMrrTopPage,
   MERIBETS_BOARD,

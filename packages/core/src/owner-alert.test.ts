@@ -78,6 +78,24 @@ const SAMPLES: readonly OwnerAlertInput[] = [
     hoursSinceKickoff: 48,
     openBets: 120,
   },
+  {
+    alarm: 'result_board_overruled',
+    eventId: 'e-3',
+    gameId: '48214',
+    match: 'Testland Rovers v Mockville Athletic',
+    board: 'mr-p',
+    applied: '2-1',
+    overruled: '1-1',
+  },
+  {
+    alarm: 'result_board_overruled',
+    eventId: 'e-4',
+    gameId: '1234567890123456',
+    match: 'Kickstart Karnataka FC (W) v Nita Football Academy (W) and a much longer name',
+    board: 'mr-p',
+    applied: '10-10',
+    overruled: '12-11',
+  },
 ];
 
 /** Words of a request or an obligation, wherever they stand. */
@@ -317,6 +335,28 @@ describe('buildOwnerAlert', () => {
       message: 'Chapa works again, after 42 min down.',
     });
     expect(ownerAlertDelivery(back, 30 * minute).telegramOnly).toBe(true);
+  });
+
+  it("tells on Telegram, once per match, that API-Football's score settled it over a board's (R27)", () => {
+    const input = {
+      alarm: 'result_board_overruled',
+      eventId: 'e-3',
+      gameId: '48214',
+      match: 'Testland Rovers v Mockville Athletic',
+      board: 'mr-p',
+      applied: '2-1',
+      overruled: '1-1',
+    } as const;
+    expect(buildOwnerAlert(input)).toEqual({
+      key: 'result_board_overruled|e-3',
+      message:
+        "Testland Rovers v Mockville Athletic (game 48214) settled 2-1 on API-Football's score; mr-p said 1-1. API-Football decides when they differ.",
+    });
+    expect(ownerAlertDelivery(input, 30 * 60_000)).toEqual({
+      send: true,
+      intervalMs: 30 * 60_000,
+      telegramOnly: true,
+    });
   });
 
   it('uses the singular for one day', () => {

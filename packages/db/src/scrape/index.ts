@@ -160,6 +160,7 @@ export {
   stuckBoardEventsWithoutBets,
   type StuckBoardEvent,
   markBoardResultApplied,
+  moveBoardEventStart,
   recordBoardResultSighting,
   boardSlug,
   ensureBoardCompetition,

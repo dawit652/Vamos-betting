@@ -23,6 +23,7 @@ import type { ScraperContext } from '../context';
 import { plain, proxyProblem } from '../lib/board-proxy';
 import { intervalTask, type IntervalTask } from '../lib/interval';
 import {
+  closeStartedBoardEvents,
   sweepPissbettEvents,
   sweepRetiredBoardEvents,
   syncPissbettEvents,
@@ -96,6 +97,8 @@ export interface PissbettReadSummary {
   snapshotAt: string | null;
   /** mr-p-only matches (switch `pissbett_events`); absent when the snapshot had none to list. */
   boardEvents?: BoardPassSummary;
+  /** mr-p-only matches closed at once: started, blocked or moved earlier on the board (M1). */
+  closedStarted?: number;
   /** Its matches of our leagues written as fixtures (F8); absent when none were written this read. */
   ourFixtures?: BoardFixturesSummary;
 }
@@ -225,6 +228,19 @@ export async function readPissbettBoard(
   }
   await ctx.db.transaction((tx) => upsertBoardOdds(tx, rows));
   summary.boardEvents = await syncPissbettEvents(ctx, entries, now);
+  // M1: a match pissbett1 shows started or blocked, or moved earlier than our start at the last
+  // minute, closes for betting at once (its start stays: late bets are for a person).
+  const closed = await closeStartedBoardEvents(
+    ctx,
+    PISSBETT_BOARD,
+    matches.map((m) => ({
+      id: m.id,
+      kickoff: m.kickoff,
+      live: m.expired && m.kickoff.getTime() > now.getTime(),
+    })),
+    now,
+  );
+  if (closed > 0) summary.closedStarted = closed;
   try {
     const fixtures = await recordBoardFixtures(
       ctx,

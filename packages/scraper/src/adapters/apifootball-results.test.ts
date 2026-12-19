@@ -197,6 +197,32 @@ describe('matchApiFootballFixture', () => {
     const doubled: ApiFootballFixture[] = [...fixtures, { ...fixtures[0]!, id: 9 }];
     expect(matchApiFootballFixture(match(), doubled)).toBeNull();
   });
+
+  it('R27: sameDay finds the one fixture of the same two teams that day at another kickoff', () => {
+    const at = (kickoff: string, over: Partial<{ home: string; away: string }> = {}) =>
+      match({ kickoff: new Date(kickoff), ...over });
+    const sameDay = { sameDay: true };
+    // Two such fixtures that day (16:00 and 19:00): none.
+    expect(matchApiFootballFixture(at('2026-11-14T17:00:00Z'), fixtures, sameDay)).toBeNull();
+    const one = fixtures.filter((f) => f.id !== 3);
+    // The board 30 minutes late (Maceratese v Termoli, 13 Dec) or 90 (Erbil v Naft): found.
+    expect(matchApiFootballFixture(at('2026-11-14T16:30:00Z'), one, sameDay)?.id).toBe(1);
+    expect(matchApiFootballFixture(at('2026-11-14T17:30:00Z'), one, sameDay)?.id).toBe(1);
+    expect(matchApiFootballFixture(at('2026-11-14T14:30:00Z'), one, sameDay)?.id).toBe(1);
+    // Not asked for, another day, one team only, or home and away the other way round: none.
+    expect(matchApiFootballFixture(at('2026-11-14T17:30:00Z'), one)).toBeNull();
+    expect(matchApiFootballFixture(at('2026-11-15T00:30:00Z'), one, sameDay)).toBeNull();
+    expect(
+      matchApiFootballFixture(at('2026-11-14T17:30:00Z', { home: 'Banik Ostrava' }), one, sameDay),
+    ).toBeNull();
+    expect(
+      matchApiFootballFixture(
+        at('2026-11-14T17:30:00Z', { home: 'FC Viktoria Plzen', away: 'FK Mlada Boleslav' }),
+        one,
+        sameDay,
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("matchApiFootballFixture: the boards' names (owner, 14 Dec 2026)", () => {

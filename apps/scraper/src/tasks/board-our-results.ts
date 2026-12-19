@@ -3,6 +3,7 @@ import {
   ensurePushedSource,
   finishRun,
   getSource,
+  listCompetitionPolicies,
   startRun,
   upsertObservation,
   type BoardName,
@@ -24,6 +25,9 @@ import type { ScraperContext } from '../context';
  * after the R4 wait (5 minutes), one board alone after R6a's 10 minutes (both boards are on
  * SINGLE_SOURCE_RESULT_UPSTREAMS), any disagreement goes to a person, and in a competition with
  * extra time only mr-r's score votes (its two halves; R5a: pissbett1's FT may include extra time).
+ * R27 (owner, 18 Dec 2026): pissbett1's score disagreeing with API-Football's is overruled
+ * (API-Football's after 20 minutes, the owner told); in a competition with extra time it votes when
+ * every goal is listed with a minute up to the 90th (boardScoreBasis) and it was confirmed on time.
  *
  * The first pass with a board configured makes that board's source row, switched on (the owner's
  * decision; ensurePushedSource never touches a row that is there). Nothing is written for a board
@@ -74,12 +78,19 @@ export async function enabledResultBoards(ctx: ScraperContext): Promise<ResultBo
 
 /**
  * What a board's score covers. mr-r's is its two halves (always regular time). pissbett1's FT is
- * regular time unless its goal minutes show extra time, or do not add up (then nobody knows).
+ * regular time unless its goal minutes show extra time, or do not add up (then nobody knows). In a
+ * competition of ours with extra time (`cup`, R27) it is regular time only when every goal is listed
+ * with its minute and none came after the 90th (stoppage time counts); otherwise unknown. (The
+ * result gate adds the other half of R27's test: confirmed on time.)
  */
-export function boardScoreBasis(board: ResultBoard, result: PissbettFinished): ScrapeScoreBasis {
+export function boardScoreBasis(
+  board: ResultBoard,
+  result: PissbettFinished,
+  cup = false,
+): ScrapeScoreBasis {
   if (board === 'meribets') return 'regular_time';
   // Our competitions say themselves whether extra time is played (R5a): no guess from the name.
-  const doubt = pissbettResultDoubt({ ...result, league: null });
+  const doubt = pissbettResultDoubt({ ...result, league: cup ? 'Cup' : null });
   return doubt === 'extra_time'
     ? 'includes_extra_time'
     : doubt === null
@@ -118,6 +129,13 @@ export async function recordOurBoardResults(
     recorded: { pissbett: 0, meribets: 0 },
     changed: 0,
   };
+  // R27: pissbett1's score of a match of ours in a competition with extra time is regular time only
+  // when its goal minutes show the whole match ended in 90 minutes.
+  const cups = new Set(
+    (await listCompetitionPolicies(ctx.db, { sportId: 'football' }))
+      .filter((policy) => policy.extraTime)
+      .map((policy) => policy.competitionId),
+  );
   for (const board of boards) {
     const read = board === 'pissbett' ? finished.pissbett : finished.meribets;
     if (read === null) continue;
@@ -151,7 +169,7 @@ export async function recordOurBoardResults(
           htHome: result.halfTime?.home ?? null,
           htAway: result.halfTime?.away ?? null,
         },
-        scoreBasis: boardScoreBasis(board, result),
+        scoreBasis: boardScoreBasis(board, result, cups.has(match.competitionId)),
         observedAt: now,
         rawId: null,
         competitionId: match.competitionId,

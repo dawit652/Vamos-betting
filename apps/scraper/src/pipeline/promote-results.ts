@@ -33,6 +33,7 @@ import {
   reviewsOf,
   OVERDUE_AFTER_KICKOFF_MS,
   scoreContradicts,
+  type BoardOverruled,
   type CompetitionPolicy,
   type GateReview,
   type ResolvedObservation,
@@ -217,6 +218,7 @@ export async function promoteResults(
           // R1b settled on another kickoff with nothing at stake: still so under the lock.
           nothingAtStake:
             decision.kickoffMovedTo !== undefined && exposure.openBets === 0 && !inJackpot,
+          ...(decision.overruled === undefined ? {} : { overruled: decision.overruled }),
         });
         if (done.applied) summary.applied += 1;
         summary.published += done.published;
@@ -559,7 +561,16 @@ export interface ApplyConfirmedInput {
    * betting was still open, holds the result (the next pass asks a person).
    */
   nothingAtStake?: boolean;
+  /**
+   * R27: the boards' scores API-Football's overruled (`ResultApply.overruled`): audited, and the
+   * owner's Telegram is told with the result.
+   */
+  overruled?: readonly BoardOverruled[];
 }
+
+/** How staff know a board (R27's alert): pissbett1 is mr-p. */
+const BOARD_NAMES: Readonly<Record<string, string>> = { pissbett: 'mr-p', meribets: 'mr-r' };
+const scoreText = (s: { home: number; away: number }): string => `${s.home}-${s.away}`;
 
 /**
  * Applies a confirmed regular-time score: ONE transaction with the event row
@@ -582,6 +593,7 @@ export async function applyConfirmedResult(
         competitionId: eventsTable.competitionId,
         homeTeamId: eventsTable.homeTeamId,
         awayTeamId: eventsTable.awayTeamId,
+        gameId: eventsTable.gameId,
       })
       .from(eventsTable)
       .where(eq(eventsTable.id, input.eventId));
@@ -639,8 +651,32 @@ export async function applyConfirmedResult(
         evidenceHashes: hashes,
         ratingsUpdated,
         marketsSettled: resulted.marketsSettled,
+        ...(input.overruled === undefined || input.overruled.length === 0
+          ? {}
+          : { rule: 'R27', overruled: input.overruled }),
       },
     });
+    // R27 (owner, 18 Dec 2026): API-Football's score over a board's: the owner's Telegram, once.
+    const first = input.overruled?.[0];
+    if (first !== undefined) {
+      const names = await teamNames(tx, [event.homeTeamId, event.awayTeamId]);
+      const home = names.get(event.homeTeamId) ?? event.homeTeamId;
+      const away = names.get(event.awayTeamId) ?? event.awayTeamId;
+      await enqueueOwnerAlert(
+        tx,
+        ctx.config.ownerAlerts,
+        {
+          alarm: 'result_board_overruled',
+          eventId: input.eventId,
+          gameId: String(event.gameId),
+          match: `${home} v ${away}`,
+          board: BOARD_NAMES[first.upstream] ?? first.upstream,
+          applied: scoreText(input.score),
+          overruled: scoreText(first.score),
+        },
+        now,
+      );
+    }
     return resulted.messages;
   });
   if (outcome === null) return { applied: false, published: 0 };

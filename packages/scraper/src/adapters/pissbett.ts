@@ -180,8 +180,8 @@ function mergeNames(state: MrpState, d: Json): void {
  * cursor's) starts again from its messages; a menu replaces the names; a list's snapshot replaces
  * that list's events (its `serverSentAt` is when its prices held); the answer to leaving a page (the
  * same action, its events `{ id, r: 1 }` without markets) is not a snapshot: the list keeps its last
- * one, which ages out by its time; updates merge names and event flags (live, blocked); counts and
- * pings are ignored. The cursor moves to the answer's `next`.
+ * one, which ages out by its time; updates merge names, event flags (live, blocked) and a moved
+ * kickoff (`startDate`); counts and pings are ignored. The cursor moves to the answer's `next`.
  */
 export function foldMrpPage(state: MrpState, page: MrpPage): MrpState {
   const s: MrpState =
@@ -228,6 +228,10 @@ export function foldMrpPage(state: MrpState, page: MrpPage): MrpState {
           if (held === undefined) continue;
           if (e.isLive !== undefined) held.isLive = e.isLive === 1 || e.isLive === true;
           if (e.blocked !== undefined) held.blocked = e.blocked === 1 || e.blocked === true;
+          // M1 (19 Dec 2026): a kickoff the site moves after the snapshot is taken at once, not
+          // only with the list's next snapshot.
+          const start = int(e.startDate);
+          if (start !== null) held.startDate = start;
         }
       }
     }

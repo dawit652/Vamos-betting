@@ -81,6 +81,8 @@ function serveMrp(
   sentAt: Date,
   names: Record<number, string> = {},
   more: ReadonlyArray<[number, number, number, Date, number?]> = [],
+  /** Fields of an event to replace, by its id (`isLive`, `startDate`, ...). */
+  over: Record<number, Record<string, unknown>> = {},
 ) {
   const seen: string[] = [];
   const event = (
@@ -105,6 +107,7 @@ function serveMrp(
       market('OU', { Over: 1.85, Under: 1.95 }, '2.5'),
       market('BTS', { Yes: 1.7, No: 2.05 }),
     ],
+    ...over[id],
   });
   const messages = [
     { seq: 1, at: sentAt.toISOString(), socket: 'wss://ws.test/uws-player', event: 'opened' },
@@ -683,12 +686,13 @@ describe('mr-p-only results (R16)', () => {
         held: 1,
         confirming: 0,
       });
-      // API-Football has it: 1-1 against pissbett1's 2-0 is for a person.
+      // API-Football has it: 1-1 against pissbett1's 2-0 is overruled (R27): API-Football's 1-1
+      // waits its 20 minutes (the next test follows it to the end).
       apiFootballDay([afFixture(1, 1)]);
       expect(await pass([finished(8002, [2, 0], [1, 0])])).toMatchObject({
         matched: 1,
-        held: 1,
-        confirming: 0,
+        held: 0,
+        confirming: 1,
       });
       // The same score: two sources, 5 minutes.
       apiFootballDay([afFixture(2, 0)]);
@@ -798,6 +802,186 @@ describe('mr-p-only results (R16)', () => {
         status: 'PST',
       });
       expect(await runNarobetResults(h.ctx)).toMatchObject({ pending: 0, postponedVoided: 0 });
+    },
+    TEST_TIMEOUT,
+  );
+
+  /** The harness's context with an owner Telegram chat, so owner alerts are written. */
+  const withTelegram = () => ({
+    ...h.ctx,
+    config: {
+      ...h.ctx.config,
+      ownerAlerts: { ...h.ctx.config.ownerAlerts, phones: [], telegramChatIds: [1001] },
+    },
+  });
+  const ownerAlerts = async () =>
+    (
+      await rows<{ payload: { key: string; message: string } }>(
+        `SELECT payload FROM outbox_events WHERE type = 'owner.alert' ORDER BY id`,
+      )
+    ).map((r) => r.payload);
+
+  it(
+    "R27: pissbett1's other score is overruled: API-Football's after 20 minutes, the owner told",
+    async () => {
+      await listedMrpOnly();
+      apiFootballDay([afFixture(1, 1)]);
+      const pass = () =>
+        runBoardResults(withTelegram(), {}, (refs) =>
+          readMrpResults(h.ctx, refs, serveFinished([finished(8002, [2, 0], [1, 0])]).fetchImpl),
+        );
+      expect(await pass()).toMatchObject({ matched: 1, mrp: 1, confirming: 1, held: 0 });
+      h.advance(19 * MINUTE);
+      expect(await pass()).toMatchObject({ confirming: 1, applied: 0 });
+      h.advance(2 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1, appliedFromMrp: 0, overruled: 1 });
+      // Never pissbett1's 2-0: API-Football's 1-1.
+      expect(await mrpOnly()).toEqual([{ status: 'finished', score_home: 1, score_away: 1 }]);
+      const [audit] = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.result_applied'`,
+      );
+      expect(audit?.metadata).toMatchObject({
+        source: 'api-football',
+        mrp: 'overruled',
+        overruled: { home: 2, away: 0 },
+        mrpId: '8002',
+      });
+      const alerts = await ownerAlerts();
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]!.key).toMatch(/^result_board_overruled\|/);
+      expect(alerts[0]!.message).toMatch(
+        /^Nobody United v Nowhere Town \(game \d+\) settled 1-1 on API-Football's score; mr-p said 2-0\./,
+      );
+      // Settled once: nothing pending, no second alert.
+      expect(await pass()).toMatchObject({ pending: 0 });
+      expect(await ownerAlerts()).toHaveLength(1);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "R27: a board kickoff 30 minutes off is matched by its teams that day; earlier is for a person, later takes API-Football's kickoff",
+    async () => {
+      await listedMrpOnly();
+      const pass = () =>
+        runBoardResults(h.ctx, {}, (refs) =>
+          readMrpResults(h.ctx, refs, serveFinished([]).fetchImpl),
+        );
+      const at = (ms: number) => ({
+        ...afFixture(2, 0),
+        fixture: { id: 4401, date: new Date(ms).toISOString(), status: { short: 'FT' } },
+      });
+      // API-Football's kickoff 30 minutes before ours (Maceratese v Termoli, 13 Dec): bets taken
+      // after the real kickoff are for a person (late bets are not voided by themselves).
+      apiFootballDay([at(KICKOFF.getTime() - 30 * MINUTE)]);
+      expect(await pass()).toMatchObject({ matched: 1, held: 1, confirming: 0 });
+      // 30 minutes after ours: betting closed before it, so it settles at API-Football's kickoff.
+      apiFootballDay([at(KICKOFF.getTime() + 30 * MINUTE)]);
+      expect(await pass()).toMatchObject({ matched: 1, held: 0, confirming: 1 });
+      h.advance(11 * MINUTE);
+      expect(await pass()).toMatchObject({ applied: 1, kickoffsMoved: 1 });
+      const [event] = await rows<{ status: string; start_time: Date; score_home: number }>(
+        `SELECT status, start_time, score_home FROM events WHERE feed_provider = 'pissbett'`,
+      );
+      expect(event).toMatchObject({ status: 'finished', score_home: 2 });
+      expect(event!.start_time.toISOString()).toBe(
+        new Date(KICKOFF.getTime() + 30 * MINUTE).toISOString(),
+      );
+      const [audit] = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.result_applied'`,
+      );
+      expect(audit?.metadata).toMatchObject({
+        kickoffMovedFrom: KICKOFF.toISOString(),
+        kickoffMovedTo: new Date(KICKOFF.getTime() + 30 * MINUTE).toISOString(),
+      });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'M1: pissbett1 closing the match without a score voids it 5 hours after kickoff (R26), unless it was played',
+    async () => {
+      await listedMrpOnly();
+      // As pissbett1 lists a match it did not play: finalize 1, no FT, HT 0-0, no goal minutes.
+      const closed = finished(8002, [0, 0], [0, 0], {
+        data: { score: { HT: [0, 0], M1: [], M2: [] }, ongoing: false, finalize: 1 },
+      });
+      const pass = () =>
+        runBoardResults(h.ctx, {}, (refs) =>
+          readMrpResults(h.ctx, refs, serveFinished([closed]).fetchImpl),
+        );
+      // API-Football has it finished: played, nothing is voided (its score settles it).
+      apiFootballDay([afFixture(2, 0)]);
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000));
+      expect(await pass()).toMatchObject({ postponedVoided: 0, confirming: 1 });
+      // API-Football without the match: before 5 hours nothing, then void.
+      apiFootballDay([]);
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000 - MINUTE));
+      expect(await pass()).toMatchObject({ postponedVoided: 0, applied: 0 });
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000));
+      expect(await pass()).toMatchObject({ postponedVoided: 1, applied: 0 });
+      expect(await mrpOnly()).toEqual([
+        { status: 'postponed', score_home: null, score_away: null },
+      ]);
+      const [audit] = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.postponed_voided'`,
+      );
+      expect(audit?.metadata).toMatchObject({
+        rule: 'R26',
+        feedRef: '8002',
+        fixtureId: null,
+        status: null,
+        reports: ['board'],
+      });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'M1: a match pissbett1 shows live, or moved earlier at the last minute, closes for betting at once',
+    async () => {
+      await createdEvent();
+      await h.ctx.db.transaction((tx) => setPissbettEvents(tx, { enabled: true }, actor));
+      const sent = () => new Date(h.now().getTime() - MINUTE);
+      expect(
+        (await readPissbettBoard(h.ctx, serveMrp(sent()).fetchImpl, newPissbettReaderState()))
+          .boardEvents?.created,
+      ).toBe(1);
+      const open = async () =>
+        (
+          await rows<{ n: number }>(
+            `SELECT count(*)::int AS n FROM markets m JOIN events e ON e.id = m.event_id
+              WHERE e.feed_provider = 'pissbett' AND m.status = 'open'`,
+          )
+        )[0]!.n;
+      expect(await open()).toBeGreaterThan(0);
+      // Its kickoff moved to 8 minutes from now, 25 minutes before ours: closed, start kept.
+      h.at(new Date(KICKOFF.getTime() - 33 * MINUTE));
+      const soon = (h.now().getTime() + 8 * MINUTE) / 1000;
+      const moved = await readPissbettBoard(
+        h.ctx,
+        serveMrp(sent(), {}, [], { 8002: { startDate: soon } }).fetchImpl,
+        newPissbettReaderState(),
+      );
+      expect(moved.closedStarted).toBe(1);
+      expect(await open()).toBe(0);
+      const [event] = await rows<{ start_time: Date }>(
+        `SELECT start_time FROM events WHERE feed_provider = 'pissbett'`,
+      );
+      expect(event!.start_time.toISOString()).toBe(KICKOFF.toISOString());
+      // Listed upcoming at our kickoff again: open again; shown live: closed.
+      expect(
+        (await readPissbettBoard(h.ctx, serveMrp(sent()).fetchImpl, newPissbettReaderState()))
+          .closedStarted,
+      ).toBeUndefined();
+      expect(await open()).toBeGreaterThan(0);
+      const live = await readPissbettBoard(
+        h.ctx,
+        serveMrp(sent(), {}, [], { 8002: { isLive: 1 } }).fetchImpl,
+        newPissbettReaderState(),
+      );
+      expect(live.closedStarted).toBe(1);
+      expect(await open()).toBe(0);
     },
     TEST_TIMEOUT,
   );

@@ -464,7 +464,7 @@ describe('meribets odds through mr-r', () => {
         }),
       );
       // Neither board has a score for it (yet).
-      const read = async () => [];
+      const read = async () => ({ finished: [], notPlayed: [] });
       const noMrr = async () => new Map();
       expect(await runBoardResults(h.ctx, {}, read, noMrr)).toMatchObject({
         pending: 1,
@@ -514,7 +514,7 @@ describe('meribets odds through mr-r', () => {
           ],
         }),
       );
-      const read = async () => [];
+      const read = async () => ({ finished: [], notPlayed: [] });
       const noMrr = async () => new Map();
       expect((await runBoardResults(h.ctx, {}, read, noMrr)).confirming).toBe(1);
       h.advance(11 * MINUTE);
@@ -564,7 +564,7 @@ describe('meribets odds through mr-r', () => {
         );
       };
       const mrr = () => readMrrResults(h.ctx, results);
-      const noMrp = async () => [];
+      const noMrp = async () => ({ finished: [], notPlayed: [] });
       expect(await runBoardResults(h.ctx, { apiFootball: false }, noMrp, mrr)).toMatchObject({
         pending: 1,
         matched: 0,
@@ -620,22 +620,25 @@ describe('meribets odds through mr-r', () => {
           ],
         ]);
       // mr-p's finished match of the same pairing (its own id, its own names), 2:0.
-      const mrp = async () => [
-        {
-          id: '8002',
-          kickoff: KICKOFF,
-          leagueId: 53,
-          league: 'Super League',
-          team1Id: 3,
-          team2Id: 4,
-          home: 'Nobody United',
-          away: 'Nowhere Town',
-          fullTime: { home: 2, away: 0 },
-          halfTime: { home: 1, away: 0 },
-          minutes: { home: ['10', '60'], away: [] },
-          confirmed: true,
-        },
-      ];
+      const mrp = async () => ({
+        notPlayed: [],
+        finished: [
+          {
+            id: '8002',
+            kickoff: KICKOFF,
+            leagueId: 53,
+            league: 'Super League',
+            team1Id: 3,
+            team2Id: 4,
+            home: 'Nobody United',
+            away: 'Nowhere Town',
+            fullTime: { home: 2, away: 0 },
+            halfTime: { home: 1, away: 0 },
+            minutes: { home: ['10', '60'], away: [] },
+            confirmed: true,
+          },
+        ],
+      });
       const pass = { apiFootball: false };
       // Different scores (mr-r 3:0, mr-p 2:0): a person.
       expect(await runBoardResults(h.ctx, pass, mrp, mrr(3))).toMatchObject({

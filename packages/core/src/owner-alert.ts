@@ -43,6 +43,21 @@ export type OwnerAlertInput =
       hoursSinceKickoff: number;
       openBets: number;
     }
+  /**
+   * R27 (owner, 18 Dec 2026: "mr-p should settle results for matches it priced, api football is
+   * main supporter for results"): a match a board priced was settled on API-Football's score while
+   * the board gave another (`applied` and `overruled` are scores such as "2-1").
+   */
+  | {
+      alarm: 'result_board_overruled';
+      eventId: string;
+      gameId: string;
+      match: string;
+      /** The board as staff know it ("mr-p"). */
+      board: string;
+      applied: string;
+      overruled: string;
+    }
   /** The credit guard is in economy or minimal (a metered odds API). */
   | { alarm: 'budget_low'; creditKey: string }
   /**
@@ -219,6 +234,14 @@ function build(input: OwnerAlertInput): OwnerAlert {
       return {
         key: `result_overdue|${subjectOf(input.eventId)}`,
         message: `No result yet: ${match} (game ${clip(plain(input.gameId), 12)}), ${hours} ${plural(hours, 'hour', 'hours')} after kickoff, ${bets} open ${plural(bets, 'bet', 'bets')}. Waiting in Feed → Review (agent key or by hand).`,
+      };
+    }
+    case 'result_board_overruled': {
+      const match = nameOf(input.match, 'A match');
+      const board = nameOf(input.board, 'the board');
+      return {
+        key: `result_board_overruled|${subjectOf(input.eventId)}`,
+        message: `${match} (game ${clip(plain(input.gameId), 12)}) settled ${clip(plain(input.applied), 7)} on API-Football's score; ${board} said ${clip(plain(input.overruled), 7)}. API-Football decides when they differ.`,
       };
     }
     case 'alias_suspicious': {
@@ -446,6 +469,8 @@ export const OWNER_ALERT_POLICY: Readonly<Record<OwnerAlertInput['alarm'], Owner
   source_stale: { send: true, repeatMs: 0 },
   // Once per match, when its overdue item opens (owner, 13 Dec 2026).
   result_overdue: { send: true, repeatMs: 0 },
+  // R27: once per match, when API-Football's score is applied over a board's (Telegram).
+  result_board_overruled: { send: true, repeatMs: 0, telegramOnly: true },
   budget_low: { send: true, repeatMs: 0 },
   // L3: once a day at most, Telegram only.
   alias_suspicious: { send: true, repeatMs: 24 * HOUR_MS, telegramOnly: true },

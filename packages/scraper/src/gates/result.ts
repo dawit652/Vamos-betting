@@ -1,12 +1,16 @@
 import type { ScrapeReviewKind } from '@vamos/core';
 import {
+  BOARD_OVERRULED_CONFIRM_MS,
+  CUP_CONFIRMED_ON_TIME_MS,
   KICKOFF_TOLERANCE_MS,
   MIN_INDEPENDENT_SOURCES,
   MIN_MATCH_DURATION_MS,
   PER_MATCH_BASIS_UPSTREAMS,
   RESULT_KICKOFF_SHIFT_MAX_MS,
+  RESULT_SUPPORTER_UPSTREAM,
   SINGLE_SOURCE_CONFIRM_MS,
   SINGLE_SOURCE_RESULT_UPSTREAMS,
+  SUPPORTED_BOARD_UPSTREAMS,
   UNVERIFIED_AFTER_MS,
 } from '../constants';
 import type {
@@ -87,6 +91,24 @@ import {
  *   half time is there when the event needs it, and every observation of the fixture
  *   has stood SINGLE_SOURCE_CONFIRM_MS (never less than the R4 wait, so one source is
  *   never quicker than two). Anything else keeps R6: the waiting time, then a person.
+ * - R27 (owner, 18 Dec 2026: "mr-p should settle results for matches it priced, api football is
+ *   main supporter for results"), for a supported board (SUPPORTED_BOARD_UPSTREAMS: mr-p) beside
+ *   API-Football (RESULT_SUPPORTER_UPSTREAM):
+ *   - the board's score differing from API-Football's regular-time score, every other source
+ *     agreeing with API-Football, is overruled: API-Football's score is applied once its
+ *     observations have stood BOARD_OVERRULED_CONFIRM_MS (every other the R4 wait), with nothing
+ *     else against it and the policy automatic (`ResultApply.overruled` names the board's scores,
+ *     for the owner's alert); never the board's over API-Football's. Not automatic, or anything
+ *     else against it: the R3 conflict, as before;
+ *   - the board's score of another basis beside API-Football's regular-time score never votes nor
+ *     raises R10: after extra time it is not compared at all, of an unknown basis it is weighed as
+ *     above;
+ *   - in a competition with extra time the board's regular-time score votes (R5a) when it was
+ *     confirmed on time: first seen within CUP_CONFIRMED_ON_TIME_MS of the kickoff;
+ *   - with an API-Football result at the event's start, a board's other kickoff is the board's
+ *     error: it is no R1 finding;
+ *   - R8: once the applied score is API-Football's regular-time one, the board's other score is no
+ *     correction.
  */
 
 /** R9: the event's exposure, copied into review items that ask for a result decision. */
@@ -134,6 +156,19 @@ export interface ResultApply {
    * When nothing was at stake the caller re-checks that under the event's lock before applying.
    */
   readonly kickoffMovedTo?: Date;
+  /**
+   * R27: the supported boards' scores that API-Football's overruled (the caller tells the owner);
+   * absent when none was.
+   */
+  readonly overruled?: readonly BoardOverruled[];
+}
+
+/** R27: a supported board's score that API-Football's overruled. */
+export interface BoardOverruled {
+  readonly sourceId: string;
+  /** Normalised (upstreamKey). */
+  readonly upstream: string;
+  readonly score: Score;
 }
 
 export type ResultWaitReason =
@@ -284,15 +319,33 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   const startMs = event.startTime.getTime();
   const needsHalfTime = event.needsHalfTimeScore;
   const findings: GateFinding[] = [];
+  // R27: with API-Football's result at the event's start, a supported board's other kickoff is the
+  // board's error (owner, 18 Dec 2026: the boards' kickoffs are sometimes wrong).
+  const supporterAtStart = mine.some(
+    (o) => isSupporter(o) && Math.abs(o.obs.kickoff.getTime() - startMs) <= KICKOFF_TOLERANCE_MS,
+  );
+  const timed = supporterAtStart ? mine.filter((o) => !isSupportedBoard(o)) : mine;
   // R1b (G5): the sources agree on another kickoff and settling on it is safe.
-  const movedTo = resultKickoffMove(mine, event.startTime, input.exposure);
+  const movedTo = resultKickoffMove(timed, event.startTime, input.exposure);
   const voids = mine.filter((o) => VOID_STATUSES.has(o.obs.status));
   const finished = mine.filter((o) => o.obs.status === 'finished');
-  const nonRegular = finished.filter((o) => o.obs.scoreBasis !== 'regular_time');
+  // R27: beside API-Football's regular-time score, a supported board's score of another basis never
+  // votes nor raises R10; after extra time it is not compared at all.
+  const supporters = finished.filter((o) => isSupporter(o) && o.obs.scoreBasis === 'regular_time');
+  const boardAside =
+    supporters.length === 0
+      ? []
+      : finished.filter((o) => isSupportedBoard(o) && o.obs.scoreBasis !== 'regular_time');
+  const compared = finished.filter(
+    (o) => !(boardAside.includes(o) && o.obs.scoreBasis === 'includes_extra_time'),
+  );
+  const nonRegular = finished.filter(
+    (o) => o.obs.scoreBasis !== 'regular_time' && !boardAside.includes(o),
+  );
   const mismatched =
     movedTo !== null
       ? []
-      : mine.filter((o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS);
+      : timed.filter((o) => Math.abs(o.obs.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS);
   const basisFinding = (): void => {
     if (nonRegular.length === 0) return;
     findings.push({
@@ -338,47 +391,33 @@ export function decideResult(input: ResultGateInput): ResultDecision {
     return { action: 'wait', until: new Date(earliestEndMs), reason: 'match_not_over' };
   }
 
-  // R3: every finished observation (any basis) must show the same score.
+  // R3: every finished observation (any basis; R27: but a supported board's score after extra time
+  // beside API-Football's regular-time score) must show the same score.
   kickoffFinding();
-  const fullTimes = sortedUnique(finished.map((o) => fullTimeKey(o.obs.score as Score)));
-  if (fullTimes.length > 1) {
-    findings.push({
-      kind: 'result_conflict',
-      rule: 'R3',
-      reason: 'score_disagreement',
-      detail: fullTimes,
-    });
-  }
-  if (needsHalfTime) {
-    const halfTimes = sortedUnique(
-      finished.flatMap((o) => {
-        const ht = halfTimeKey(o.obs.score as Score);
-        return ht === null ? [] : [ht];
-      }),
-    );
-    if (halfTimes.length > 1) {
-      findings.push({
-        kind: 'result_conflict',
-        rule: 'R3',
-        reason: 'half_time_disagreement',
-        detail: halfTimes,
-      });
-    }
-  }
-  basisFinding();
-  if (findings.some((f) => f.kind === 'result_conflict')) return hold(findings, mine);
+  const fullTimes = sortedUnique(compared.map((o) => fullTimeKey(o.obs.score as Score)));
+  const halfTimes = needsHalfTime ? sortedUnique(compared.flatMap(halfTimeOf)) : [];
+  // R27: the only dissent is a supported board's against API-Football's regular-time score.
+  const overruled =
+    fullTimes.length > 1 || halfTimes.length > 1
+      ? overruledBoards(compared, supporters, needsHalfTime)
+      : [];
 
   // R2: votes come only from finished, regular-time scores. The full time needs
   // MIN_INDEPENDENT_SOURCES independent upstreams; when the event needs the half time, at least
   // one of those voters must give it, and every voter that gives it agrees (R3 above). A source
-  // without a half time is silence on it, as it is for dissent (scoreContradicts).
-  const regular = finished.filter((o) => o.obs.scoreBasis === 'regular_time');
+  // without a half time is silence on it, as it is for dissent (scoreContradicts). A board's score
+  // that API-Football overrules (R27) never votes.
+  const regular = finished.filter(
+    (o) => o.obs.scoreBasis === 'regular_time' && !overruled.includes(o),
+  );
   // R5a (owner, 3 Dec 2026): in an extra-time competition, once an upstream that reads the basis
   // of each match (PER_MATCH_BASIS_UPSTREAMS) gave a regular-time score, only such scores vote.
   // The others still count for dissent (R3) and their basis (R10) above, and must stand the R4
-  // wait; a source whose basis is one setting for every match never decides such a match.
+  // wait; a source whose basis is one setting for every match never decides such a match. R27: a
+  // supported board's regular-time score (every goal listed, none after the 90th minute) votes when
+  // it was confirmed on time.
   const readsEachMatch = (o: (typeof regular)[number]): boolean =>
-    PER_MATCH_BASIS_UPSTREAMS.has(upstreamKey(o.upstream));
+    PER_MATCH_BASIS_UPSTREAMS.has(upstreamKey(o.upstream)) || confirmedOnTime(o, startMs);
   const perMatchVoting = policy.extraTime === true && regular.some(readsEachMatch);
   const voters = perMatchVoting ? regular.filter(readsEachMatch) : regular;
   const voices = voters.map((o) => ({ sourceId: o.obs.sourceId, upstream: o.upstream }));
@@ -393,6 +432,57 @@ export function decideResult(input: ResultGateInput): ResultDecision {
     policy.autoResults === true &&
     policy.enabled === true &&
     (policy.extraTime !== true || perMatchVoting);
+
+  // R27: API-Football's score over the board's, once it has stood BOARD_OVERRULED_CONFIRM_MS (every
+  // other observation the R4 wait), with nothing else against it. Otherwise the dissent below.
+  if (
+    overruled.length > 0 &&
+    automatic &&
+    findings.length === 0 &&
+    nonRegular.length === 0 &&
+    agreed !== null &&
+    halfTimeReady &&
+    voters.some(isSupporter)
+  ) {
+    const standMs = Math.max(BOARD_OVERRULED_CONFIRM_MS, confirmMs);
+    const standsAtMs = Math.max(
+      ...mine.map((o) => stableSinceMs(o) + (isSupporter(o) ? standMs : confirmMs)),
+    );
+    if (standsAtMs > nowMs) {
+      return { action: 'wait', until: new Date(standsAtMs), reason: 'not_stable' };
+    }
+    return {
+      action: 'apply',
+      eventId: event.eventId,
+      feedRef: event.feedRef,
+      status: 'finished',
+      score: agreed,
+      upstreams: upstreamsOf(voices),
+      sources: sortedUnique(voters.map((o) => o.obs.sourceId)),
+      confirmMs: standMs,
+      ...(movedTo === null ? {} : { kickoffMovedTo: new Date(movedTo) }),
+      overruled: overruledJson(overruled),
+    };
+  }
+
+  if (fullTimes.length > 1) {
+    findings.push({
+      kind: 'result_conflict',
+      rule: 'R3',
+      reason: 'score_disagreement',
+      detail: fullTimes,
+    });
+  }
+  if (halfTimes.length > 1) {
+    findings.push({
+      kind: 'result_conflict',
+      rule: 'R3',
+      reason: 'half_time_disagreement',
+      detail: halfTimes,
+    });
+  }
+  basisFinding();
+  if (findings.some((f) => f.kind === 'result_conflict')) return hold(findings, mine);
 
   if (independent >= MIN_INDEPENDENT_SOURCES && agreed !== null && halfTimeReady) {
     // R4: every observation of the fixture unchanged for the delay.
@@ -490,6 +580,71 @@ export function decideResult(input: ResultGateInput): ResultDecision {
   return hold(findings, mine);
 }
 
+/** R27: an observation of API-Football, the supporter of the boards' results. */
+function isSupporter(o: ResultObs): boolean {
+  return upstreamKey(o.upstream) === RESULT_SUPPORTER_UPSTREAM;
+}
+
+/** R27: an observation of a board whose results API-Football supports (mr-p). */
+function isSupportedBoard(o: ResultObs): boolean {
+  return SUPPORTED_BOARD_UPSTREAMS.has(upstreamKey(o.upstream));
+}
+
+/** The half-time score of a finished observation as text, none when it gives none. */
+function halfTimeOf(o: ResultObs): string[] {
+  const ht = halfTimeKey(o.obs.score as Score);
+  return ht === null ? [] : [ht];
+}
+
+/**
+ * R27: a supported board's regular-time score of a cup match votes (R5a) when it was confirmed on
+ * time: first seen (and unchanged since) within CUP_CONFIRMED_ON_TIME_MS of the kickoff, the earlier
+ * of the event's start and the board's. Extra time cannot be over by then.
+ */
+function confirmedOnTime(o: ResultObs, startMs: number): boolean {
+  if (!isSupportedBoard(o)) return false;
+  const kickoffMs = Math.min(startMs, o.obs.kickoff.getTime());
+  return stableSinceMs(o) <= kickoffMs + CUP_CONFIRMED_ON_TIME_MS;
+}
+
+/**
+ * R27: the supported boards' finished scores that disagree with API-Football's regular-time score
+ * when every other compared score agrees with it (one full time; one half time where the event
+ * needs it). Empty without API-Football's score, or when any other source dissents too: then it is
+ * the R3 conflict, as before.
+ */
+function overruledBoards(
+  compared: readonly ResultObs[],
+  supporters: readonly ResultObs[],
+  needsHalfTime: boolean,
+): ResultObs[] {
+  if (supporters.length === 0) return [];
+  const others = compared.filter((o) => !isSupportedBoard(o));
+  const fullTimes = sortedUnique(others.map((o) => fullTimeKey(o.obs.score as Score)));
+  const halfTimes = needsHalfTime ? sortedUnique(others.flatMap(halfTimeOf)) : [];
+  if (fullTimes.length !== 1 || halfTimes.length > 1) return [];
+  const [fullTime] = fullTimes;
+  const [halfTime] = halfTimes;
+  return compared.filter((o) => {
+    if (!isSupportedBoard(o)) return false;
+    const score = o.obs.score as Score;
+    if (fullTimeKey(score) !== fullTime) return true;
+    const ht = needsHalfTime ? halfTimeKey(score) : null;
+    return ht !== null && halfTime !== undefined && ht !== halfTime;
+  });
+}
+
+/** The overruled scores as `ResultApply.overruled`: one per source and score, sorted. */
+function overruledJson(overruled: readonly ResultObs[]): BoardOverruled[] {
+  const out = new Map<string, BoardOverruled>();
+  for (const o of overruled) {
+    const score = o.obs.score as Score;
+    const key = `${o.obs.sourceId}|${fullTimeKey(score)}|${halfTimeKey(score) ?? ''}`;
+    out.set(key, { sourceId: o.obs.sourceId, upstream: upstreamKey(o.upstream), score });
+  }
+  return [...out.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
+}
+
 /** R8 / R11 for an event that already has a result: flag differences, never apply. */
 function decideCorrection(
   event: ExistingEvent,
@@ -501,7 +656,19 @@ function decideCorrection(
   ) => GateHold,
 ): ResultDecision {
   const applied = event.score;
+  // R27: once the applied score is API-Football's regular-time one, a supported board's other score
+  // (or state) is no correction: API-Football decides.
+  const supported =
+    applied !== null &&
+    mine.some(
+      (o) =>
+        isSupporter(o) &&
+        o.obs.status === 'finished' &&
+        o.obs.scoreBasis === 'regular_time' &&
+        !scoreContradicts(applied, o.obs.score as Score, event.needsHalfTimeScore),
+    );
   const differing = mine.filter((o) => {
+    if (supported && isSupportedBoard(o)) return false;
     if (o.obs.status === 'finished') {
       return (
         applied === null ||

@@ -1,3 +1,4 @@
+import { CUP_CONFIRMED_ON_TIME_MS, KICKOFF_TOLERANCE_MS } from '../constants';
 import {
   API_FOOTBALL_FINISHED,
   LATE_KICKOFF_TOLERANCE_MS,
@@ -20,6 +21,12 @@ import { PISSBETT_FOOTBALL } from './pissbett';
  * often a second copy of a match that pissbett1 lists again under another id with one team renamed
  * (`FC Korat` / `Korat City`), the copy confirmed with the same score; the only scores whose goal
  * minutes did not add up were unconfirmed ones.
+ *
+ * Measured 19 Dec 2026 (2,769 matches of 12 to 18 Dec): pissbett1 closes a match that was not played
+ * - postponed, cancelled - the same way: `finalize` 1, not going on, and no `FT` at all (`HT` [0, 0],
+ * no goal minutes): 10 of them, among them Hong Kong FC U22 v Shatin U22 (14 Dec, API-Football PST)
+ * and three of Cameroon's Elite One (13 Dec). Its finished-events has no other state (no `status`
+ * field: `data` is `score`, `ongoing` and `finalize`). Such an entry is `notPlayed` (R26).
  */
 
 /** Matches per page at most (pissbett1 answers 100 for any larger `limit`). */
@@ -107,10 +114,64 @@ function finishedOf(value: unknown): PissbettFinished | null {
   };
 }
 
-/** One page of finished-events; null when the answer is not one. Unreadable matches are skipped. */
-export function parsePissbettFinished(
-  body: string,
-): { events: PissbettFinished[]; count: number } | null {
+/**
+ * A match pissbett1 closed without a score (19 Dec 2026, see the module notes): `finalize` 1, not
+ * going on, no full-time score and no goal minute. pissbett1 does not say whether it was postponed
+ * or cancelled; either way it was not played there (R26: a board's postponed or cancelled state).
+ */
+export interface PissbettNotPlayed {
+  id: string;
+  kickoff: Date;
+  leagueId: number | null;
+  league: string | null;
+  team1Id: number | null;
+  team2Id: number | null;
+  home: string | null;
+  away: string | null;
+}
+
+const noMinutes = (value: unknown): boolean =>
+  value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+
+function notPlayedOf(value: unknown): PissbettNotPlayed | null {
+  if (!isObject(value) || !isObject(value.data)) return null;
+  const id = int(value.id);
+  const unix = int(value.unix);
+  if (id === null || unix === null) return null;
+  const sport = isObject(value.sport) ? int(value.sport.id) : null;
+  if (sport !== null && sport !== PISSBETT_FOOTBALL) return null;
+  const { data } = value;
+  if (data.finalize !== 1 || data.ongoing === true || data.ongoing === 1) return null;
+  const score = data.score === undefined ? {} : data.score;
+  // A full-time score in any form, or a goal minute, is not "no score".
+  if (!isObject(score) || (score.FT !== undefined && score.FT !== null)) return null;
+  if (!noMinutes(score.M1) || !noMinutes(score.M2)) return null;
+  const league = isObject(value.league) ? value.league : null;
+  const name = (team: unknown): string | null =>
+    isObject(team) && typeof team.name === 'string' ? team.name.trim() : null;
+  return {
+    id: String(id),
+    kickoff: new Date(unix * 1000),
+    leagueId: league === null ? null : int(league.id),
+    league: league !== null && typeof league.name === 'string' ? league.name.trim() : null,
+    team1Id: isObject(value.team1) ? int(value.team1.id) : null,
+    team2Id: isObject(value.team2) ? int(value.team2.id) : null,
+    home: name(value.team1),
+    away: name(value.team2),
+  };
+}
+
+/**
+ * One page of finished-events; null when the answer is not one. Unreadable matches are skipped;
+ * the matches pissbett1 closed without a score are `notPlayed`. `listed`: the page's entries, read
+ * or not (paging goes on while a page lists any).
+ */
+export function parsePissbettFinished(body: string): {
+  events: PissbettFinished[];
+  count: number;
+  notPlayed: PissbettNotPlayed[];
+  listed: number;
+} | null {
   let doc: unknown;
   try {
     doc = JSON.parse(body);
@@ -118,11 +179,19 @@ export function parsePissbettFinished(
     return null;
   }
   if (!isObject(doc) || !Array.isArray(doc.events)) return null;
-  const events = doc.events.flatMap((e) => {
+  const events: PissbettFinished[] = [];
+  const notPlayed: PissbettNotPlayed[] = [];
+  for (const e of doc.events) {
     const parsed = finishedOf(e);
-    return parsed === null ? [] : [parsed];
-  });
-  return { events, count: int(doc.count) ?? events.length };
+    if (parsed !== null) {
+      events.push(parsed);
+      continue;
+    }
+    const closed = notPlayedOf(e);
+    if (closed !== null) notPlayed.push(closed);
+  }
+  const listed = doc.events.length;
+  return { events, count: int(doc.count) ?? listed, notPlayed, listed };
 }
 
 const sameScore = (a: Score | null, b: Score | null): boolean =>
@@ -141,12 +210,18 @@ const sameSide = (
   (idA !== null && idA === idB) ||
   (typeof nameA === 'string' && typeof nameB === 'string' && sameTeamName(nameA, nameB));
 
+/** What makes two entries one match (copyOrientation). */
+type MatchKey = Pick<
+  PissbettFinished,
+  'id' | 'kickoff' | 'leagueId' | 'team1Id' | 'team2Id' | 'home' | 'away'
+>;
+
 /**
  * How `copy` lists `own`'s match (13 Dec 2026: pissbett1 lists some matches twice, under another
  * league name, a team renamed, or home and away the other way round): the same way round, swapped,
  * or not the same match (another kickoff, or a team that is neither of ours).
  */
-function copyOrientation(own: PissbettFinished, copy: PissbettFinished): 'same' | 'swapped' | null {
+function copyOrientation(own: MatchKey, copy: MatchKey): 'same' | 'swapped' | null {
   if (copy.id === own.id) return null;
   if (Math.abs(copy.kickoff.getTime() - own.kickoff.getTime()) > COPY_KICKOFF_MS) return null;
   const homeSame = sameSide(own.team1Id, own.home, copy.team1Id, copy.home);
@@ -243,8 +318,27 @@ export function pissbettUnconfirmedFor(
   return { result: own, contested };
 }
 
+/**
+ * Whether pissbett1 closed its match `id` without a score (PissbettNotPlayed: postponed or
+ * cancelled there) and lists no score of the same match under another id (copyOrientation): a copy
+ * with a score, confirmed or not, says it was played. False when the entry is not there.
+ */
+export function pissbettNotPlayedFor(
+  id: string,
+  finished: readonly PissbettFinished[],
+  notPlayed: readonly PissbettNotPlayed[],
+): boolean {
+  const own = notPlayed.find((n) => n.id === id);
+  if (own === undefined || finished.some((f) => f.id === id)) return false;
+  return !finished.some((f) => copyOrientation(own, f) !== null);
+}
+
 /** A cup (extra time and penalties possible): pissbett1's FT may then include extra time. */
 const CUP = /\b(cup|copa|coupe|coppa|pokal|kupa|kupasi|beker|ta[cç]a|trophy|shield|playoffs?)\b/i;
+
+/** Whether a board's league is a cup (extra time and penalties possible): R16, R27. */
+export const pissbettIsCup = (result: { league: string | null }): boolean =>
+  result.league !== null && CUP.test(result.league);
 /**
  * A goal after the 90th minute (`"105"`, `"120+1"`; `"90+4"` is stoppage time): extra time was
  * played. A minute in another form counts too (nothing is guessed).
@@ -317,26 +411,43 @@ export type BoardResultDecision =
       halfTime: Score | null;
       /** How long the score must have stood before it settles. */
       confirmMs: number;
-      /** mr-p's part: agrees, absent (no confirmed result), not compared (AET, PEN), alone. */
-      mrp: 'agrees' | 'absent' | 'not compared' | 'alone' | 'unconfirmed';
+      /**
+       * mr-p's part: agrees, absent (no confirmed result), not compared (AET, PEN), alone,
+       * unconfirmed, overruled (R27: another score, API-Football's applied).
+       */
+      mrp: 'agrees' | 'absent' | 'not compared' | 'alone' | 'unconfirmed' | 'overruled';
+      /** R27: the board's score API-Football's overruled (the owner is told). */
+      overruled?: Score;
+      /**
+       * R27: a cup match on a board's score alone ended in 90 minutes only when that score was
+       * confirmed on time: it applies only when it was first seen by then.
+       */
+      seenBy?: Date;
+      /** API-Football's kickoff when it is not our start: the event takes it when it settles. */
+      kickoff?: Date;
     };
 
 /**
- * The result of an mr-p-only match (docs/scraper.md R16). Pure: no I/O.
+ * The result of an mr-p-only match (docs/scraper.md R16, R27). Pure: no I/O.
  *
- * `fixture`: API-Football's match (found by names and kickoff), null when its day list has none,
- * `unknown` when its day list was not read. `mrp`: pissbett1's confirmed result (pissbettResultFor),
- * null when it has none, `unknown` when mr-p was not read.
+ * `fixture`: API-Football's match (found by names and kickoff, or the same teams on the same day:
+ * R27), null when its day list has none, `unknown` when its day list was not read. `mrp`:
+ * pissbett1's confirmed result (pissbettResultFor), null when it has none, `unknown` when mr-p was
+ * not read.
  *
- * - API-Football finished (FT, AET, PEN): its score, after `singleMs`; after `twoMs` when the match
- *   ended in 90 minutes (FT) and pissbett1 confirmed the same score; pissbett1 confirming another
- *   score: a person. After extra time or penalties pissbett1's score may include them: not compared.
+ * - API-Football finished (FT, AET, PEN): its kickoff more than LATE_KICKOFF_TOLERANCE_MS before our
+ *   betting closed: a person (late bets). Else its score, after `singleMs`; after `twoMs` when the
+ *   match ended in 90 minutes (FT) and pissbett1 confirmed the same score; pissbett1 confirming
+ *   another score (R27, owner 18 Dec 2026: "api football is main supporter for results"): still
+ *   API-Football's, after `overruledMs`, never pissbett1's. After extra time or penalties pissbett1's
+ *   score may include them: not compared. API-Football's kickoff away from ours goes with it.
  * - API-Football following the match (live) or not read: wait for it.
  * - API-Football reporting it not played (postponed, cancelled, abandoned, ...): a person when
  *   pissbett1 has a score, else wait.
  * - API-Football without the match, or only listing it as not started: pissbett1's confirmed score
  *   alone, after `singleMs`, unless its kickoff was before our betting closed (a person) or
- *   something speaks against it (pissbettResultDoubt: a person).
+ *   something speaks against it (pissbettResultDoubt: a person). In a cup (R27) it settles only
+ *   when confirmed on time (`seenBy`); an unconfirmed score of a cup match never alone.
  */
 export function decideBoardResult(input: {
   startTime: Date;
@@ -365,47 +476,60 @@ export function decideBoardResult(input: {
   unconfirmed?: { result: PissbettFinished; contested: boolean } | null;
   /** How long an unconfirmed score alone must stand (default 12 times `singleMs`). */
   unconfirmedMs?: number;
+  /**
+   * R27: how long API-Football's score must stand when the board's confirmed score differs (default
+   * twice `singleMs`).
+   */
+  overruledMs?: number;
 }): BoardResultDecision {
   const { fixture, singleMs, twoMs } = input;
   const mrp = input.mrp === 'unknown' ? null : input.mrp;
+  const startMs = input.startTime.getTime();
+  const closesAt = startMs - input.closeLeadMs;
   if (fixture !== null && fixture !== 'unknown') {
     const finished =
       (API_FOOTBALL_FINISHED as readonly string[]).includes(fixture.status) &&
       fixture.fullTime !== null;
     if (finished) {
+      // Its real kickoff before our betting closed: bets may have been taken after the start.
+      if (fixture.kickoff.getTime() < closesAt - LATE_KICKOFF_TOLERANCE_MS) {
+        return { kind: 'late_kickoff' };
+      }
       const score = fixture.fullTime!;
       // Without API-Football's half-time score (lower leagues), a board's of the same score (R21).
       const halfTime =
         fixture.halfTime ?? agreeingHalfTime(score, [mrp, input.other?.result ?? null]);
-      if (fixture.status !== 'FT') {
+      // R27: API-Football's kickoff away from ours (the board's was wrong) goes with its score.
+      const moved =
+        Math.abs(fixture.kickoff.getTime() - startMs) > KICKOFF_TOLERANCE_MS
+          ? { kickoff: fixture.kickoff }
+          : {};
+      const apply = (confirmMs: number, part: 'agrees' | 'absent' | 'not compared') =>
+        ({
+          kind: 'apply',
+          source: 'api-football',
+          score,
+          halfTime,
+          confirmMs,
+          mrp: part,
+          ...moved,
+        }) as const;
+      if (fixture.status !== 'FT') return apply(singleMs, mrp === null ? 'absent' : 'not compared');
+      if (mrp === null) return apply(singleMs, 'absent');
+      if (!sameScore(mrp.fullTime, score)) {
+        // R27: never the board's score over API-Football's; the owner is told.
         return {
           kind: 'apply',
           source: 'api-football',
           score,
           halfTime,
-          confirmMs: singleMs,
-          mrp: mrp === null ? 'absent' : 'not compared',
+          confirmMs: input.overruledMs ?? 2 * singleMs,
+          mrp: 'overruled',
+          overruled: mrp.fullTime,
+          ...moved,
         };
       }
-      if (mrp === null) {
-        return {
-          kind: 'apply',
-          source: 'api-football',
-          score,
-          halfTime,
-          confirmMs: singleMs,
-          mrp: 'absent',
-        };
-      }
-      if (!sameScore(mrp.fullTime, score)) return { kind: 'disagrees' };
-      return {
-        kind: 'apply',
-        source: 'api-football',
-        score,
-        halfTime,
-        confirmMs: twoMs,
-        mrp: 'agrees',
-      };
+      return apply(twoMs, 'agrees');
     }
     if ((NOT_PLAYED as readonly string[]).includes(fixture.status)) {
       return mrp === null ? { kind: 'wait' } : { kind: 'disagrees' };
@@ -417,7 +541,6 @@ export function decideBoardResult(input: {
   if (fixture === 'unknown' || (mrp === null && other === null && pending === null)) {
     return { kind: 'wait' };
   }
-  const closesAt = input.startTime.getTime() - input.closeLeadMs;
   const late = (r: PissbettFinished) => r.kickoff.getTime() < closesAt - LATE_KICKOFF_TOLERANCE_MS;
   if (pending !== null) {
     const u = pending.result;
@@ -437,7 +560,11 @@ export function decideBoardResult(input: {
     }
     // Another entry of the same match with another score: nobody knows which is right.
     if (pending.contested) return { kind: 'disagrees' };
-    const why = input.scoreIs90 === true ? null : pissbettResultDoubt(u);
+    // R27: a cup match settles on a board's score alone only once confirmed (on time).
+    const why =
+      input.scoreIs90 === true
+        ? null
+        : (pissbettResultDoubt(u) ?? (pissbettIsCup(u) ? 'cup' : null));
     if (why !== null) return { kind: 'doubtful', why };
     return {
       kind: 'apply',
@@ -465,6 +592,14 @@ export function decideBoardResult(input: {
   if (late(one)) return { kind: 'late_kickoff' };
   const why = is90 ? null : pissbettResultDoubt(one);
   if (why !== null) return { kind: 'doubtful', why };
+  // R27: a cup match (every goal listed, none after the 90th minute) ended in 90 minutes only when
+  // the board confirmed its score on time.
+  const onTime =
+    !is90 && pissbettIsCup(one)
+      ? {
+          seenBy: new Date(Math.min(startMs, one.kickoff.getTime()) + CUP_CONFIRMED_ON_TIME_MS),
+        }
+      : {};
   return {
     kind: 'apply',
     source: mrp !== null ? (input.board ?? 'mr-p') : other!.board,
@@ -472,5 +607,6 @@ export function decideBoardResult(input: {
     halfTime: one.halfTime,
     confirmMs: singleMs,
     mrp: 'alone',
+    ...onTime,
   };
 }

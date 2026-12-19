@@ -228,8 +228,12 @@ describe('R26 boardPostponedVoid (board matches, API-Football)', () => {
     });
 
   it('PST and no board score: waits until kickoff + 5 h, then voids', () => {
-    expect(at(DUE - 1)).toEqual({ action: 'wait', until: new Date(DUE) });
-    expect(at(DUE)).toEqual({ action: 'void' });
+    expect(at(DUE - 1)).toEqual({
+      action: 'wait',
+      until: new Date(DUE),
+      reports: ['api-football'],
+    });
+    expect(at(DUE)).toEqual({ action: 'void', reports: ['api-football'] });
   });
 
   it('anything else is none: another status, no fixture, a board score', () => {
@@ -240,5 +244,30 @@ describe('R26 boardPostponedVoid (board matches, API-Football)', () => {
     expect(at(DUE, { boardScore: true })).toEqual({ action: 'none' });
     expect(at(DUE, { startTime: new Date(Number.NaN) })).toEqual({ action: 'none' });
     expect(() => at(Number.NaN)).toThrow(RangeError);
+  });
+
+  it("M1: the board's own closure counts unless API-Football has the match under way or played", () => {
+    const closed = { boardClosed: true };
+    // No fixture at API-Football (its day read), or not started, postponed or cancelled there.
+    for (const status of [null, 'NS', 'TBD', 'CANC']) {
+      expect(at(DUE - 1, { ...closed, apiFootballStatus: status })).toEqual({
+        action: 'wait',
+        until: new Date(DUE),
+        reports: ['board'],
+      });
+      expect(at(DUE, { ...closed, apiFootballStatus: status })).toEqual({
+        action: 'void',
+        reports: ['board'],
+      });
+    }
+    expect(at(DUE, closed)).toEqual({ action: 'void', reports: ['api-football', 'board'] });
+    // API-Football's day not read, played or under way there, or a board score: nothing.
+    expect(at(DUE, { ...closed, apiFootballStatus: null, apiFootballRead: false })).toEqual({
+      action: 'none',
+    });
+    for (const status of ['1H', 'HT', 'FT', 'AET', 'PEN', 'ABD', 'AWD', 'WO', 'SUSP', 'INT']) {
+      expect(at(DUE, { ...closed, apiFootballStatus: status })).toEqual({ action: 'none' });
+    }
+    expect(at(DUE, { ...closed, boardScore: true })).toEqual({ action: 'none' });
   });
 });

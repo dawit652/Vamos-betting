@@ -712,7 +712,9 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
   `decideBoardResult` (packages/scraper):
   - API-Football finished (FT, AET, PEN): its score, as before, after 10 minutes; after 5 when the
     match ended in 90 minutes and pissbett1 confirmed the same score; another score from pissbett1:
-    a person. After extra time or penalties the two are not compared.
+    API-Football's after 20 minutes, the owner told (R27, it was a person). After extra time or
+    penalties the two are not compared. Its kickoff more than 5 minutes before our betting closed:
+    a person (R27).
   - API-Football live, or its day list not read: wait. API-Football calling it postponed,
     cancelled or abandoned while pissbett1 has a score: a person.
   - **API-Football without the match** (or only as not started): pissbett1's confirmed score alone
@@ -850,14 +852,65 @@ Reused: `KICKOFF_TOLERANCE_MS`, `MIN_INDEPENDENT_SOURCES`, `SOURCE_STALE_AFTER_M
     reports, open bets and stake, markets voided).
   - **Board matches** (mr-p, mr-r, Narobet): the board results passes void one API-Football still
     reports `PST` 5 hours after the kickoff while no board has a score of it; audit
-    `scrape.board.postponed_voided`, and its `result_overdue` item is closed. The boards' own
-    postponed states are not read yet (M1).
+    `scrape.board.postponed_voided` (`reports`), and its `result_overdue` item is closed. Since 19
+    Dec 2026 (M1, R27) pissbett1's own state counts for mr-p's matches: a match it closed without a
+    score (`finalize` 1, no full time) is voided the same way, while API-Football - its day read -
+    has no fixture of it or one not started, postponed or cancelled (`boardPostponedVoid`
+    `boardClosed`). mr-r's own states are not read yet.
   - **Played later:** the same pairing listed again at another time is a new event (F3 skips an event
     resulted postponed unless the listing is at its own kickoff). Listed again on the same day, the
     new event's reference already exists (`feed_ref_exists`) and a person decides. A board's match
     listed again under the same board id is not offered again.
   - A void is a result like any other: a person can still correct it to the played score, and the
     bets are settled again.
+
+- **R27 mr-p settles the matches it priced; API-Football is the main supporter** (owner, 18 Dec
+  2026: "mr-p should settle results for matches it priced, api football is main supporter for
+  results"; 19 Dec: "fix mr-p result settlement, postponed matches, and kick off times"). For every
+  match mr-p prices, our matches linked to its rows (R17) and its own matches (R16):
+
+  | situation                                 | settles                                                                                                                                                                                                                                                      |
+  | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | mr-p and API-Football give the same score | after 5 minutes (R4)                                                                                                                                                                                                                                         |
+  | only API-Football                         | after 10 minutes (R6a)                                                                                                                                                                                                                                       |
+  | only mr-p (its confirmed score)           | after 10 minutes; in a cup too when the match ended in 90 minutes: every goal listed with its minute, none after the 90th (stoppage time counts), and the score confirmed on time, first seen within 135 minutes of the kickoff (`CUP_CONFIRMED_ON_TIME_MS`) |
+  | they disagree                             | API-Football's score once it has stood 20 minutes unchanged (`BOARD_OVERRULED_CONFIRM_MS`), with a Telegram alert to the owner (`result_board_overruled`: the match, its game number, both scores); never mr-p's over API-Football's                         |
+  - A person only when neither has a score, a cup match went to extra time that API-Football does
+    not have, another source sides with mr-p (a real split, R3), the competition is not automatic
+    (R5), or a real kickoff came before our betting closed (late bets are not voided by themselves:
+    the owner's open question).
+  - **Our matches** (`decideResult`; `SUPPORTED_BOARD_UPSTREAMS` pissbett, `RESULT_SUPPORTER_UPSTREAM`
+    api-sports): beside API-Football's regular-time score, mr-p's score of another basis never votes
+    nor raises R10 (after extra time it is not compared at all; of an unknown basis a different score
+    is overruled); with API-Football's result at our start, mr-p's other kickoff is mr-p's error (no
+    R1 finding); once API-Football's score is applied, mr-p's other score is no correction (R8). The
+    apply carries `overruled`; `applyConfirmedResult` audits it (`rule: R27`) and alerts the owner in
+    the same transaction. In a cup the board results writer marks mr-p's score regular time only
+    when its goal minutes list every goal up to the 90th (`boardScoreBasis`), and the gate lets it
+    vote (R5a) only when first seen on time.
+  - **mr-p's own matches** (`decideBoardResult`, `runBoardResults`): when nothing is near the kickoff,
+    API-Football's fixture of the same two teams on the same UTC day is the match
+    (`matchApiFootballFixture(..., { sameDay: true })`; exactly one, else none). Its kickoff more than
+    5 minutes before our betting closed is for a person (late bets); otherwise the event takes
+    API-Football's kickoff when the result is applied (audit `kickoffMovedFrom`, `kickoffMovedTo`). A
+    cup match on mr-p's score alone applies only when that score was first seen by the kickoff plus
+    135 minutes (`seenBy`, against `scrape_board_results.first_seen_at`); an unconfirmed score of a
+    cup match never settles alone. The audit says `mrp: overruled` and `overruled`.
+  - **Kickoffs** (M1): pissbett1's kickoffs are Unix seconds that mr-p passes on untouched (no time
+    zone is converted anywhere); the 13 Dec cases were pissbett1's own data: its finished-events list
+    Maceratese v Termoli at 14:00 UTC and Erbil SC v Al Naft at 15:30, 30 and 90 minutes after
+    API-Football's, both never confirmed. Nahubet now takes a kickoff an `update` message moves
+    (`foldMrpPage`), and closes betting on an mr-p-only match at once when pissbett1 shows it live or
+    blocked, or with a kickoff more than 5 minutes before ours that is within 10 minutes or past
+    (`closeStartedBoardEvents`; before, `syncBoard` left such a match alone and betting stayed open
+    until its prices aged out, up to 25 minutes). The start is kept for the late-bet check.
+  - **Postponed** (M1): pissbett1 closes a match it did not play with `finalize` 1 and no full-time
+    score (`HT` 0-0, no goal minutes; 10 of 2,769 matches of 12 to 18 Dec, Hong Kong FC U22 v Shatin
+    U22 among them); mr-p passes it on, and Nahubet's reader now keeps it (`PissbettNotPlayed`,
+    `pissbettNotPlayedFor`: no other entry of the match with a score). R26 voids such an mr-p-only
+    match 5 hours after kickoff (above). API-Football's PST settles R26 for every mr-p-priced match;
+    its CANC counts beside pissbett1's closure; CANC alone and ABD stay with a person (R7, R12), as
+    before.
 
 - **B1 One-team links** (owner, 13 Dec 2026: "why linked to nahubet matches are small, fix gaps").
   The board readers (mr-p, mr-r) link a match to our event with the same two teams, in the same

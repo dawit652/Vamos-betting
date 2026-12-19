@@ -469,6 +469,8 @@ export interface BoardEventPendingResult {
   league: string | null;
   /** Its competition's country (the category's flag code), or null when not known. */
   country: string | null;
+  /** Its Game ID (what staff and the owner's alerts name it by). */
+  gameId: number;
 }
 
 /**
@@ -504,6 +506,7 @@ export async function boardEventsWithoutResult(
       kickoff: events.startTime,
       league,
       country,
+      gameId: events.gameId,
     })
     .from(events)
     .where(
@@ -932,4 +935,34 @@ export async function markBoardResultApplied(
     .update(scrapeBoardResults)
     .set({ appliedAt: at })
     .where(eq(scrapeBoardResults.eventId, eventId));
+}
+
+/**
+ * R27 (19 Dec 2026): a board's own event (pissbett1's, meribets') takes API-Football's kickoff of the
+ * match when its result is applied on it (the board's kickoff was wrong). Only a scheduled event
+ * without a result; returns the start it had, or null when nothing was moved.
+ */
+export async function moveBoardEventStart(
+  tx: DbTransaction,
+  eventId: string,
+  startTime: Date,
+): Promise<Date | null> {
+  const [row] = await tx
+    .select({ startTime: events.startTime })
+    .from(events)
+    .where(
+      and(
+        eq(events.id, eventId),
+        inArray(events.feedProvider, ['pissbett', 'meribets']),
+        eq(events.status, 'scheduled'),
+        isNull(events.resultedAt),
+      ),
+    )
+    .for('update');
+  if (row === undefined || row.startTime.getTime() === startTime.getTime()) return null;
+  await tx
+    .update(events)
+    .set({ startTime, updatedAt: sql`now()` })
+    .where(eq(events.id, eventId));
+  return row.startTime;
 }

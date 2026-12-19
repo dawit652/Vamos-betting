@@ -90,13 +90,34 @@ export const SINGLE_SOURCE_RESULT_UPSTREAMS: ReadonlySet<string> = new Set([
  * football-data.org (score.duration) and meribets (mr-r: its score is its two halves, so extra time
  * never counts; R17). In a competition with "Extra time" on, finished scores from these alone may
  * still be applied without a person (normalised, upstreamKey). Not pissbett1: its FT may include
- * extra time.
+ * extra time; since R27 its regular-time score of a cup match votes only when it was confirmed on
+ * time (CUP_CONFIRMED_ON_TIME_MS).
  */
 export const PER_MATCH_BASIS_UPSTREAMS: ReadonlySet<string> = new Set([
   'api-sports',
   'football-data.org',
   'meribets',
 ]);
+/**
+ * R27 (owner, 18 Dec 2026: "mr-p should settle results for matches it priced, api football is main
+ * supporter for results"): the upstream that supports a board's results (API-Football), normalised.
+ */
+export const RESULT_SUPPORTER_UPSTREAM = 'api-sports';
+/** R27: the boards whose results API-Football supports and overrules: pissbett1 (mr-p), normalised. */
+export const SUPPORTED_BOARD_UPSTREAMS: ReadonlySet<string> = new Set(['pissbett']);
+/**
+ * R27: when a supported board's final score and API-Football's differ, API-Football's is applied once
+ * it has stood this long unchanged (the owner hears of it on Telegram); the board's is never applied
+ * over API-Football's.
+ */
+export const BOARD_OVERRULED_CONFIRM_MS = 20 * MINUTE_MS;
+/**
+ * R27: a cup match (extra time possible) whose final score a supported board confirmed within this
+ * long of the kickoff ended in 90 minutes: extra time, after the half-time break and the break before
+ * it, cannot end before about 140 minutes. It counts with the board's goal minutes (every goal
+ * listed, none after the 90th minute; stoppage time is fine) and, for our matches, when first seen.
+ */
+export const CUP_CONFIRMED_ON_TIME_MS = 135 * MINUTE_MS;
 
 /**
  * Status values that give a match's date without its time (fix 4 Dec 2026), per upstream
