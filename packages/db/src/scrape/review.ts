@@ -323,6 +323,59 @@ export async function closeReviewItemsBySubject(
   return rows.map(toItem);
 }
 
+/**
+ * Closes (resolved by the scraper, audited as `closeReviewItemsBySubject` does) the open items of
+ * `kinds` about one event: those on its `feed_ref` subject, and those elsewhere whose payload names
+ * the event (`eventId`; F6's `cancellation_proposed` sits on the fixture key of its cluster's earliest
+ * kickoff, which differs after a kickoff move). An item of another event is never touched.
+ */
+export async function closeReviewItemsOfEvent(
+  tx: DbTransaction,
+  event: { eventId: string; feedRef: string },
+  options: { kinds: readonly ScrapeReviewKind[]; resolution: string; now: Date },
+): Promise<ScrapeReviewItem[]> {
+  if (options.kinds.length === 0) return [];
+  const rows = await tx
+    .update(scrapeReviewItems)
+    .set({
+      status: 'resolved',
+      resolution: options.resolution,
+      resolvedBy: SCRAPER_ACTOR,
+      resolvedAt: options.now,
+      updatedAt: options.now,
+    })
+    .where(
+      and(
+        eq(scrapeReviewItems.status, 'open'),
+        sql`${scrapeReviewItems.kind} IN (${sql.join(
+          options.kinds.map((kind) => sql`${kind}`),
+          sql`, `,
+        )})`,
+        or(
+          and(
+            eq(scrapeReviewItems.subjectKey, event.feedRef),
+            sql`COALESCE(${scrapeReviewItems.payload}->>'eventId', ${event.eventId}) = ${event.eventId}`,
+          ),
+          sql`${scrapeReviewItems.payload}->>'eventId' = ${event.eventId}`,
+        ),
+      ),
+    )
+    .returning();
+  for (const row of rows) {
+    await auditScrape(
+      tx,
+      { system: SCRAPER_ACTOR },
+      {
+        action: 'scrape.review.resolved',
+        targetType: 'scrape_review_item',
+        targetId: row.id,
+        metadata: { kind: row.kind, subjectKey: row.subjectKey, resolution: options.resolution },
+      },
+    );
+  }
+  return rows.map(toItem);
+}
+
 /** Item counts per kind for one status (default open), for the health page; every kind is present. */
 export async function countReviewItemsByKind(
   exec: DbExecutor,

@@ -5,12 +5,12 @@ import {
   setPissbettEvents,
   upsertBoardOdds,
 } from '@vamos/db';
-import { apiFootballFixturesUrl } from '@vamos/scraper';
+import { apiFootballFixturesByIdsUrl, apiFootballFixturesUrl } from '@vamos/scraper';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sweepPissbettEvents } from '../src/pipeline/board-events';
 import { betterBoard, priceEvent } from '../src/pipeline/event-pricing';
 import { promoteFixtures } from '../src/pipeline/promote-fixtures';
-import { readMrpResults, runBoardResults } from '../src/tasks/board-results';
+import { readMrpResults, runBoardResults, runNarobetResults } from '../src/tasks/board-results';
 import {
   newPissbettReaderState,
   pissbettReadWanted,
@@ -699,6 +699,105 @@ describe('mr-p-only results (R16)', () => {
         appliedFromMrp: 0,
       });
       expect(await mrpOnly()).toEqual([{ status: 'finished', score_home: 2, score_away: 0 }]);
+    },
+    TEST_TIMEOUT,
+  );
+
+  /** API-Football's fixture of 8002 reported postponed (PST: no score). */
+  const afPostponed = () => ({
+    ...afFixture(0, 0),
+    fixture: { id: 4401, date: KICKOFF.toISOString(), status: { short: 'PST' } },
+    goals: { home: null, away: null },
+    score: { halftime: { home: null, away: null }, fulltime: { home: null, away: null } },
+  });
+
+  it(
+    'R26: API-Football still says postponed 5 hours after kickoff and no board has a score: void',
+    async () => {
+      await listedMrpOnly();
+      apiFootballDay([afPostponed()]);
+      const pass = (list: Array<ReturnType<typeof finished>> = []) =>
+        runBoardResults(h.ctx, {}, (refs) =>
+          readMrpResults(h.ctx, refs, serveFinished(list).fetchImpl),
+        );
+      // Before 5 hours nothing happens.
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000 - MINUTE));
+      expect(await pass()).toMatchObject({ matched: 1, postponedVoided: 0, held: 0, applied: 0 });
+      expect(await mrpOnly()).toEqual([
+        { status: 'scheduled', score_home: null, score_away: null },
+      ]);
+      // A board with a score of it (pissbett1 2-0): never voided, a person decides.
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000));
+      expect(await pass([finished(8002, [2, 0], [1, 0])])).toMatchObject({
+        postponedVoided: 0,
+        held: 1,
+      });
+      // No board score: voided as postponed, every market void.
+      expect(await pass()).toMatchObject({ postponedVoided: 1, applied: 0 });
+      expect(await mrpOnly()).toEqual([
+        { status: 'postponed', score_home: null, score_away: null },
+      ]);
+      const statuses = await rows<{ status: string }>(
+        `SELECT DISTINCT m.status FROM markets m JOIN events e ON e.id = m.event_id
+          WHERE e.feed_provider = 'pissbett'`,
+      );
+      expect(statuses).toEqual([{ status: 'void' }]);
+      const [audit] = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.postponed_voided'`,
+      );
+      expect(audit?.metadata).toMatchObject({
+        rule: 'R26',
+        feedProvider: 'pissbett',
+        feedRef: '8002',
+        fixtureId: 4401,
+        status: 'PST',
+        openBets: 0,
+      });
+      // Done once: the next pass has nothing pending.
+      expect(await pass()).toMatchObject({ pending: 0, postponedVoided: 0 });
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'R26 for a Narobet match: API-Football (by fixture id) still says postponed 5 hours after kickoff: void',
+    async () => {
+      await listedMrpOnly();
+      // The same match as a Narobet one: its board row carries API-Football's fixture id.
+      await h.pool.query(
+        `UPDATE events SET feed_provider = 'narobet' WHERE feed_provider = 'pissbett'`,
+      );
+      await h.pool.query(
+        `UPDATE scrape_board_odds SET source_key = 'narobet:8002', board = 'narobet', fixture_id = 4401
+          WHERE source_key = 'pissbett:8002'`,
+      );
+      h.serve(
+        apiFootballFixturesByIdsUrl([4401]),
+        JSON.stringify({ errors: [], response: [afPostponed()] }),
+      );
+      const narobet = () =>
+        rows<{ status: string }>(`SELECT status FROM events WHERE feed_provider = 'narobet'`);
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000 - MINUTE));
+      expect(await runNarobetResults(h.ctx)).toMatchObject({ matched: 1, postponedVoided: 0 });
+      expect(await narobet()).toEqual([{ status: 'scheduled' }]);
+      h.at(new Date(KICKOFF.getTime() + 5 * 3_600_000));
+      expect(await runNarobetResults(h.ctx)).toMatchObject({
+        matched: 1,
+        postponedVoided: 1,
+        applied: 0,
+      });
+      expect(await narobet()).toEqual([{ status: 'postponed' }]);
+      const [audit] = await rows<{ metadata: Record<string, unknown> }>(
+        `SELECT metadata FROM audit_log WHERE action = 'scrape.board.postponed_voided'`,
+      );
+      expect(audit?.metadata).toMatchObject({
+        rule: 'R26',
+        feedProvider: 'narobet',
+        feedRef: '8002',
+        fixtureId: 4401,
+        status: 'PST',
+      });
+      expect(await runNarobetResults(h.ctx)).toMatchObject({ pending: 0, postponedVoided: 0 });
     },
     TEST_TIMEOUT,
   );

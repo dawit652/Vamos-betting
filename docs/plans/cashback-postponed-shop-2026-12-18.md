@@ -72,6 +72,11 @@ it again. Add the rule to docs/scraper.md with the next free R number (R26 if R2
 the CLAUDE.md rule line; tests in apps/scraper (a postponed match with an open multi: before 5 h
 nothing, at 5 h void and the multi settles on its other legs).
 
+**Done (19 Dec 2026)**, docs/scraper.md R26: `decidePostponedVoid` / `boardPostponedVoid`
+(packages/scraper), the promotion step `voidPostponedEvents` and the board and Narobet results
+passes; tests `apps/scraper/test/postponed-void.test.ts` and the R26 cases in
+`pissbett-board.test.ts`. The boards' own postponed states wait for M1.
+
 ## S1 to S3 Agent shop screen and match lists
 
 - **S1** A shop ticket's stake is at least **ETB 20** (server-side in the shop sale, and the shop

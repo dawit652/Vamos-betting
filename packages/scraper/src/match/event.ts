@@ -19,11 +19,25 @@ export type MatchableCluster = Pick<
   'competitionId' | 'homeTeamId' | 'awayTeamId' | 'firstKickoff' | 'lastKickoff'
 >;
 
+/** R26: resulted `postponed` (by the scraper after 5 hours, or by a person). */
+const voidedAsPostponed = (event: ExistingEvent): boolean =>
+  event.status === 'postponed' && event.resultedAt !== null;
+
+/** Some kickoff of the cluster is within KICKOFF_TOLERANCE_MS of `startMs` (its range overlaps). */
+const atKickoff = (cluster: MatchableCluster, startMs: number): boolean =>
+  cluster.firstKickoff.getTime() <= startMs + KICKOFF_TOLERANCE_MS &&
+  cluster.lastKickoff.getTime() >= startMs - KICKOFF_TOLERANCE_MS;
+
 /**
  * Exactly one candidate: that event. None: a new event. Several: ambiguous,
  * never the nearest (a wrong pick moves or results the wrong match). Events
  * in any status count: a finished or cancelled event must never be
  * re-created as a new one. Duplicate entries of one eventId count once.
+ *
+ * One exception (R26, owner, 18 Dec 2026): an event resulted `postponed` is
+ * over for good, so only a cluster at its own kickoff (within
+ * KICKOFF_TOLERANCE_MS) finds it; the same pairing listed at another time is
+ * the match played later: a new event, or another event of it.
  */
 export function matchEvent(
   cluster: MatchableCluster,
@@ -48,7 +62,9 @@ export function matchEvent(
       continue;
     }
     const start = event.startTime.getTime();
-    if (start >= from && start <= to && !found.has(event.eventId)) found.set(event.eventId, event);
+    if (start < from || start > to || found.has(event.eventId)) continue;
+    if (voidedAsPostponed(event) && !atKickoff(cluster, start)) continue;
+    found.set(event.eventId, event);
   }
   const candidates = [...found.values()].sort(
     (a, b) =>

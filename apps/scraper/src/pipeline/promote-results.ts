@@ -76,14 +76,17 @@ const RESULT_LOOK_BACK_MS = 14 * DAY_MS;
 
 type ResultObs = ResolvedObservation<ResultObservation>;
 
-interface ResultObservations {
+export interface ResultObservations {
   byEvent: Map<string, ResultObs[]>;
   /** Events starting at or after this are not decided: the read hit its row limit (see `undecidedFrom`). */
   cutoff: Date | null;
 }
 
-/** The current result observations of each scraped event (rule F3 matching, as for fixtures). */
-async function resultObservationsByEvent(
+/**
+ * The current result observations of each scraped event (rule F3 matching, as for fixtures).
+ * `events` is every event they may match (the result gate's and R26's: `listResultEvents`).
+ */
+export async function resultObservationsByEvent(
   ctx: ScraperContext,
   events: readonly ScrapedEvent[],
   now: Date,
@@ -120,7 +123,7 @@ async function resultObservationsByEvent(
 }
 
 /** True when the read was cut and this event is among those it may have hidden sources of. */
-const deferredEvent = (cutoff: Date | null, event: ScrapedEvent): boolean =>
+export const deferredEvent = (cutoff: Date | null, event: ScrapedEvent): boolean =>
   cutoff !== null && event.startTime.getTime() >= cutoff.getTime();
 
 /** Events a result decision applies to: scheduled and unresulted, or finished (R8 corrections). */
@@ -128,7 +131,8 @@ function decidable(event: ScrapedEvent): boolean {
   return (event.status === 'scheduled' && event.resultedAt === null) || event.status === 'finished';
 }
 
-async function listResultEvents(ctx: ScraperContext, now: Date): Promise<ScrapedEvent[]> {
+/** The events a result may be about: those that started in the last RESULT_LOOK_BACK_MS, any status. */
+export async function listResultEvents(ctx: ScraperContext, now: Date): Promise<ScrapedEvent[]> {
   return listScrapedEvents(ctx.db, {
     from: new Date(now.getTime() - RESULT_LOOK_BACK_MS),
     to: now,
