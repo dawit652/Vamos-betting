@@ -4,14 +4,11 @@
 PR; each branch contains the server's branch (`ce7761b`):
 
 - `claude/happy-keller-i7cvrh` (`1deb271`): R20 to R25, ready to deploy; the owner has the steps.
-- `claude/cashback-postponed` (`f5aa805`, on happy-keller): C1 cashback (migration 0098), C2 a
-  postponed match voided 5 hours after kickoff (docs/scraper.md R26), C3 cash-out mid-multi tests.
-- `claude/shop-ui-dec18` (`b04d5ec`, on happy-keller): S1 minimum stakes (online ETB 10, a shop
-  ticket ETB 20), S2 the phone's Sell bar, S3 a match with a pick highlighted (shop and site).
-- Deploying C and S together needs one merge, not made yet (ask the owner which branch). Conflicts
-  only in CLAUDE.md (keep both sides' rule lines, rewrite the resume card) and
-  docs/plans/cashback-postponed-shop-2026-12-18.md (keep both sides; the S1 bullet from
-  shop-ui-dec18). Next migration 0099.
+- `claude/shop-ui-dec18` (on happy-keller) holds everything to deploy: C1 cashback (migration
+  0098), C2 a postponed match voided 5 hours after kickoff (docs/scraper.md R26), C3 cash-out
+  mid-multi tests (the three merged from `claude/cashback-postponed`, `f5aa805`, on 19 Dec), and S1
+  minimum stakes (online ETB 10, a shop ticket ETB 20), S2 the phone's Sell bar, S3 a match with a
+  pick highlighted (shop and site). Next migration 0099.
 
 **Owner, after the deploy:** Settings → Bet rules → Minimum stake 10 (the saved value is still ETB
 5; a new default does not change a saved setting); check Settings → Cash-out → Enabled.
